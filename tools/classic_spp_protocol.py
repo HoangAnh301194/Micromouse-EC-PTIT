@@ -1,4 +1,4 @@
-"""Safe host-side decoders for JDY-33 Classic SPP (same USART2 BLE frames).
+"""Safe host-side decoders for JDY-33 Classic SPP telemetry over USART2.
 
 No serial, GUI, firmware, or Bluetooth dependency: can replay saved logs offline.
 """

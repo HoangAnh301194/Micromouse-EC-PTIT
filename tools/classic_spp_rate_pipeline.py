@@ -2,7 +2,7 @@
 """Windows COM / JDY-33 Classic SPP throughput benchmark (RX-only).
 
 Firmware: classic_spp_rate_diag_96m (motor locked, physical PA0 start).
-Reuses the existing mixed binary + ASCII CRC16 decoder from ble_full_pipeline.
+Receives mixed binary CRC16 frames and ASCII events on the outgoing COM port.
 Does not send bytes, start motors, tune PID, or flash MCU.
 """
 from __future__ import annotations
@@ -16,8 +16,8 @@ import statistics
 import sys
 import time
 
-from ble_full_pipeline import Decoder
 from classic_spp_ports import classify_port
+from classic_spp_rate_protocol import Decoder
 
 BAUD = 115200
 WIRE_BYTES_PER_S = BAUD / 10.0  # UART 8N1: start + 8 data + stop

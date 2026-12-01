@@ -1,4 +1,4 @@
-# P0 — Wall PID 720 mm + full-rate 6-IR logger (BLE)
+# P0 — Wall PID 720 mm + full-rate 6-IR logger
 
 **Branch** `giomuadongbac`. **Firmware:** `wall_pid_4cell_96m` (không tạo mode mới).
 **Status:** native C tests & PlatformIO build (CI); **chưa đo hardware logger**.
@@ -9,8 +9,8 @@
 - Chỉ `L0/R0` tạo sai số lái. Ghi thêm `L90,L45,R45,R90` để phân tích wall-edge / next-cell, **không đưa bốn kênh này vào PID hoặc điều kiện dừng**.
 - 1 kHz TIM11 + 200 Hz logger trong RAM: ghi snapshot **chung tick sau WP_Step** (IR EMA 6 kênh, scan ID/age, encoder từng bánh, yaw/rate, sai số lái không đơn vị, tốc độ, mục tiêu, PWM, trạng thái RUN/DONE/FAULT).
 - Giới hạn **1004 frame ~5,02 giây** × tối đa khoảng 48 byte/frame; không ghi Flash, không động chạm sector 6/7. 5 s là timeout controller hiện tại. Nếu đầy buffer `dropped>0` thì **QC FAIL**, không dùng để tune.
-- **Không có UART1 PA9/PA10.** BLE JDY-33 PA2/PA3; các mẫu 200 Hz được giữ hoàn toàn trong RAM, **không truyền BLE trong ISR**.
-- Sau khi khóa motor, xuất log `W,END/W,POST/W,TRACE_END` cũ trước; sau đó xuất `MW,BEGIN`, 200 Hz `MW,<data>`, `MW,END` kèm `n`, `dropped`, **FNV32**. Bộ phát gửi tối đa **20 byte/125 ms** (~160 B/s UART→BLE giả định, không phải goodput đã chứng minh). Do đó 1 lượt 720mm có thể cần **vài phút** để dump toàn bộ. Giữ điện, BLE terminal và trình duyệt kết nối đến đúng `MW,END`.
+- Các mẫu 200 Hz được lưu trong RAM và phát qua JDY-33 USART2 ngoài ISR.
+- Sau khi khóa motor, firmware xuất `W,END/W,POST/W,TRACE_END`, rồi `MW,BEGIN`, 200 Hz `MW,<data>` và `MW,END` kèm `n`, `dropped`, **FNV32**. Firmware gửi tối đa **20 byte/125 ms** qua USART2. Giữ nguồn và terminal kết nối đến `MW,END`, có thể mất vài phút.
 - **PA0** bấm–thả để START; **nhấn PA0 trong khi chạy** dừng khẩn; reset mới được bắt đầu lại. Dừng vì lỗi, encoder, IMU, IR timestamp quá cũ, timeout không thay đổi. Không có điều kiện dừng vì ADC cao/thấp hoặc thay đổi nhanh.
 
 ## Lệnh kiểm tra trước buổi test
@@ -18,7 +18,7 @@
 ```powershell
 git pull --ff-only origin giomuadongbac
 python tests/regression/wall_pid_6ir_report_test.py
-python -m platformio run -e wall_pid_4cell_96m
+python -m platformio run -c platformio_legacy.ini -e wall_pid_4cell_96m
 ```
 
 **Chạy robot trên sàn chỉ sau khi kiểm tra cơ cấu và PA0 trên gá nâng bánh.** Lượt chạy trước từng ghi nhận robot trôi thêm **80,2 mm** sau khóa motor, và chưa có phép nghiệm thu phanh thực tế. Không cấp VM khi chưa có công tắc cắt độc lập, vùng chạy 720mm + khoảng hãm dư, không có tường chắn sát cuối đường. PWM cap 80% không có nghĩa robot an toàn ở tốc độ cao. Không tăng tốc/giới hạn từ bài log này.
@@ -26,10 +26,10 @@ python -m platformio run -e wall_pid_4cell_96m
 Sau khi kiểm tra cơ khí và vùng thử:
 
 ```powershell
-python -m platformio run -e wall_pid_4cell_96m -t upload
+python -m platformio run -c platformio_legacy.ini -e wall_pid_4cell_96m -t upload
 ```
 
-Kết nối [Web BLE terminal](../../web/ble_debug_console.html) **trước khi bấm PA0**; đợi `W,READY`. Đặt cân giữa hai tường, PA0 press-release, kết thúc cần **cả `W,TRACE_END` và `MW,END`**. Nút Export terminal cho file `wall_4cell_run01.txt`.
+Mở terminal ghi raw qua COM Classic SPP **trước khi bấm PA0** và đợi `W,READY`. Đặt cân giữa hai tường rồi nhấn và thả PA0. Thu đủ **`W,TRACE_END` và `MW,END`** vào `wall_4cell_run01.txt`. [Cách thu log](../classic_spp/README.md#thu-log-văn-bản-nguyên-gốc).
 
 ## Phân tích và trực quan hóa
 

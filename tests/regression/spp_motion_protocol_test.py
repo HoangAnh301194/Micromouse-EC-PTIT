@@ -20,7 +20,7 @@ from motion_experiment import MotionCsvLogger, analyze_motion_csv
 
 class SppMotionProtocolTest(unittest.TestCase):
     def test_telemetry_v1_and_v2_parsers(self) -> None:
-        v1 = "t=1234 state=1 encL=100 encR=102 vL=500 vR=505 vRefL=500 vRefR=500 pL=120 pR=122 yaw=1.25 gz=-0.50 d=165.0 e=0.15"
+        v1 = "t=1234 state=1 encL=100 encR=102 vL=500 vR=505 vRefL=500 vRefR=500 pL=120 pR=122 yaw=1.25 gz=-0.50 d=180.0 e=0.15"
         p1 = parse_motion_telemetry_line(v1)
         self.assertIsNotNone(p1)
         self.assertEqual(p1["t_ms"], 1234)
@@ -49,7 +49,7 @@ class SppMotionProtocolTest(unittest.TestCase):
         self.assertEqual(gains["kind"], "GAINS")
         self.assertAlmostEqual(gains["kp"], 0.09, places=4)
 
-        done = parse_spp_control_line("EVENT,DONE,RES=SUCCESS,DIST=165.2,ERR=-0.35,T=8100")
+        done = parse_spp_control_line("EVENT,DONE,RES=SUCCESS,DIST=180.2,ERR=-0.35,T=8100")
         self.assertEqual(done["kind"], "EVENT")
         self.assertEqual(done["fields"]["RES"], "SUCCESS")
 

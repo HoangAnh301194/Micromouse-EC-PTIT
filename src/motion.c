@@ -478,7 +478,7 @@ void Motion_GetSmoothTurnPreset(Motion_SmoothTurnKind_t kind,
     float dir = (direction < 0) ? -1.0f : 1.0f;
     if (!out) return;
 
-    /* Calibrated for 165 x 165 mm cell geometry, 34 mm wheels, 84 mm wheelbase. */
+    /* Calibrated for 180 x 180 mm cell geometry, 34 mm wheels, 84 mm wheelbase. */
     out->gyro_rate_kp = 0.35f;
     out->angle_kp = 4.0f;
     out->timeout_s = 2.5f;

@@ -1,6 +1,6 @@
 /* PA2/PA3 USART2 -> JDY-33. Single main-context TX producer, IRQ consumer.
- * Diagnostic counters are compiled only for BLE_PROFILE_DIAG.
- * Never share DMA1 Stream6 with I2C1_TX. No TX/RX busy-wait in the BLE runner.
+ * IRQ cycle accounting is enabled for the Classic SPP rate diagnostic.
+ * Keep DMA1 Stream6 available for I2C1_TX.
  */
 #include "bt_debug.h"
 #include "board.h"
@@ -112,7 +112,7 @@ void BT_Printf(const char *fmt,...)
 
 void USART2_IRQHandler(void)
 {
-#if defined(BLE_PROFILE_DIAG)
+#if defined(CLASSIC_SPP_RATE_DIAG)
     uint32_t started=DWT->CYCCNT;
 #endif
     uint32_t sr=USART2->SR;
@@ -136,7 +136,7 @@ void USART2_IRQHandler(void)
             USART2->CR1 &= ~USART_CR1_TXEIE;
         }
     }
-#if defined(BLE_PROFILE_DIAG)
+#if defined(CLASSIC_SPP_RATE_DIAG)
     profile.irq_cycles += (uint32_t)(DWT->CYCCNT-started);
     profile.irq_count++;
 #endif

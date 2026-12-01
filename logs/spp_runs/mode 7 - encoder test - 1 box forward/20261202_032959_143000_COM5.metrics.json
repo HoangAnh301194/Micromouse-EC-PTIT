@@ -1,0 +1,42 @@
+{
+  "result": "ONEBOX,RESULT,reason=DONE,L=2407,R=2408,ms=3746,locked=1",
+  "metrics": {
+    "L": {
+      "samples": 35,
+      "mean_ref_pps": 820.23,
+      "mean_meas_pps": 816.44,
+      "steady_state_error_pps": -0.94,
+      "steady_state_error_pct": 0.11,
+      "mae_pps": 40.23,
+      "rmse_pps": 49.87,
+      "max_abs_error_pps": 111,
+      "rise_time_10_90_ms": 0.0,
+      "overshoot_pct": 13.67,
+      "settling_time_5pct_ms": "N/A (not settled within ±5%)",
+      "steady_std_pps": 30.0,
+      "pwm_sat_pct": 0.0,
+      "nonzero_pwm_when_ref_zero": 0,
+      "pwm_basis": "applied"
+    },
+    "R": {
+      "samples": 51,
+      "mean_ref_pps": 850.0,
+      "mean_meas_pps": 834.26,
+      "steady_state_error_pps": 15.74,
+      "steady_state_error_pct": 1.85,
+      "mae_pps": 47.18,
+      "rmse_pps": 58.2,
+      "max_abs_error_pps": 133,
+      "rise_time_10_90_ms": 0.0,
+      "overshoot_pct": 15.65,
+      "settling_time_5pct_ms": "N/A (not settled within ±5%)",
+      "steady_std_pps": 38.14,
+      "pwm_sat_pct": 0.0,
+      "nonzero_pwm_when_ref_zero": 0,
+      "pwm_basis": "applied"
+    },
+    "lr_mean_abs_diff_pps": 45.85,
+    "telemetry_hz": 25.23,
+    "samples_total": 98
+  }
+}

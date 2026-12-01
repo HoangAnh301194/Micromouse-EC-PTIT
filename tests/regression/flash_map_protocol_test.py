@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check actual C map generator and CRC against independent Python zlib and JS UI."""
+"""Check the C map generator, UART frames, and saved map stream validation."""
 from pathlib import Path
 import importlib.util
 import os
@@ -59,6 +59,16 @@ int main(void) {
             assert actual[0:4]==b"MAP1"
             assert all(x<=15 for x in actual[8:])
             print("PASS: C-generated map",n,"x",n,"payload",len(actual),"CRC",crc)
+            log = Path(root) / "map.txt"
+            frames = [f"MAPCFG,w={n},h={n},crc={crc},src=RAM"]
+            for y in range(n):
+                row = "".join(f"{wall:X}" for wall in actual[8+y*n:8+(y+1)*n])
+                frames.append(f"MAPROW,y={y},hex={row}")
+            frames.append(f"MAPEND,rows={n},crc={crc}")
+            log.write_text("\n".join(f"12:00:00.000 {frame}" for frame in frames),
+                           encoding="utf-8")
+            outcome = tool.verify_map_log(log)
+            assert outcome["status"] == "PASS" and outcome["frames"][0]["fake_pattern_matches"]
     for n in (5,16):
         payload=tool.make_map(n)
         lines=[

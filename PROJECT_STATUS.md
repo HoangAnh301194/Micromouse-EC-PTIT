@@ -4,20 +4,64 @@
 
 **Nguyên tắc:** trạng thái *đã bàn giao* chỉ áp dụng trong phạm vi đã kiểm tra; CI PASS không thay thế phép đo trên MCU và encoder có xung không chứng minh đã đo được điện áp/dòng điện. Khi có kết quả mới, cập nhật hồ sơ này và giữ nguyên các log gốc.
 
+## Tối ưu bộ Preset `Turn Arc` cho Sa bàn `180 mm` (`wall=12 mm`, `width=85 mm`, `63/42 mm`) — 02/12/2026 (`giomuadongbac`)
+
+- **Firmware & UI (`src/turn_arc_core.c`, `tools/classic_spp_dashboard.py`):**
+  - Cập nhật `TurnArc_GetPreset` (`angle_kp = 6.5f` thay cho `4.0f` để dứt khoát đuôi giảm tốc `DECEL`) và toàn bộ 8 preset (`SS90E: 180/300/2000/32/5`, `SS90F: 230/380/2400/22/4`, `SS180: 215/175/1100/1/5`, `SD45/DS45: 220/260/1600/20/15`, `SD135/DS135: 210/230/1400/5/10`, `DD90: 200/320/2000/24/5`) theo kích thước ô `180 mm`, tường `12 mm`, thân xe `85 mm` (`axle -> mũi 63 mm`, `axle -> đuôi 42 mm`).
+  - Đồng bộ mặc định `ta_vars` trên Dashboard khớp `SS90E` (`180.0 / 300.0 / 2000 / 32.0 / 5.0 / 6.50`).
+- **Trạng thái xác minh tách bạch (02/12/2026):**
+  - *Native C & Python (`PASS`):* `tests/regression/turn_arc_native_test.py` (8 preset × 2 chiều ±180 wrap) và `py_compile tools/classic_spp_dashboard.py` đều **PASS**.
+  - *Biên dịch & Nạp ST-Link (`PASS`):* `genericSTM32F411CE` (`SUCCESS`) và `mode_menu_96m` (`RAM 10.3%` / `13.496 B`, `Flash 36.4%` / `95.508 B`, `Verified OK`). Chưa chạy kiểm chứng lại `SS90E` mới trên sàn.
+
+## Tích hợp Giai đoạn 3 Hiệu chuẩn dọc `L0/R0` vào `Double Wall` — 02/12/2026 (`giomuadongbac`)
+
+- **Firmware (`src/double_wall.c`):**
+  - Tích hợp `longitudinal_cal_core` (`LC_GetDefaultConfig`, `LC_Reset`, `LC_Step`) chạy ở 500 Hz trong `DW_Tick()` (`phase == 2U`) trên tín hiệu `ir.raw_adc[IR_WALL_L0]` và `ir.raw_adc[IR_WALL_R0]` (đã trừ nền, không qua EMA để giữ đúng pha cạnh trụ/tường), với `x_enc_mm = avg_d * MOTION_MM_PER_COUNT + 0.5f * lc_cfg.cell_length_mm` (bù offset `+90 mm` do `Double Wall` xuất phát từ tâm ô).
+  - Mỗi chặng `arm_leg_run()` đặt lại `LC_Reset(&lc_state)` và mốc `lc_yaw_origin` theo góc mục tiêu chặng (hoạt động đồng nhất cả lượt đi và lượt về `180°`).
+  - Khi `LC_Step` xác nhận cạnh hợp lệ (`correction_valid == 1`), `target_counts = (ONEBOX_TARGET_L * cfg.cells) - lroundf(cumulative_corr_mm / MOTION_MM_PER_COUNT)` (giới hạn phần bù tối đa theo số ô) để bù trực tiếp vào quãng đường còn lại trước khi giảm tốc/vào `Front Align` cuối hành lang.
+  - Bổ sung cờ `lc_en` (mặc định `1`) trong `DW,VALUES` và sự kiện `DW,LC,round=...,leg=...,cell=...,edge=...,side=...,dx100=...,cum100=...` phát từ `DW_Service()` (ngữ cảnh main loop). Giữ nguyên `src/encoder_onebox.c` thuần encoder và tiếp tục hoãn kết hợp `L45/R45` tới pha giải mê cung.
+- **Host & Test (`tools/spp_dual_log.py`, `tests/regression/spp_dual_log_test.py`):**
+  - Bổ sung tiền tố `"DW,LC,"` vào `is_menu_navigation_line()` để không trộn vào file `DW_CSV`.
+- **Trạng thái xác minh tách bạch (02/12/2026):**
+  - *Regression & `py_compile` (PASS trong phạm vi):* `longitudinal_cal_native_test.py` (`1/1`), `longitudinal_cal_lab_test.py` (`3/3`), `spp_dual_log_test.py`, `front_align_native_test.py`, `encoder_onebox_native_test.py` và `py_compile tools/spp_dual_log.py` đều **PASS** (`mode_menu_native_test.py` fail ở `ModeTest_Resources` dòng 270 do thay đổi khác không thuộc phạm vi `double_wall.c`/`longitudinal_cal_core`).
+  - *Biên dịch PlatformIO (PASS):* `genericSTM32F411CE` (`7.73 s`, RAM `5.7%` / `7.428 B`, Flash `19.2%` / `50.280 B`) và `mode_menu_96m` (`7.72 s`, RAM `10.3%` / `13.496 B`, Flash `36.4%` / `95.420 B`) đều **SUCCESS**.
+  - *Nạp ST-Link (PASS — 04:03 UTC+7):* Đã nạp `mode_menu_96m` (`95.436 B`, `RAM 10.3%`, `Flash 36.4%`) xuống STM32F411CE qua ST-Link (`7.01 s`, `Verified OK`, `Resetting Target`).
+  - *Chưa nghiệm thu phần cứng:* Chưa chạy lại `Double Wall` trên sa bàn `180 mm` sau bản nạp bù offset tâm ô `+90 mm`.
+
+## Thống nhất chuẩn 1 cell = `180.0 mm` / `2410 counts` (Phương án A) — 02/12/2026 (`giomuadongbac`)
+
+- **Phạm vi & quyết định:** Theo xác nhận của user (Phương án A, sửa cả firmware và host, giữ nguyên hoãn tích hợp `L45/R45` tới bước giải mê cung):
+  - Quy chuẩn `ONEBOX_CELL_MM = 180.0f` và `ONEBOX_TARGET_L = ONEBOX_TARGET_R = 2410L` ($\text{round}(180 / (\pi \times 34 / 1430)) = 2409.79$) trong [`include/encoder_onebox_core.h`](include/encoder_onebox_core.h), khớp `< 0.01%` với động học [`src/motion.c`](src/motion.c) (`MM_PER_PULSE`) và [`include/wall_pid_test_core.h`](include/wall_pid_test_core.h) (`WP_CELL_MM = 180.0f`), đồng thời nằm giữa dữ liệu đẩy tay `25/11` (`2413.9`) và `02/12` (`2404.8`).
+  - Cập nhật `MOTION_MM_PER_COUNT = (ONEBOX_CELL_MM / (float)ONEBOX_TARGET_L)` trong [`include/encoder_onebox_core.h`](include/encoder_onebox_core.h), `TURN_ARC_COUNTS_PER_MM = ((float)ONEBOX_TARGET_L / ONEBOX_CELL_MM)` trong [`include/turn_arc_core.h`](include/turn_arc_core.h) (sửa lỗi scale `/ 165.0f` cũ), comment `180 mm` trong [`include/motion.h`](include/motion.h) / [`src/motion.c`](src/motion.c) (giữ nguyên `entry_mm`/`exit_mm` để tune thực nghiệm riêng), và lệnh `'f'`/`'F'` nhánh legacy trong [`src/main_runtime.c`](src/main_runtime.c) lên `180.0f`. Các module dùng `ONEBOX_TARGET_L` (`src/double_wall.c`, `src/encoder_onebox.c`, `src/turn_arc.c`, `src/main_runtime.c`) tự đồng bộ.
+  - Đồng bộ host Python (`tools/spp_dual_log.py` với `ONEBOX_CELL_MM = 180.0`, `ONEBOX_CELL_COUNTS = 2410`; `tools/wheel_plot_data.py`; `tools/classic_spp_dashboard.py`; `tools/motion_experiment.py` `CELL_SIZE_MM = 180.0`; `tools/motion_dashboard_tab.py` preset `180/360/540/900 mm`; `tools/motion_test_runner.py` Stage D `180/360 mm`), regression tests (`encoder_onebox_native_test.py`, `front_align_native_test.py`, `motion_analysis_test.py`, `spp_motion_protocol_test.py`) và tài liệu hiện hành (`docs/classic_spp/MOTION_PROTOCOL.md`, `docs/mode_menu/README.md`). Giữ nguyên log lịch sử trong `results/`/`logs/`.
+- **Trạng thái xác minh tách bạch (02/12/2026):**
+  - *Native C & Python Regression + `py_compile` (14/15 PASS):* `encoder_onebox_native_test.py`, `front_align_native_test.py`, `turn_arc_native_test.py`, `drive_base_native_test.py`, `mode_menu_native_test.py`, `wheel_speed_pid_native_test.py` (2/2), `longitudinal_cal_native_test.py` (1/1), `longitudinal_cal_lab_test.py` (3/3), `wall_pid_4cell_native_test.py`, `motion_analysis_test.py`, `spp_dual_log_test.py`, `spp_motion_protocol_test.py` (3/3), `wheel_plot_data_test.py`, `classic_spp_protocol_test.py` (10/10) và `py_compile` 6 tool đều **PASS**. `tests/regression/double_wall_native_test.py` fail tại assert cũ `s.left==600` do `DW_Default.speed_pps` trong [`src/double_wall_core.c`](src/double_wall_core.c) đã được nâng lên `7000U` từ trước (không liên quan đợt sửa `180 mm`).
+  - *Biên dịch PlatformIO (PASS):* `genericSTM32F411CE` (`3.17 s`, RAM `5.7%` / `7.428 B`, Flash `19.2%` / `50.280 B`) và `mode_menu_96m` (`3.76 s`, RAM `10.0%` / `13.152 B`, Flash `33.0%` / `86.604 B`) đều **SUCCESS**.
+  - *Nạp ST-Link (PASS — 03:03 UTC+7):* Đã nạp `mode_menu_96m` (`86.604 B`, `RAM 10.0%`, `Flash 33.0%`) xuống STM32F411CE qua ST-Link (`5.97 s`, `Verified OK`, `Resetting Target`).
+  - *Chưa nghiệm thu phần cứng:* Chưa chạy kiểm chứng vận hành trên sa bàn `180 mm` với target `2410 counts` và cấu hình sau nạp.
+
+## Dọn Web BLE và chuẩn hóa Classic SPP — 02/12/2026
+
+- Gỡ giao diện trình duyệt, test web, công cụ Python GATT, firmware BLE RX/benchmark riêng và bốn profile BLE khỏi nhánh hiện tại. Các tài liệu BLE cũ bên dưới ghi lại những đợt thử trước đây.
+- Dashboard và Mode Menu tiếp tục dùng JDY-33 qua USART2 PA2/PA3. Benchmark SPP giữ 64 ca đo qua PA0 với motor khóa. Firmware benchmark nằm ở `src/classic_spp_rate_diag.c` và trình giải mã CRC16 nằm ở `tools/classic_spp_rate_protocol.py`. [Quy trình benchmark SPP](docs/system_debug/CLASSIC_SPP_REALTIME_RATE_20261028.md).
+- Flash Map vẫn dùng UART1 cho lệnh và xác minh. Có thể đọc lại các bản ghi map văn bản bằng `--map-log`. Logger Wall PID và Maze tiếp tục phát qua USART2. [Thu log qua COM SPP](docs/classic_spp/README.md#thu-log-văn-bản-nguyên-gốc) · [Chẩn đoán Flash Map](docs/system_debug/FLASH_MAP_WEB_PIPELINE.md).
+- Build local PASS cho hai profile chính và mười profile legacy có trong CI. File `firmware.bin` của hai profile chính giống từng byte với bản trước khi dọn. Các test Python và C native cho SPP, Flash Map, Wall PID, Mode Menu và Turn Arc PASS. Bộ test Turn PID cũ chỉ bỏ qua bốn kiểm tra cần file firmware chẩn đoán đã nghỉ. Lần dọn này chưa nạp hoặc chạy trên robot.
+
 ## Package Độc lập Hiệu chuẩn Dọc (Giai đoạn 1 & 2, chưa tích hợp) — 02/12/2026 (`giomuadongbac`)
 
 - **Giai đoạn 1 — Package Python (`tools/longitudinal_cal/`):**
   - Tạo package độc lập gồm `__init__.py`, `__main__.py`, `analyzer.py`, `png_plot.py`, `report.py`, `cli.py` và [tools/longitudinal_cal/README.md](tools/longitudinal_cal/README.md), không chỉnh sửa bất kỳ module firmware hoặc tool SPP nào khác.
-  - Hỗ trợ đọc trực tiếp file CSV đơn của `Mode 7 - All Sensors Test` chứa nhiều lần Start/Stop (`--auto-split` tách theo khoảng nghỉ `dt > 0.5 s` hoặc encoder nhảy lùi, `--post-segs` / `--wall-segs`), lọc `yaw` & trượt bánh (`max_lr_skew_mm`) **tương đối từ đầu mỗi đoạn**, đặt sàn `T_fall` cao hơn đuôi cao nhất của hai đường cong, xếp bin và xuất `summary.json`, `longitudinal_cal_params.h`, `profile_viewer.html` và ảnh PNG `profile_overlay.png`.
+  - Mặc định theo sa bàn **`180.0 mm`** (`D = 34 mm`, `PPR = 1430`), hỗ trợ đọc file CSV đơn của `Mode 7 - All Sensors Test` (`--auto-split` tách theo khoảng nghỉ `dt > 0.5 s` hoặc encoder nhảy lùi, `--post-segs` / `--wall-segs`, `--wheel-source avg|left|right`), lọc `yaw` & trượt bánh tương đối từ đầu mỗi đoạn, đặt sàn `T_fall` cao hơn đuôi hai đường cong, xuất `summary.json`, `longitudinal_cal_params.h`, `profile_viewer.html` và `profile_overlay.png`.
 - **Giai đoạn 2 — Module thuần C99 (`include/longitudinal_cal_core.h`, `src/longitudinal_cal_core.c`):**
   - Cài đặt độc lập phần cứng 3 tầng: Tầng 1 khử nhiễu nền (`LC_SubtractAmbient`) + `median3` tùy chọn (không EMA); Tầng 2 máy trạng thái trễ L/R độc lập (`LC_STATE_IDLE` / `SEEN_POST` / `SEEN_WALL`); Tầng 3 `Yaw Gating`, `Spatial Window Gating`, bù trễ vận tốc $v \cdot t_{\text{delay}}$, xử lý xung đột 2 bên và chống áp dụng lặp trong cùng ô (`one_correction_per_cell`, `cumulative_corr_mm`), xuất `dx_err_mm` (chưa tích hợp vào `double_wall.c` hay `motion.c`).
-- **Đo đạc thực tế Giai đoạn 1 (02/12/2026, motor khóa, `COM5`, [log gốc](logs/spp_runs/Mode%207%20-%20All%20Sensors%20Test%20-%2020261202_014445_146000_COM5/continuous_data.csv)):**
-  - Bộ phân tích tách đúng 9 lượt chạy thật (`Seg 2–4` Wall→Open, `Seg 5–7` Post Only — tự loại `Seg 5` do bánh phải không lăn, `Seg 8–10` Open→Wall); kết quả lưu tại [results/longitudinal_static_20261202/summary.json](results/longitudinal_static_20261202/summary.json) & [profile_overlay.png](results/longitudinal_static_20261202/profile_overlay.png).
-  - Cặp **`L0/R0` (hông)** đạt chuẩn (`R0`: `peak_post=198.0`, `peak_wall=635.0`, `T=(127,169,395)`, `X_post=118.46 mm`, `X_wall=122.77 mm`, **`shift=+4.31 mm`**; `L0`: `peak_post=118.5`, `peak_wall=474.0`, `T=(86,105,278)`, `X_post=120.73 mm`, `X_wall=140.00 mm` do nền đuôi `Case 1` còn `~75`). Cặp **`L45/R45`** quá yếu ở trụ đơn (`31.5 / 48.0 ADC`, không đạt).
+  - Đã cập nhật hằng hình học xe thực tế (`LC_CELL_LENGTH_DEFAULT_MM = 180.0f`, `LC_AXLE_TO_TAIL_MM = 42.0f`, `LC_AXLE_TO_FRONT_MM = 63.0f`, `LC_SENSOR_SIDE_AHEAD_MM = 57.0f`, `LC_SENSOR_FRONT_AHEAD_MM = 41.0f`) và giá trị mặc định `LC_GetDefaultConfig` theo lần đo tĩnh `180 mm`.
+- **Đo đạc thực tế Giai đoạn 1 trên sa bàn `180 mm` (02/12/2026, motor khóa, `COM5`, [log 023842](logs/spp_runs/Mode%207%20-%20All%20Sensors%20Test%20-%2020261202_023842_660000_COM5/continuous_data.csv)):**
+  - Trên 12 lượt đẩy 1 ô chuẩn của `ENC_L`: trung bình **`2404.8 xung` × `π×34/1430` = `179.62 mm` ≈ `180.0 mm`** (~`2410` xung/ô); đồng thời ghi nhận bánh phải (`ENC_R`) bị trượt/hụt nhẹ trong một số lượt đẩy tay (`Seg 2,3,7..12`).
+  - Kết quả phân tích cặp sạch `Seg 14,15,16` (`Post Only`) vs `Seg 7,8,9` (`Wall → Open`) tại [results/longitudinal_static_180mm_20261202/](results/longitudinal_static_180mm_20261202/longitudinal_cal_params.h): chốt **`L0/R0`** (`L0`: `T=(72,100,282)`, `X_post=134.67`, `X_wall=133.33`; `R0`: `T=(85,154,395)`, `X_post=133.89`, `X_wall=134.95`; khi đối chiếu `--wheel-source left` để loại trượt bánh phải ở `Seg 7..9`, `R0` đạt `T=(114,167,399)`, `X_post=132.76`, `X_wall=136.07`, `shift=+3.32 mm`); **`L45/R45`** loại (`29.0 / 52.5 ADC` ở trụ đơn). Cộng bù `57 mm` khớp đúng đỉnh trụ `180.5 mm` và mép trước tường `174.9–176.4 mm`.
 - **Trạng thái xác minh tách bạch (02/12/2026):**
-  - *Python Regression (PASS — mô phỏng + log thật):* `tests/regression/longitudinal_cal_lab_test.py` (3/3 tests **OK**) và `py_compile` **PASS**; `longitudinal_cal_native_test.py` compile **PASS** qua `arm-none-eabi-gcc -std=c99 -Wall -Wextra -Werror -c` (`skipped` chạy binary trên Windows do thiếu `gcc` trong `PATH`).
-  - *Biên dịch & Nạp ST-Link (PASS):* `pio run -e mode_menu_96m -t upload` nạp xuống STM32F411CEU6 thành công (`10.15 s`, RAM `9.9%` / `12.912 B`, Flash `30.2%` / `79.124 B`, `Verified OK`); `genericSTM32F411CE` build **SUCCESS** (`5.82 s`).
-  - *Chưa nghiệm thu:* chưa tích hợp Giai đoạn 3 vào `double_wall.c`/`motion.c`, chưa chạy binary test C-native trên host có `gcc` và chưa thử nghiệm động có motor.
+  - *Python & C99 Native Regression (PASS — mô phỏng + log thật):* `tests/regression/longitudinal_cal_lab_test.py` (3/3 **OK**), `tests/regression/longitudinal_cal_native_test.py` (**1/1 OK**, đã biên dịch `-std=c99 -O2 -Wall -Wextra -Werror` và thực thi thành công `LONGITUDINAL_CAL_NATIVE_PASS` bằng `gcc.exe`) và `py_compile` đều **PASS**.
+  - *Biên dịch PlatformIO (PASS):* `mode_menu_96m` (`14.40 s`, RAM `10.0%` / `13.152 B`, Flash `33.0%` / `86.596 B`) và `genericSTM32F411CE` (`14.01 s`, RAM `5.7%` / `7.428 B`, Flash `19.2%` / `50.280 B`) đều **SUCCESS** sau lần sửa cuối.
+  - *Chưa nghiệm thu:* chưa nạp lại sau khi cập nhật mặc định `180 mm` trong `longitudinal_cal_core.c` (do module chưa tích hợp runtime), chưa kiểm tra cơ khí bánh phải `ENC_R`, chưa tích hợp Giai đoạn 3 và chưa chạy kiểm chứng động có motor.
 
 ## PID Căn Tường Phía Trước (`L90/R90` -> Flash + Tích hợp Cuối Hành Lang Double Wall) — 02/12/2026 (`giomuadongbac`)
 
@@ -225,9 +269,9 @@
 
 Kiểm tra encoder/quãng đường bằng mốc ngoài, mm/pulse, RPM, độ lệch hai bánh, motor speed loop, yaw hold, rẽ 90/180 độ, dừng/coast; so sánh kết quả chuyển động thực với mục tiêu, không suy từ PID SHADOW.
 
-### P1 — USART2 BLE debug
+### P1 — Liên kết Classic SPP qua USART2
 
-Nghiệm thu TX/RX hai chiều, hàng đợi, gói rơi khi đầy, mất byte, độ trễ lệnh STOP dưới tải; xem xét kiểm tra clock USART2, tránh chặn CPU trong các API nhận/gửi; WebBLE UI chỉ là công cụ host, chưa chứng nhận chức năng mapping.
+Đo hàng đợi, gói rơi, mất byte và độ trễ lệnh STOP dưới tải. Dùng benchmark motor khóa để đo thông lượng và quy trình Mode Menu để kiểm tra bắt tay hai chiều. [Hướng dẫn Classic SPP](docs/classic_spp/README.md).
 
 ### P2 — MPU nâng cao và OLED
 

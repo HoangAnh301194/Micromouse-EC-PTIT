@@ -9,6 +9,8 @@ import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from turn_pid_pipeline import parse_sample,parse_kv,parse_imu,analyze,write_report,zip_session,offline,motor_sweep_steps
 
+TURN_PID_DIAG_SOURCE = Path(__file__).resolve().parents[1] / "src" / "turn_pid_diag.c"
+
 
 def sample(t,yaw,target=90,phase=1):
     return {
@@ -20,6 +22,11 @@ def sample(t,yaw,target=90,phase=1):
 
 
 class TurnTraceTests(unittest.TestCase):
+    def read_diagnostic_source(self):
+        if not TURN_PID_DIAG_SOURCE.is_file():
+            self.skipTest("Standalone Turn PID diagnostic source is retired")
+        return TURN_PID_DIAG_SOURCE.read_text(encoding="utf-8")
+
     def test_parse_exact_firmware_csv(self):
         line="TP,D,1,20,90,0,1,100,8900,50,60,70,80,90,10,-10,500"
         data=parse_sample(line)
@@ -443,7 +450,7 @@ class TurnTraceTests(unittest.TestCase):
         self.assertIsNone(sample_frame(40,75,640,1001,42,target=180))
 
     def test_coast_v13_fast_configuration_rate_and_pwm(self):
-        firmware=(Path(__file__).resolve().parent.parent/"src"/"turn_pid_diag.c").read_text()
+        firmware = self.read_diagnostic_source()
         for token in (
             "#define TP_COAST_RATE_90           700.0f",
             "#define TP_COAST_RATE_180          800.0f",
@@ -496,7 +503,7 @@ class TurnTraceTests(unittest.TestCase):
         self.assertEqual(b["single_brake_samples"],2)
         self.assertIsNotNone(frame(40,90,770,1000,47,target=180))
         self.assertIsNone(frame(40,90,770,1001,47,target=180))
-        firmware=(Path(__file__).resolve().parent.parent/"src"/"turn_pid_diag.c").read_text()
+        firmware = self.read_diagnostic_source()
         self.assertIn("TP_SINGLEBRAKE=12",firmware)
         self.assertIn("if(c=='n')tp.profile=TP_SINGLEBRAKE;",firmware)
         self.assertIn("TP_SINGLE_RATE_90           650.0f",firmware)
@@ -504,7 +511,7 @@ class TurnTraceTests(unittest.TestCase):
     def test_singlebrake_v15_180_early_release_preserves_90(self):
         # Source-level regression guard. Hardware trajectory itself still
         # requires real floor data; this does NOT simulate dynamics.
-        firmware=(Path(__file__).resolve().parent.parent/"src"/"turn_pid_diag.c").read_text()
+        firmware = self.read_diagnostic_source()
         self.assertIn("#define TP_SINGLE_180_BRAKE_RELEASE_RATE  330.0f",firmware)
         self.assertIn("#define TP_SINGLE_180_COAST_EXIT_RATE    120.0f",firmware)
         self.assertIn("#define TP_SINGLE_180_COAST_MIN_MS        30U",firmware)
@@ -551,7 +558,7 @@ class TurnTraceTests(unittest.TestCase):
     def test_coast_uart_profile_selection_matches_index_11(self):
         # Regression: TP_COAST is already the motor coast phase (2).
         # UART 'c' must select the separate motion profile index 11.
-        firmware=(Path(__file__).resolve().parent.parent/"src"/"turn_pid_diag.c").read_text()
+        firmware = self.read_diagnostic_source()
         self.assertIn("TP_COAST_PROFILE=11",firmware)
         self.assertIn("if(c=='c')tp.profile=TP_COAST_PROFILE;",firmware)
         self.assertIn("profiles[TP_COAST_PROFILE]",firmware)

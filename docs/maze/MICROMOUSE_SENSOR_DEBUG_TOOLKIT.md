@@ -18,8 +18,8 @@
 
 | Tool | Chạy ở đâu | Vai trò |
 |---|---|---|
-| `maze_sensor_capture_96m` | STM32, **motor-locked** | Thu 6× EMA0.10 + encoder L/R + yaw/gyro + timestamp/scan, 200 Hz, tối đa 512 mẫu (2,56 s). PA0 START/STOP; dump BLE sau capture; không dùng UART1, không ghi Flash. |
-| `maze_sensor_capture_report.py` | PC offline | Giải mã `MC` từ Web BLE export; kiểm tra thứ tự, độ dài, FNV32, age, drop; tạo `trace.csv`, `capture_qc.json`, `viewer.html` tương tác. |
+| `maze_sensor_capture_96m` | STM32, **motor-locked** | Thu 6× EMA0.10 + encoder L/R + yaw/gyro + timestamp/scan, 200 Hz, tối đa 512 mẫu (2,56 s). PA0 START/STOP, phát log qua JDY-33 USART2 sau capture. |
+| `maze_sensor_capture_report.py` | PC offline | Giải mã `MC` từ log văn bản, kiểm tra thứ tự, độ dài, FNV32, age và drop. Tạo `trace.csv`, `capture_qc.json` và `viewer.html`. |
 | `ir_calibration_lab.py` | PC offline | Fit LUT phi tuyến **từng kênh + vật liệu + ánh sáng** trên các khoảng cách đo thật, isotonic monotonic, holdout; không extrapolate. |
 | `maze_wall_observer.py edges` | PC offline | Phát hiện ứng viên cạnh tường xuất hiện/mất; đo sai số vị trí mép với nhãn ground truth tính theo mm encoder. |
 | `maze_wall_observer.py fusion` | PC offline | Wall state `WALL/OPEN/UNKNOWN`, hai kênh mâu thuẫn → `UNKNOWN`; tạo ứng viên dữ liệu cell kế tiếp khi có hình học được đo. |
@@ -31,15 +31,15 @@ Ngắt **nguồn VM motor vật lý**, cấp 3,3 V logic, kiểm tra PA0 / PC13 
 
 ```powershell
 git pull --ff-only origin giomuadongbac
-python -m platformio run -e maze_sensor_capture_96m
-python -m platformio run -e maze_sensor_capture_96m -t upload
+python -m platformio run -c platformio_legacy.ini -e maze_sensor_capture_96m
+python -m platformio run -c platformio_legacy.ini -e maze_sensor_capture_96m -t upload
 ```
 
-- Kết nối Web BLE console `web/ble_debug_console.html`, đọc `MC,READY`.
+- Mở terminal ghi raw trên COM Classic SPP Outgoing rồi đợi `MC,READY`. [Cách thu log](../classic_spp/README.md#thu-log-văn-bản-nguyên-gốc).
 - **PA0 nhấn–thả** → START RAM capture. LED PC13 nháy nhanh.
 - Dịch robot qua 1–4 mép tường (trong **≤2,56 giây**); **nhấn–thả PA0 lần hai** để ngừng, hoặc tự đầy 512 mẫu.
-- LED sáng khi dump; BLE TX chia **20 byte /125ms**, rate danh định 160 B/s. 512 bản ghi ASCII có thể cần **vài phút**, đừng ngắt nguồn hoặc đóng kết nối trước `MC,END`.
-- **Export terminal** sau khi có `MC,END`; giữ nguyên từng dòng `MC,...`, không cắt bỏ phần giữa. Tool kiểm FNV32 và số thứ tự, thiếu/đổi một dòng sẽ FAIL. Tốc độ BLE danh định chưa phải thông lượng OTA được nghiệm thu. Bài thu này chỉ đo trên **robot đứng/move bằng tay**, không đo được IR ở tốc độ 0,9 m/s thực khi motor chạy.
+- LED sáng khi gửi log. Firmware gửi **20 byte mỗi 125 ms** qua USART2. Thu 512 bản ghi ASCII có thể mất vài phút. Giữ nguồn và kết nối đến `MC,END`.
+- Giữ nguyên từng dòng `MC,...`. Trình phân tích kiểm tra FNV32 và số thứ tự. Quy trình thu qua SPP của profile này chưa được thử trên robot. Bài thu này thực hiện khi robot đứng yên hoặc dịch chuyển bằng tay.
 
 ```powershell
 python tools/maze_sensor_capture_report.py --input maze_01_ble.txt

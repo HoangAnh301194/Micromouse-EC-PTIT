@@ -26,6 +26,8 @@ uint8_t DW_Step(DW_Core *s, const DW_Config *c, uint16_t l, uint16_t r, uint16_t
 uint8_t DW_StepWalls(DW_Core *s, const DW_Config *c, uint16_t l, uint16_t r, uint16_t lr, uint16_t rr, float dt, uint8_t mask);
 /* IR Wall PID + Gyro Z damping fusion. */
 uint8_t DW_StepFusion(DW_Core *s, const DW_Config *c, uint16_t l, uint16_t r, uint16_t lr, uint16_t rr, float gz_dps, float dt, uint8_t mask);
+/* Gyro Heading Hold step when mask == 0 (no side walls present). */
+uint8_t DW_StepHeading(DW_Core *s, const DW_Config *c, float target_yaw_deg, float current_yaw_deg, float gz_dps, float heading_kp);
 void DW_LossRamp(DW_Core *s, float initial_base, float initial_output, uint16_t missing);
 /* Open-loop PPS-to-PWM conversion, no encoder speed feedback. */
 int16_t DW_FeedforwardPWM(float reference, float ks, float kv);

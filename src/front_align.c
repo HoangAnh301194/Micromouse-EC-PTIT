@@ -3,6 +3,7 @@
 #include "double_wall.h"
 #include "drive_base.h"
 #include "turn_arc.h"
+#include "diag_straight.h"
 #include "encoder_onebox.h"
 #include "mode_test_resources.h"
 #include "flash_storage.h"
@@ -230,7 +231,7 @@ static uint8_t arm_run(uint32_t now) {
 
 void FA_Start(const ModeMenu *m, uint8_t resources, uint32_t now) {
     ensure_cfg();
-    if (!selected(m) || phase || result_pending || EncoderOneBox_IsRunning() || DW_Busy() || TA_Busy() ||
+    if (!selected(m) || phase || result_pending || EncoderOneBox_IsRunning() || DW_Busy() || TA_Busy() || DIAG_Busy() ||
         !Motor_OutputsLocked() || Board_ButtonPressed() || Board_GetClockFault() ||
         !Control_IsRunning() ||
         resources != (TEST_RES_IR | TEST_RES_MPU | TEST_RES_ENCODER | TEST_RES_MOTOR) ||

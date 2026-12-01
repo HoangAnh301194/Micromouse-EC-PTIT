@@ -216,6 +216,6 @@ flowchart LR
 ### B. Skip List — 21 File Chẩn đoán / Test / Benchmark trong `src/` (Bỏ qua khi sửa hệ thống chính)
 
 Các file sau bị khóa sau `#if defined(...)` (hoặc chỉ dùng cho profile thí nghiệm) và **không thuộc runtime production mặc định**:
-- **Integration / UART / BLE bench:** `ble_benchmark.c`, `ble_rx_diag.c`, `integration_serial.c`, `integration_sweep.c`, `uart_bench.c`
+- **Integration / UART / Classic SPP bench:** `classic_spp_rate_diag.c`, `integration_serial.c`, `integration_sweep.c`, `uart_bench.c`
 - **PID / Motion / System tests:** `system_test.c`, `turn_pid_diag.c` *(1.813 LOC)*, `speed_pid_diag.c`, `wall_pid_test.c`, `wall_pid_test_core.c`, `wall_pid_trace.c`, `motor_test.c`, `motor_startup.c`
 - **IR / OLED / Maze / Flash diagnostics:** `ir_filter.c`, `ir_filter_diag.c`, `ir_filter_burst_diag.c`, `ir_oled_test.c`, `oled_mpu_diag.c`, `maze_sensor_capture.c`, `flash_map_diag.c`, `flash_map_protocol.c`

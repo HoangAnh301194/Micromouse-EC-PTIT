@@ -1,5 +1,7 @@
 # BLE PA2/PA3 one-shot qualification — JDY-33
 
+> Historical procedure. The GATT tool and firmware profiles described here were retired from the active branch on 02/12/2026. For the retained bench test, see [Classic SPP throughput](CLASSIC_SPP_REALTIME_RATE_20261028.md).
+
 **Status:** Source + automated host parser + offline CI/build implementation; **physical
 JDY-33/STM32 bench results are not yet recorded**. Do not call this hardware
 qualified until real CSV/JSON has been uploaded. This is not the PA9/PA10 USB-TTL

@@ -1,5 +1,7 @@
 # BLE PA2/PA3 — chẩn đoán kết nối trước pipeline T01–T18 (2026-10-24)
 
+> Tài liệu lịch sử. Web BLE và các công cụ GATT trong bài này đã được gỡ khỏi nhánh đang dùng ngày 02/12/2026. [Hướng dẫn kiểm tra Classic SPP hiện tại](../classic_spp/README.md).
+
 ## Ghi nhận từ WebBLE log ngày 2026-10-24
 
 - `web/ble_debug_console.html` và bản sao cũ trong `tools/` (đã xóa khi dọn file trùng lặp ngày 24/10/2026)

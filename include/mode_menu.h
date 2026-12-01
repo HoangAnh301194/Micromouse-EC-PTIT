@@ -33,8 +33,9 @@
 #define MODE_MENU_FA_CAL_RUN 0U
 #define MODE_MENU_FA_SAVED 1U
 #define MODE_MENU_FA_BACK 2U
-#define MODE_MENU_TURN_COUNT 9U
-#define MODE_MENU_TURN_BACK 8U
+#define MODE_MENU_TURN_COUNT 10U
+#define MODE_MENU_TURN_DIAG 8U
+#define MODE_MENU_TURN_BACK 9U
 const char *ModeMenu_IRName(uint8_t page,uint8_t option);
 const char *ModeMenu_TurnName(uint8_t option);
 #define MODE_MENU_MPU_COUNT 8U

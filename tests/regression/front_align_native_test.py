@@ -108,11 +108,11 @@ int main(void)
     for (unsigned step = 0; step < 1500U; step++) {
         uint16_t l = sim_l90(dist_mm, yaw_deg, 2000U);
         uint16_t r = sim_r90(dist_mm, yaw_deg, 1500U);
-        float w_deg_s = (fa.w_ref * (165.0f / (float)ONEBOX_TARGET_L)) * (180.0f / 3.14159265f) / 37.5f;
+        float w_deg_s = (fa.w_ref * (ONEBOX_CELL_MM / (float)ONEBOX_TARGET_L)) * (180.0f / 3.14159265f) / 37.5f;
         assert(FA_Step(&fa, &cfg, l, r, 2000U, 1500U, w_deg_s, FA_DT));
-        /* Simple 1st-order wheel kinematics: 2414 counts per 165 mm, ~75 mm track. */
-        float v_mm_s = fa.v_ref * (165.0f / (float)ONEBOX_TARGET_L);
-        w_deg_s = (fa.w_ref * (165.0f / (float)ONEBOX_TARGET_L)) * (180.0f / 3.14159265f) / 37.5f;
+        /* Simple 1st-order wheel kinematics: 2410 counts per 180 mm, ~75 mm track. */
+        float v_mm_s = fa.v_ref * (ONEBOX_CELL_MM / (float)ONEBOX_TARGET_L);
+        w_deg_s = (fa.w_ref * (ONEBOX_CELL_MM / (float)ONEBOX_TARGET_L)) * (180.0f / 3.14159265f) / 37.5f;
         dist_mm -= v_mm_s * FA_DT;
         yaw_deg += w_deg_s * FA_DT;
         if (fa.settle_ticks >= FA_SETTLE_TICKS) break;

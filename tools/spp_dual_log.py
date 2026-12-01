@@ -10,8 +10,13 @@ FA_META = ("kp_d100", "ki_d100", "kd_d100", "kp_y100", "kd_y100", "kg100", "max_
 TURN_KEYS = ("ms", "kind", "dir", "phase", "target_cd", "yaw_cd", "err_cd", "gz_cd", "dist10", "v10", "w10", "ref_l", "ref_r", "sp_l", "sp_r", "pwm_l", "pwm_r", "dl", "dr", "imu")
 TURN_META = ("name", "dir", "speed10", "max_w10", "alpha", "entry10", "exit10", "akp100", "gkp100", "hkp100", "max_pwm")
 TURN_NAMES = ("SS90E", "SS90F", "SS180", "SD45", "DS45", "SD135", "DS135", "DD90")
+DIAG_KEYS = ("ms", "hcells", "yaw_cd", "err_cd", "gz_cd", "l45", "r45", "steer_h", "steer_p", "u", "ref_l", "ref_r", "sp_l", "sp_r", "pwm_l", "pwm_r", "dl", "dr", "rem", "imu")
+DIAG_META = ("speed_pps", "hkp100", "gkd100", "cap", "post_en", "post_th", "pkp100")
+ONEBOX_CELL_MM = 180.0
+ONEBOX_CELL_COUNTS = 2410
+ONEBOX_MM_PER_COUNT = ONEBOX_CELL_MM / ONEBOX_CELL_COUNTS
 
-DATA_PREFIXES = ("DW_CSV,", "DW,CAL_SAMPLE,", "FA_CSV,", "FA,CAL_SAMPLE,", "TURN_CSV,", "CAL_IR,", "PIVOT_CSV,", "MPU,", "IR,", "ENC,", "ALL,", "ONEBOX_CSV,", "ENC_CSV,", "CSV,", "DATA,", "MW,", "WI,", "WS,")
+DATA_PREFIXES = ("DW_CSV,", "DW,CAL_SAMPLE,", "FA_CSV,", "FA,CAL_SAMPLE,", "TURN_CSV,", "DIAG_CSV,", "CAL_IR,", "PIVOT_CSV,", "MPU,", "IR,", "ENC,", "ALL,", "ONEBOX_CSV,", "ENC_CSV,", "CSV,", "DATA,", "MW,", "WI,", "WS,")
 MENU_NAVIGATION_PREFIXES = (
     "Mode ", "Selected mode ", "System Test ", "System Test:",
     "Selected test ", "Encoder Test:", "Encoder Test option ",
@@ -27,7 +32,7 @@ def is_menu_navigation_line(line):
     return line.strip().startswith(MENU_NAVIGATION_PREFIXES + (
         "DW,MENU,", "DW,VALUES,", "DW,START,", "DW,RESULT,", "DW,REJECT,",
         "DW,CAL_START,", "DW,CAL_RESULT,", "DW,CAL_STAGE,", "DW,COUNTDOWN,", "DW,GUARD,", "DW,GUARD_WAIT,",
-        "DW,FA_BEGIN,", "DW,FA_END,",
+        "DW,FA_BEGIN,", "DW,FA_END,", "DW,LC,",
         "FA,VALUES,", "FA,START,", "FA,RESULT,", "FA,REJECT,", "FA,CAL_START,", "FA,CAL_RESULT,",
         "FA,CAL_SAVED,", "FA,CAL_SAVE_FAIL,", "FA,CAL_STAGE,", "FA,COUNTDOWN,", "FA,LOAD_FLASH,",
         "FA,GUARD,", "FA,GUARD_WAIT,",
@@ -35,6 +40,7 @@ def is_menu_navigation_line(line):
         "Double Wall:", "Double Wall option ", "Selected Double Wall option ",
         "Front Align:", "Front Align option ", "Selected Front Align option ",
         "TURN,MENU,", "TURN,VALUES,", "TURN,START,", "TURN,RESULT,", "TURN,REJECT,",
+        "DIAG,VALUES,", "DIAG,START,", "DIAG,RESULT,", "DIAG,REJECT,",
         "Motion Turn:", "Motion Turn option ", "Selected Motion Turn option ",
     ))
 
@@ -59,7 +65,7 @@ STATUS_PREFIXES = ("CAL,", "STATUS,", "Mode ", "Selected mode ", "SPP CONNECTED"
 
 def classify_spp_line(line):
     line = line.strip()
-    if line.startswith(("DW_CSV,", "DW,CAL_SAMPLE,", "FA_CSV,", "FA,CAL_SAMPLE,", "TURN_CSV,")):
+    if line.startswith(("DW_CSV,", "DW,CAL_SAMPLE,", "FA_CSV,", "FA,CAL_SAMPLE,", "TURN_CSV,", "DIAG_CSV,")):
         return "data"
     if line.startswith(STATUS_PREFIXES):
         return "status"
@@ -125,6 +131,19 @@ def decode_turn(line, keys=TURN_KEYS):
         return None
 
 
+def decode_diag(line, keys=DIAG_KEYS):
+    try:
+        fields = dict(x.split("=", 1) for x in line.strip().split(",")[1:])
+        d = {k: int(fields[k]) for k in keys}
+        if (not 0 <= d["ms"] < 2147483648 or not 1 <= d["hcells"] <= 20 or
+                not 0 <= d["l45"] <= 4095 or not 0 <= d["r45"] <= 4095 or
+                d["imu"] not in (0, 1)):
+            return None
+        return d
+    except (ValueError, KeyError):
+        return None
+
+
 def sensor_test_csv(line, host_time=None):
     """Return (sensor, header, row) for one complete sensor-only CSV record.
 
@@ -149,6 +168,11 @@ def sensor_test_csv(line, host_time=None):
         if d is None:
             return None
         return ("TURN", TURN_KEYS, tuple(str(d[k]) for k in TURN_KEYS))
+    if line.startswith("DIAG_CSV,"):
+        d = decode_diag(line, DIAG_KEYS)
+        if d is None:
+            return None
+        return ("DIAG", DIAG_KEYS, tuple(str(d[k]) for k in DIAG_KEYS))
     if line.startswith(("FA_CSV,", "FA,CAL_SAMPLE,")):
         cal = line.startswith("FA,CAL_SAMPLE,")
         keys = FA_CAL_KEYS if cal else FA_KEYS
@@ -243,12 +267,12 @@ def sensor_test_csv(line, host_time=None):
         if not all(_DECIMAL.fullmatch(fields.get(k,"")) for k in keys) or not 1<=int(fields["cells"])<=15: return None
         if not all(_DECIMAL.fullmatch(fields.get(k,"")) for k in ("dl","dr","remain")): return None
         n=int(fields["cells"]);avg=(int(fields["dl"])+int(fields["dr"]))/2
-        values+=(str(n),str(n*2414),f"{avg/2414:.5f}",f"{(n*2414-avg)*165/2414:.3f}",fields["base"],f"{int(fields['yaw_ref_cd'])/100:.2f}",f"{int(fields['yaw_cd'])/100:.2f}" if fields["valid"]=="1" else "",f"{-int(fields['angle_cd'])/100:.2f}" if fields["valid"]=="1" else "")
+        values+=(str(n),str(n*ONEBOX_CELL_COUNTS),f"{avg/ONEBOX_CELL_COUNTS:.5f}",f"{(n*ONEBOX_CELL_COUNTS-avg)*ONEBOX_MM_PER_COUNT:.3f}",fields["base"],f"{int(fields['yaw_ref_cd'])/100:.2f}",f"{int(fields['yaw_cd'])/100:.2f}" if fields["valid"]=="1" else "",f"{-int(fields['angle_cd'])/100:.2f}" if fields["valid"]=="1" else "")
         sensor="MULTI"
     if sensor=="ONEBOX" and "cells" in fields:
         if not all(_DECIMAL.fullmatch(fields.get(k,"")) for k in ("cells","base","dl","dr","remain")) or not 1<=int(fields["cells"])<=15:return None
         n=int(fields["cells"]);avg=(int(fields["dl"])+int(fields["dr"]))/2
-        values+=(str(n),str(n*2414),f"{avg/2414:.5f}",f"{(n*2414-avg)*165/2414:.3f}",fields["base"])
+        values+=(str(n),str(n*ONEBOX_CELL_COUNTS),f"{avg/ONEBOX_CELL_COUNTS:.5f}",f"{(n*ONEBOX_CELL_COUNTS-avg)*ONEBOX_MM_PER_COUNT:.3f}",fields["base"])
         sensor="MULTI_ENC"
     if sensor=="MPU":
         gz=fields.get("gz_cd","")
@@ -416,7 +440,27 @@ class DualSessionLog:
                 act=int(d.get("active","255"))
                 if d.get("page")=="9" and 0<=act<len(TURN_NAMES):
                     self.active_sensor="TURN";self.turn_name=TURN_NAMES[act]
+                elif d.get("page")=="9" and act==len(TURN_NAMES):
+                    self.active_sensor="DIAG"
             except (ValueError,KeyError):pass
+            return
+        if line.startswith("DIAG,VALUES,"):
+            try:
+                vals=dict(x.split("=",1) for x in line.split(",")[2:] if "=" in x)
+                self.diag_meta={k:vals[k] for k in DIAG_META if k in vals}
+                self.diag_hcells=vals.get("hcells","2")
+            except ValueError:self.diag_meta={}
+            return
+        if line.startswith("DIAG,START,"):
+            if self.active_sensor=="DIAG":
+                self._close_active();self._streaming=True
+                self.diag_run_meta=dict(getattr(self,"diag_meta",{}))
+                vals=dict(x.split("=",1) for x in line.split(",")[2:] if "=" in x)
+                if "hcells" in vals: self.diag_hcells=vals["hcells"]
+                self._open_run("DIAG",DIAG_KEYS+DIAG_META,host_time)
+            return
+        if line.startswith(("DIAG,RESULT,","DIAG,REJECT,")):
+            if self.active_sensor=="DIAG":self._streaming=False;self._close_active()
             return
         if line.startswith("TURN,VALUES,"):
             try:
@@ -596,7 +640,7 @@ class DualSessionLog:
             sample = datetime.now()
         stamp = sample.strftime("%Y%m%d_%H%M%S_%f")
 
-        if sensor in ("DW","DW_CAL","FA","FA_CAL","TURN","ENC", "ONEBOX", "HEADING", "CAL","MULTI","MULTI_ENC"):
+        if sensor in ("DW","DW_CAL","FA","FA_CAL","TURN","DIAG","ENC", "ONEBOX", "HEADING", "CAL","MULTI","MULTI_ENC"):
             if sensor in ("DW","DW_CAL"):
                 folder=self.root/"mode 7 - ir test - double wall"/("center_calibration" if sensor=="DW_CAL" else "multi_box_forward")
                 if sensor=="DW":
@@ -610,6 +654,9 @@ class DualSessionLog:
                 tname = str(meta.get("name") or getattr(self, "turn_name", "arc"))
                 tdir = "L" if str(meta.get("dir", "1")) == "1" else "R"
                 folder = self.root / "mode 7 - motion turn" / f"{tname}_{tdir}"
+            elif sensor == "DIAG":
+                hc = str(getattr(self, "diag_hcells", "2"))
+                folder = self.root / "mode 7 - motion turn" / f"DIAG_{hc}hc"
             elif sensor in ("MULTI","MULTI_ENC"):
                 folder=self.root/("mode 7 - encoder test - multi box forward - "+("heading" if sensor=="MULTI" else "encoder only"))/f"{self.multi_cells}_cells"
             elif sensor == "CAL":
@@ -662,7 +709,7 @@ class DualSessionLog:
             return None
         sensor, headers, values = record
         if self.active_sensor is None:
-            if self._has_menu_context or sensor in ("ENC", "ONEBOX", "HEADING", "MPU", "PIVOT", "CAL","MULTI","MULTI_ENC","DW","DW_CAL","FA","FA_CAL","TURN"):
+            if self._has_menu_context or sensor in ("ENC", "ONEBOX", "HEADING", "MPU", "PIVOT", "CAL","MULTI","MULTI_ENC","DW","DW_CAL","FA","FA_CAL","TURN","DIAG"):
                 # Encoder and MPU angle log is STRICTLY opt-in via Log Receive even after
                 # reconnect; never infer it from an unsolicited ENC frame.
                 return None
@@ -689,6 +736,7 @@ class DualSessionLog:
         if sensor=="DW":values=tuple(values)+tuple(str(getattr(self,"dw_run_meta",{}).get(k,"")) for k in META)
         elif sensor=="FA":values=tuple(values)+tuple(str(getattr(self,"fa_run_meta",{}).get(k,"")) for k in FA_META)
         elif sensor=="TURN":values=tuple(values)+tuple(str(getattr(self,"turn_run_meta",{}).get(k,"")) for k in TURN_META)
+        elif sensor=="DIAG":values=tuple(values)+tuple(str(getattr(self,"diag_run_meta",{}).get(k,"")) for k in DIAG_META)
         self._active_file.write(",".join(values) + "\n")
         return self.paths[sensor]
 

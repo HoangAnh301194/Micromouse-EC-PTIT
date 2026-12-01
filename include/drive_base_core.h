@@ -92,4 +92,25 @@ uint8_t DriveCal_Summarize(uint16_t *samples,
                            uint16_t *p10_out,
                            uint16_t *p90_out);
 
+/* Normalize an angle difference in degrees into [-180.0f, +180.0f]. */
+float DriveHeading_WrapDeg(float deg);
+
+/* Compute steering differential PPS (left = base + steer, right = base - steer)
+ * to hold target_yaw_deg using CCW-positive IMU yaw (deg) and gyro-Z (deg/s). */
+float DriveHeading_Steer(float target_yaw_deg,
+                         float current_yaw_deg,
+                         float gz_dps,
+                         float heading_kp,
+                         float gyro_kd,
+                         float cap_pps);
+
+/* Compute repulsive diagonal post-avoidance steering PPS from L45/R45 excess
+ * above thresholds (positive steers right away from L45, negative left from R45). */
+float DriveDiag_PostSteer(uint16_t l45_adc,
+                          uint16_t r45_adc,
+                          uint16_t post_th_l45,
+                          uint16_t post_th_r45,
+                          float post_kp,
+                          float post_cap_pps);
+
 #endif

@@ -2,10 +2,10 @@
 """Offline maze-transition readiness suite, never moves motors or flashes MCU.
 
 preflight   Execute safe existing software regression tests; optional compile only.
-motion      Analyze several exported BLE wall-PID terminal logs together.
+motion      Analyze several saved wall-PID terminal logs together.
 wall-events Calibrate one threshold per IR channel on labelled TRAIN CSV and
             evaluate on a separate labelled TEST CSV with hysteresis and debounce.
-all         Run preflight + BLE motion batch + wall-events together, offline.
+all         Run preflight, motion analysis, and wall-events together offline.
 
 No threshold here is wired into the Wall PID motion controller.
 """
@@ -98,7 +98,7 @@ def analyze_motion(logs: list[Path], out: Path, target_mm: float = 720.0,
                    tolerance_mm: float = 15.0,
                    drift_review_mm: float = 30.0) -> dict:
     if not logs:
-        raise ValueError("Provide at least one exported BLE terminal log")
+        raise ValueError("Provide at least one saved wall-PID terminal log")
     parser = load_wall_pid_parser()
     rows = []
     for file in logs:
@@ -380,7 +380,7 @@ def main(argv=None):
     a = sub.add_parser("preflight", help="Software tests and optional compile; never flash")
     a.add_argument("--build", action="store_true")
     a.add_argument("--out", type=Path, default=ROOT/"results/maze_readiness/preflight")
-    b = sub.add_parser("motion", help="Aggregate BLE exported logs; offline only")
+    b = sub.add_parser("motion", help="Aggregate saved wall-PID terminal logs offline")
     b.add_argument("--logs", type=Path, nargs="+", required=True)
     b.add_argument("--out", type=Path, default=ROOT/"results/maze_readiness/motion")
     b.add_argument("--target-mm", type=float, default=720.0)

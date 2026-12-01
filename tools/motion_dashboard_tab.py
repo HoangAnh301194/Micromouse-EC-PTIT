@@ -3,7 +3,7 @@
 
 Provides:
 - Left/Right independent Wheel Speed PI+FF configuration (Read/Apply/Restore/Reset)
-- 5 Motion Test modes: Wheel Speed, Straight Profile (165mm cell), Turn Profile,
+- 5 Motion Test modes: Wheel Speed, Straight Profile (180mm cell), Turn Profile,
   Velocity Control (with kinematics preview), and Quick Step (LOW/MEDIUM/HIGH)
 - Per-run CSV logging via MotionCsvLogger (shared with headless runner)
 - Non-blocking live plots (10-15 FPS) with separate PPS & PWM axes and chassis view
@@ -304,8 +304,9 @@ class MotionControlTab(ttk.Frame):
     def _build_straight_subtab(self) -> None:
         f = ttk.Frame(self.mode_tabs, padding=6)
         self.mode_tabs.add(f, text="Straight Profile")
-        self.st_preset = tk.StringVar(value="1 Cell (165 mm)")
-        self.st_dist = tk.StringVar(value=str(int(CELL_SIZE_MM)))
+        cell_mm = int(round(CELL_SIZE_MM))
+        self.st_preset = tk.StringVar(value=f"1 Cell ({cell_mm} mm)")
+        self.st_dist = tk.StringVar(value=str(cell_mm))
         self.st_maxv = tk.StringVar(value="100.0")
         self.st_minv = tk.StringVar(value="60.0")
         self.st_endv = tk.StringVar(value="0.0")
@@ -317,7 +318,14 @@ class MotionControlTab(ttk.Frame):
         self.st_maxw = tk.StringVar(value="120.0")
         self.st_hold = tk.BooleanVar(value=False)
 
-        presets = ["1 Cell (165 mm)", "2 Cells (330 mm)", "3 Cells (495 mm)", "5 Cells (825 mm)", "Custom"]
+        cell_mm = int(round(CELL_SIZE_MM))
+        presets = [
+            f"1 Cell ({cell_mm} mm)",
+            f"2 Cells ({2 * cell_mm} mm)",
+            f"3 Cells ({3 * cell_mm} mm)",
+            f"5 Cells ({5 * cell_mm} mm)",
+            "Custom",
+        ]
         ttk.Label(f, text="Preset:").grid(row=0, column=0, sticky="w")
         cb = ttk.Combobox(f, textvariable=self.st_preset, values=presets, state="readonly", width=18)
         cb.grid(row=0, column=1, padx=4, pady=2)
@@ -338,11 +346,10 @@ class MotionControlTab(ttk.Frame):
             ttk.Entry(f, textvariable=var, width=10).grid(row=r, column=c + 1, padx=4, pady=1, sticky="w")
 
     def _on_st_preset(self, _evt=None) -> None:
+        cell_mm = int(round(CELL_SIZE_MM))
         m = {
-            "1 Cell (165 mm)": "165",
-            "2 Cells (330 mm)": "330",
-            "3 Cells (495 mm)": "495",
-            "5 Cells (825 mm)": "825",
+            f"{n} Cell{'s' if n > 1 else ''} ({n * cell_mm} mm)": str(n * cell_mm)
+            for n in (1, 2, 3, 5)
         }
         val = m.get(self.st_preset.get())
         if val:

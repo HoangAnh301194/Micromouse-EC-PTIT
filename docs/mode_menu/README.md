@@ -12,7 +12,7 @@ Motor **bị khóa lúc khởi động**, chỉ `Mode 7 → Encoder Test →
 
 - KEY PA0 vật lý: nhấn ngắn để chuyển, giữ ít nhất 400 ms để chọn; debounce 30 ms.
 - Hai nút SPP **Chuyển (KEY ngắn)** và **Chọn (KEY giữ)** gửi một byte ASCII `N` hoặc `K` đến STM32. Mỗi cú nhấn gửi một sự kiện logic, không giữ phím điện tử 400 ms.
-- **Start test** gửi `G`, **Stop test** gửi `P`. Trong Log Receive, hai lệnh điều khiển các phiên ghi encoder; trong 1 Box Forward, `G` khởi động **một lượt đi thẳng 165 mm**, `P` dừng. Với IR/MPU/All, chúng điều khiển luồng cảm biến. Dashboard cập nhật trạng thái theo ACK.
+- **Start test** gửi `G`, **Stop test** gửi `P`. Trong Log Receive, hai lệnh điều khiển các phiên ghi encoder; trong 1 Box Forward, `G` khởi động **một lượt đi thẳng 180 mm** (`2410` counts), `P` dừng. Với IR/MPU/All, chúng điều khiển luồng cảm biến. Dashboard cập nhật trạng thái theo ACK.
 - Sau khi chọn cổng COM Bluetooth **Outgoing**, dashboard gửi byte `?` để kiểm tra hai chiều. Nếu không thấy `SPP CONNECTED`, desktop tự gửi lại mỗi 0,8 giây trong sáu lần đầu rồi giảm xuống mỗi 3 giây. Chỉ khi nhận **đúng** bản tin này, hai nút mới được bật. Mở được COM không có nghĩa là MCU đã sẵn sàng nhận lệnh.
 - Mọi thao tác đọc/ghi serial được thực hiện trong cùng worker thread; Tkinter chỉ gửi lệnh vào queue.
 
@@ -28,7 +28,7 @@ Main menu:
 6. Reset Map
 7. System Test   --> 1. IR Test
                      2. Encoder Test --> 1. Log Receive        [IDLE until START]
-                                         2. 1 Box Forward       [START -> 165 mm]
+                                         2. 1 Box Forward       [START -> 180 mm / 2410 counts]
                                          3. 5 Box Forward       [NO MOTION]
                                          4. Pivot 90 Left       [NO MOTION]
                                          5. Pivot 90 Right      [NO MOTION]
@@ -440,7 +440,7 @@ py tools/classic_spp_smoke_probe.py --port COM16 --seconds 20
 
 COM16 must be the **actual Outgoing** port; verify Windows
 Bluetooth settings or `py tools/classic_spp_link_diag.py --list`.
-Close Web BLE during Classic SPP isolation. The probe transmits only `?`.
+Close any application holding the Outgoing COM port during Classic SPP isolation. The probe transmits only `?`.
 In addition to printed bytes/lines/heartbeat/PONG counts, visually observe
 whether PC13 blinks once per second.
 

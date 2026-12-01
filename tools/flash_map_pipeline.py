@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""USART1 PA9/PA10 flash-map diagnostic; WebBluetooth on PA2/PA3 runs separately.
+"""USART1 PA9/PA10 flash-map diagnostic and offline map stream audit.
 
 Default is READ-ONLY/PREVIEW ONLY. Flash programming is never automatic.
 Use --write-size N --allow-flash-write --backup-confirmed to opt in once.
-The browser connects through JDY-33 and independently checks MAPCFG/ROW/END CRC.
+Use --map-log to verify a captured MAPCFG/ROW/END stream independently.
 """
 from __future__ import annotations
 import argparse
@@ -72,8 +72,8 @@ def verify_uart(lines: list[str], n: int, source: str) -> dict:
                 crc32="%08X" % expected_crc, uart_rows=n, status="PASS")
 
 
-def verify_web_export(path: Path) -> dict:
-    """Audit exact BLE frames exported from web, not just a PASS status line."""
+def verify_map_log(path: Path) -> dict:
+    """Verify CRC32 and row data in a captured MAPCFG/ROW/END stream."""
     raw = path.read_text(encoding="utf-8")
     sessions = []
     active = None
@@ -107,12 +107,13 @@ def verify_web_export(path: Path) -> dict:
             sessions.append(dict(size=n, src=active["src"], crc32=actual_crc,
                                  rows=n, fake_pattern_matches=match_fake, status="PASS"))
             active = None
-    assert sessions, "No complete MAPCFG/ROW/END BLE capture found"
-    return dict(ble_capture=str(path), frames=sessions, status="PASS")
+    assert sessions, "No complete MAPCFG/ROW/END capture found"
+    return dict(capture=str(path), frames=sessions, status="PASS")
 
 
 def upload_diagnostic():
-    command = [sys.executable, "-m", "platformio", "run", "-e", ENV, "-t", "upload"]
+    command = [sys.executable, "-m", "platformio", "run", "-c", "platformio_legacy.ini",
+               "-e", ENV, "-t", "upload"]
     print("Running ST-Link upload; verify programmer does not mass erase sector 6/7.")
     subprocess.run(command, cwd=ROOT, check=True)
 
@@ -159,7 +160,6 @@ def run_serial(args) -> dict:
             lines = capture(ser, "PREVIEW "+str(n), "FM_DONE,", 12, all_lines)
             assert any(x.startswith("FM_PREVIEW,size=%d,flash_written=0" % n) for x in lines)
             report["phases"].append(verify_uart(lines, n, "RAM"))
-            time.sleep(args.web_hold_seconds)
 
         if args.write_size:
             n = args.write_size
@@ -198,9 +198,9 @@ def main():
                    help="Explicitly permit a single on-board Flash program operation")
     p.add_argument("--backup-confirmed", action="store_true",
                    help="Confirm important prior calibration/map contents were backed up")
-    p.add_argument("--ble-log", type=Path, help="Audit a separately exported web BLE log")
-    p.add_argument("--web-hold-seconds", type=float, default=3.0,
-                   help="Pause after each preview for WebBLE visual inspection")
+    map_args = p.add_mutually_exclusive_group()
+    map_args.add_argument("--map-log", type=Path, help="Audit a saved text map stream")
+    map_args.add_argument("--ble-log", type=Path, help=argparse.SUPPRESS)
     p.add_argument("--output", type=Path, default=ROOT/"results"/"flash_map_diag",
                    help="Output folder for results JSON and raw UART log")
     a = p.parse_args()
@@ -210,15 +210,20 @@ def main():
         p.error("--write-size requires BOTH --allow-flash-write and --backup-confirmed")
     if a.write_size and not a.port:
         p.error("--write-size requires --port")
-    if not a.port and not a.ble_log and not a.flash:
-        p.error("Supply --port, --ble-log or --flash")
+    if not a.port and not (a.map_log or a.ble_log) and not a.flash:
+        p.error("Supply --port, --map-log or --flash")
     if a.flash:
         upload_diagnostic()
     report = {}
     if a.port:
         report = run_serial(a)
-    if a.ble_log:
-        report["web"] = verify_web_export(a.ble_log)
+    if a.map_log:
+        report["map_stream"] = verify_map_log(a.map_log)
+    elif a.ble_log:
+        # Preserve the report format for existing offline audit callers.
+        legacy = verify_map_log(a.ble_log)
+        legacy["ble_capture"] = legacy.pop("capture")
+        report["web"] = legacy
     a.output.mkdir(parents=True,exist_ok=True)
     tag = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
     dest = a.output / ("flash_map_" + tag + ".json")
@@ -227,7 +232,6 @@ def main():
         (a.output / ("flash_map_" + tag + ".log")).write_text(
             "\n".join(report["uart_log"])+"\n", encoding="utf-8")
     print("REPORT:", dest)
-    print("DONE: browser must be connected to JDY-33 or request a retransmission.")
 
 
 if __name__ == "__main__":

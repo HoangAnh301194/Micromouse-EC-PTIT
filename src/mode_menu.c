@@ -105,7 +105,7 @@ const char *ModeMenu_IRName(uint8_t page,uint8_t option)
 const char *ModeMenu_TurnName(uint8_t option)
 {
     static const char *const names[MODE_MENU_TURN_COUNT] = {
-        "SS90E", "SS90F", "SS180", "SD45", "DS45", "SD135", "DS135", "DD90", "Back"
+        "SS90E", "SS90F", "SS180", "SD45", "DS45", "SD135", "DS135", "DD90", "DIAG", "Back"
     };
     return option < MODE_MENU_TURN_COUNT ? names[option] : "None";
 }

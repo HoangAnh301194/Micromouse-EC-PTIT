@@ -3,7 +3,9 @@
 #include "double_wall_core.h"
 #include "drive_base.h"
 #include "front_align.h"
+#include "longitudinal_cal_core.h"
 #include "turn_arc.h"
+#include "diag_straight.h"
 #include "encoder_onebox.h"
 #include "mode_test_resources.h"
 #include "flash_storage.h"
@@ -57,6 +59,10 @@ static int32_t start_l, start_r, last_l, last_r, dl, dr;
 static float loss_base, loss_output;
 static IR_WallSnapshot ir;
 static uint8_t dw_front_align = 1U;
+static uint8_t dw_gyro_fallback = 1U;
+static float dw_heading_kp = 45.0f;
+static float leg_target_yaw = 0.0f;
+static uint8_t leg_yaw_valid = 0U;
 static FA_Core fa_pid;
 static Flash_FACenter fa_center;
 static uint8_t fa_center_valid;
@@ -66,6 +72,13 @@ static uint16_t fa_ticks, fa_missing, fa_deb_l, fa_deb_r;
 static uint16_t fa_start_l90, fa_start_r90, fa_end_l90, fa_end_r90;
 static int32_t fa_end_ed, fa_end_ey;
 static const char *fa_end_why;
+static LC_Config lc_cfg;
+static LC_State lc_state;
+static uint8_t dw_lc_enabled = 1U, lc_yaw_valid = 0U;
+static float lc_yaw_origin = 0.0f;
+static volatile uint8_t lc_event_pending;
+static int32_t lc_ev_cell, lc_ev_dx100, lc_ev_cum100;
+static uint8_t lc_ev_edge, lc_ev_side, lc_ev_round, lc_ev_leg;
 
 static uint32_t lock(void) { uint32_t x = __get_PRIMASK(); __disable_irq(); return x; }
 static void unlock(uint32_t x) { if (!x) __enable_irq(); }
@@ -94,12 +107,13 @@ void DW_Live(void) {
 void DW_Report(void) {
     Flash_FACenter tmp;
     uint8_t fa_saved = (!phase) ? (Flash_LoadFrontCenter(&tmp) == FLASH_OK ? 1U : 0U) : fa_center_valid;
-    BT_Printf("DW,VALUES,kp100=%lu,ki100=%lu,kd100=%lu,kg100=%lu,cap=%lu,speed_pps=%u,cells=%u,rounds=%u,valid=%u,lr=%u,rr=%u,busy=%u,front_align=%u,fa_saved=%u\r\n",
+    BT_Printf("DW,VALUES,kp100=%lu,ki100=%lu,kd100=%lu,kg100=%lu,cap=%lu,speed_pps=%u,cells=%u,rounds=%u,valid=%u,lr=%u,rr=%u,busy=%u,front_align=%u,fa_saved=%u,gyro_fb=%u,lc_en=%u\r\n",
               (unsigned long)(cfg.kp * 100), (unsigned long)(cfg.ki * 100), (unsigned long)(cfg.kd * 100),
               (unsigned long)(cfg.kg * 100), (unsigned long)cfg.cap, (unsigned)cfg.speed_pps,
               (unsigned)cfg.cells, (unsigned)dw_rounds, (unsigned)center_valid,
               (unsigned)center.left, (unsigned)center.right, (unsigned)phase,
-              (unsigned)dw_front_align, (unsigned)fa_saved);
+              (unsigned)dw_front_align, (unsigned)fa_saved, (unsigned)dw_gyro_fallback,
+              (unsigned)dw_lc_enabled);
 }
 
 static void stop(const char *why, uint8_t brake) {
@@ -107,6 +121,8 @@ static void stop(const char *why, uint8_t brake) {
     next_act = DW_ACT_FINISH;
     DW_Reset(&pid);
     FA_Reset(&fa_pid);
+    LC_Reset(&lc_state);
+    lc_event_pending = 0U;
     DriveBase_ResetWheels(&dw_wheels);
     if (brake) {
         Motor_Brake();
@@ -171,7 +187,7 @@ static void guard_report(const char *why, IR_WallStatus st, const IR_WallSnapsho
               thresholds.wall_off_l0, thresholds.wall_off_r0, (unsigned)mask);
 }
 
-static uint8_t arm_leg_run(uint32_t now, uint8_t expected_phase) {
+static uint8_t arm_leg_run(uint32_t now, uint8_t expected_phase, uint8_t *mask_out) {
     IR_WallSnapshot v = {0};
     uint32_t x = lock();
     if (phase != expected_phase) { unlock(x); return 0U; }
@@ -184,11 +200,16 @@ static uint8_t arm_leg_run(uint32_t now, uint8_t expected_phase) {
         guard_report(why, st, &v, mask);
         return 0U;
     }
+    float yaw_deg = 0.0f, gz_dps = 0.0f;
+    uint8_t imu_ok = (dw_mpu && dw_mpu->calibrated && DriveBase_ReadIMU(dw_mpu, &yaw_deg, &gz_dps)) ? 1U : 0U;
+    uint8_t mask_ok = (mask != 0U) || (dw_gyro_fallback && imu_ok && st == IR_WALL_VALID);
     if (mask != arm_good_mask) { arm_good_mask = mask; arm_good_since = now; }
-    if (!mask || (expected_phase == 4U && (uint32_t)(now - arm_good_since) < DW_ARM_STABLE_MS)) {
+    if (!mask_ok || (expected_phase == 4U && (uint32_t)(now - arm_good_since) < DW_ARM_STABLE_MS)) {
         uint32_t limit = (expected_phase == 4U) ? (DW_ARM_DELAY_MS + DW_ARM_RETRY_MS) : (DW_SETTLE_MS + DW_ARM_RETRY_MS);
         if ((uint32_t)(now - stage_started) >= limit) {
-            why = (st != IR_WALL_VALID) ? "START_IR_NOT_READY" : !mask ? "START_NO_WALL" : "START_IR_UNSTABLE";
+            why = (st != IR_WALL_VALID) ? "START_IR_NOT_READY" :
+                  (!mask && dw_gyro_fallback && !imu_ok) ? "START_MPU_NOT_READY" :
+                  !mask ? "START_NO_WALL" : "START_IR_UNSTABLE";
             stop(why, 0U);
             unlock(x);
             guard_report(why, st, &v, mask);
@@ -203,6 +224,11 @@ static uint8_t arm_leg_run(uint32_t now, uint8_t expected_phase) {
     ir = v;
     if (!Motor_OneBoxUnlockOutputs()) { stop("MOTOR", 0U); unlock(x); return 0U; }
     DW_Reset(&pid);
+    LC_GetDefaultConfig(&lc_cfg);
+    LC_Reset(&lc_state);
+    lc_yaw_valid = imu_ok;
+    lc_yaw_origin = imu_ok ? yaw_deg : 0.0f;
+    lc_event_pending = 0U;
     DriveBase_ResetWheels(&dw_wheels);
     start_l = last_l = Encoder_GetLeftCount();
     start_r = last_r = Encoder_GetRightCount();
@@ -210,6 +236,8 @@ static uint8_t arm_leg_run(uint32_t now, uint8_t expected_phase) {
     stall_l = stall_r = missing = debounce_l = debounce_r = 0U;
     wall_l = (mask & 1U) != 0U;
     wall_r = (mask & 2U) != 0U;
+    leg_yaw_valid = imu_ok;
+    if (imu_ok) leg_target_yaw = yaw_deg;
     ticks = 0U;
     last_log = now;
     timeout = 4000U + 2U * ONEBOX_TARGET_L * cfg.cells * 1000U / (uint32_t)cfg.speed_pps;
@@ -223,26 +251,26 @@ static uint8_t arm_leg_run(uint32_t now, uint8_t expected_phase) {
         next_act = DW_ACT_FINISH;
     }
     phase = 2U;
+    if (mask_out) *mask_out = mask;
     unlock(x);
-    return mask;
+    return 1U;
 }
 
 static void begin_run(uint32_t now) {
-    uint8_t mask;
+    uint8_t mask = 0U;
     round_idx = 1U;
     leg_id = 1U;
     next_act = DW_ACT_FINISH;
-    mask = arm_leg_run(now, 4U);
-    if (!mask) return;
+    if (!arm_leg_run(now, 4U, &mask)) return;
     started = now;
-    BT_Printf("DW,START,cells=%u,rounds=%u,speed_pps=%u,pwm_max=%d,target=%ld,wheel_pid=1,mpu_pid=1,wall_pid=1,wall_mask=%u,fa_en=%u,fa_saved=%u\r\n",
+    BT_Printf("DW,START,cells=%u,rounds=%u,speed_pps=%u,pwm_max=%d,target=%ld,wheel_pid=1,mpu_pid=1,wall_pid=1,wall_mask=%u,fa_en=%u,fa_saved=%u,gyro_fb=%u\r\n",
               (unsigned)cfg.cells, (unsigned)dw_rounds, (unsigned)cfg.speed_pps,
               (int)DW_MAX_PWM, (long)cfg.cells * ONEBOX_TARGET_L, (unsigned)mask,
-              (unsigned)dw_front_align, (unsigned)fa_center_valid);
+              (unsigned)dw_front_align, (unsigned)fa_center_valid, (unsigned)dw_gyro_fallback);
 }
 
 void DW_Start(const ModeMenu *m, uint8_t resources, uint32_t now) {
-    if (!selected(m) || phase || result_pending || EncoderOneBox_IsRunning() || FA_Busy() || TA_Busy() ||
+    if (!selected(m) || phase || result_pending || EncoderOneBox_IsRunning() || FA_Busy() || TA_Busy() || DIAG_Busy() ||
         !Motor_OutputsLocked() || Board_ButtonPressed() || Board_GetClockFault() ||
         !Control_IsRunning() ||
         resources != (TEST_RES_IR | TEST_RES_MPU | TEST_RES_ENCODER | TEST_RES_MOTOR) ||
@@ -290,7 +318,7 @@ void DW_OnPivotResult(uint8_t p_reason, int32_t pivot_dl, int32_t pivot_dr) {
     leg_done_dr = pivot_dr;
     leg_done_pending = 1U;
     stage_started = millis();
-    arm_good_mask = 0U;
+    arm_good_mask = 0xFFU;
     arm_good_since = stage_started;
     arm_wait_reported = 0U;
     phase = 7U;
@@ -433,7 +461,17 @@ void DW_Tick(void) {
     if (dl < -30 || dr < -30) { stop("ENCODER", 0U); return; }
     if (stall_l >= ONEBOX_STALL_TICKS || stall_r >= ONEBOX_STALL_TICKS) { stop("STALL", 0U); return; }
     if (!fresh()) { stop("IR_STALE", 0U); return; }
-    int32_t target_counts = (int32_t)ONEBOX_TARGET_L * (int32_t)cfg.cells;
+    int32_t nominal_counts = (int32_t)ONEBOX_TARGET_L * (int32_t)cfg.cells;
+    int32_t max_corr_counts = (int32_t)cfg.cells * (int32_t)(ONEBOX_TARGET_L / 6L);
+    int32_t corr_counts = dw_lc_enabled
+        ? (int32_t)lroundf(lc_state.cumulative_corr_mm / MOTION_MM_PER_COUNT)
+        : 0L;
+    if (corr_counts > max_corr_counts) corr_counts = max_corr_counts;
+    if (corr_counts < -max_corr_counts) corr_counts = -max_corr_counts;
+    int32_t target_counts = nominal_counts - corr_counts;
+    if (target_counts < (int32_t)(ONEBOX_TARGET_L / 2L)) {
+        target_counts = (int32_t)(ONEBOX_TARGET_L / 2L);
+    }
     int32_t avg_d = (dl + dr) / 2;
     int32_t rem = target_counts - avg_d;
     uint8_t front_near = (dw_front_align && fa_center_valid &&
@@ -473,16 +511,65 @@ void DW_Tick(void) {
                                         thresholds.wall_on_r0, thresholds.wall_off_r0,
                                         &debounce_r, DRIVE_WALL_DEBOUNCE_DEFAULT);
         uint8_t mask = (wall_l ? 1U : 0U) | (wall_r ? 2U : 0U);
+        float yaw_deg = 0.0f, gz_dps = 0.0f;
+        uint8_t imu_ok = DriveBase_ReadIMU(dw_mpu, &yaw_deg, &gz_dps);
+        if (dw_lc_enabled) {
+            if (!lc_yaw_valid && imu_ok) {
+                lc_yaw_origin = yaw_deg;
+                lc_yaw_valid = 1U;
+            }
+            LC_Input lc_in;
+            LC_StepResult lc_res;
+            lc_in.s_left = ir.raw_adc[IR_WALL_L0];
+            lc_in.s_right = ir.raw_adc[IR_WALL_R0];
+            lc_in.x_enc_mm = (float)avg_d * MOTION_MM_PER_COUNT + 0.5f * lc_cfg.cell_length_mm;
+            lc_in.velocity_mm_s = 0.5f * (Encoder_GetLeftSpeedPPS() + Encoder_GetRightSpeedPPS()) * MOTION_MM_PER_COUNT;
+            lc_in.yaw_deg = lc_yaw_valid ? DriveHeading_WrapDeg(yaw_deg - lc_yaw_origin) : 0.0f;
+            lc_in.yaw_valid = lc_yaw_valid && imu_ok;
+            lc_in.lateral_err_l_mm = 0.0f;
+            lc_in.lateral_err_r_mm = 0.0f;
+            if (LC_Step(&lc_state, &lc_cfg, &lc_in, &lc_res) && lc_res.correction_valid) {
+                lc_ev_round = round_idx;
+                lc_ev_leg = leg_id;
+                lc_ev_cell = lc_res.cell_index;
+                lc_ev_edge = (uint8_t)lc_res.edge_kind;
+                lc_ev_side = (uint8_t)lc_res.side_used;
+                lc_ev_dx100 = (int32_t)lroundf(lc_res.dx_err_mm * 100.0f);
+                lc_ev_cum100 = (int32_t)lroundf(lc_state.cumulative_corr_mm * 100.0f);
+                lc_event_pending = 1U;
+            }
+        }
         if (!mask) {
-            if (!missing) { loss_base = pid.base; loss_output = pid.output; }
-            if (++missing >= DW_LOSS_TICKS) { stop("WALL_LOST", 1U); return; }
-            DW_LossRamp(&pid, loss_base, loss_output, missing);
+            if (dw_gyro_fallback && imu_ok) {
+                if (!leg_yaw_valid) {
+                    leg_target_yaw = yaw_deg;
+                    leg_yaw_valid = 1U;
+                }
+                missing = 0U;
+                if (!DW_StepHeading(&pid, &cfg, leg_target_yaw, yaw_deg, gz_dps, dw_heading_kp)) {
+                    stop("IMU_INVALID", 0U);
+                    return;
+                }
+            } else {
+                if (!missing) { loss_base = pid.base; loss_output = pid.output; }
+                if (++missing >= DW_LOSS_TICKS) { stop("WALL_LOST", 1U); return; }
+                DW_LossRamp(&pid, loss_base, loss_output, missing);
+            }
         } else {
             missing = 0U;
             if (!DW_StepFusion(&pid, &cfg, ir.ema10_adc[IR_WALL_L0], ir.ema10_adc[IR_WALL_R0],
-                               center.left, center.right, DriveBase_ReadGyroZ(dw_mpu), DW_DT, mask)) {
+                               center.left, center.right, imu_ok ? gz_dps : 0.0f, DW_DT, mask)) {
                 stop("IR_INVALID", 0U);
                 return;
+            }
+            if (mask == 3U && imu_ok && fabsf(pid.error) < 0.08f && fabsf(gz_dps) < 15.0f) {
+                if (!leg_yaw_valid) {
+                    leg_target_yaw = yaw_deg;
+                    leg_yaw_valid = 1U;
+                } else {
+                    leg_target_yaw = DriveHeading_WrapDeg(
+                        leg_target_yaw + 0.04f * DriveHeading_WrapDeg(yaw_deg - leg_target_yaw));
+                }
             }
         }
     }
@@ -521,6 +608,21 @@ void DW_Service(uint32_t now, MPU6050_Handle_t *mpu) {
                   l90, r90, (long)ed, (long)ey);
     }
 
+    if (lc_event_pending) {
+        uint8_t r_id, l_id, edge_k, side_m;
+        int32_t c_idx, dx100, cum100;
+        uint32_t x = lock();
+        lc_event_pending = 0U;
+        r_id = lc_ev_round; l_id = lc_ev_leg;
+        c_idx = lc_ev_cell; edge_k = lc_ev_edge; side_m = lc_ev_side;
+        dx100 = lc_ev_dx100; cum100 = lc_ev_cum100;
+        unlock(x);
+        const char *edge_s = (edge_k == LC_EDGE_POST) ? "POST" : (edge_k == LC_EDGE_WALL) ? "WALL" : "NONE";
+        const char *side_s = (side_m == LC_SIDE_BOTH) ? "BOTH" : (side_m == LC_SIDE_LEFT) ? "L" : (side_m == LC_SIDE_RIGHT) ? "R" : "NONE";
+        BT_Printf("DW,LC,round=%u,leg=%u,cell=%ld,edge=%s,side=%s,dx100=%ld,cum100=%ld\r\n",
+                  (unsigned)r_id, (unsigned)l_id, (long)c_idx, edge_s, side_s, (long)dx100, (long)cum100);
+    }
+
     if (leg_done_pending) {
         uint8_t r_id, l_id;
         int32_t l_dl, l_dr;
@@ -557,25 +659,39 @@ void DW_Service(uint32_t now, MPU6050_Handle_t *mpu) {
                       ir.raw_adc[IR_WALL_L0], ir.raw_adc[IR_WALL_R0],
                       ir.ema10_adc[IR_WALL_L0], ir.ema10_adc[IR_WALL_R0], (unsigned long)ir.age_us);
             if (n == DW_CAL_SAMPLES) {
-                uint16_t med[2], p10[2], p90[2];
-                uint8_t ok = 1U;
-                for (unsigned k = 0; k < 2; k++) {
-                    if (!DriveCal_Summarize(samples[k], DW_CAL_SAMPLES, DW_CENTER_MIN_ADC,
-                                            &med[k], &p10[k], &p90[k])) {
-                        ok = 0U;
-                    }
-                }
+                uint16_t med[2] = {0}, p10[2] = {0}, p90[2] = {0};
+                uint8_t ok_l = DriveCal_Summarize(samples[0], DW_CAL_SAMPLES, DW_CENTER_MIN_ADC,
+                                                  &med[0], &p10[0], &p90[0]);
+                uint8_t ok_r = DriveCal_Summarize(samples[1], DW_CAL_SAMPLES, DW_CENTER_MIN_ADC,
+                                                  &med[1], &p10[1], &p90[1]);
+                uint8_t ok = (ok_l && ok_r) ? 1U : 0U;
+                uint8_t gyro_cal_ok = (!ok && dw_gyro_fallback && mpu && mpu->calibrated) ? 1U : 0U;
+                if (gyro_cal_ok) ok = 1U;
                 /* Session-local thresholds: independent of Mode 1 Flash. */
                 uint32_t x = lock();
                 if (phase != 1U) { unlock(x); return; }
                 if (ok) {
-                    center.left = med[0]; center.right = med[1];
-                    thresholds.wall_on_l0 = p10[0] * 2U / 3U; thresholds.wall_off_l0 = p10[0] / 3U;
-                    thresholds.wall_on_r0 = p10[1] * 2U / 3U; thresholds.wall_off_r0 = p10[1] / 3U;
+                    if (ok_l && ok_r) {
+                        center.left = med[0]; center.right = med[1];
+                        thresholds.wall_on_l0 = p10[0] * 2U / 3U; thresholds.wall_off_l0 = p10[0] / 3U;
+                        thresholds.wall_on_r0 = p10[1] * 2U / 3U; thresholds.wall_off_r0 = p10[1] / 3U;
+                    } else if (ok_l) {
+                        center.left = med[0]; center.right = med[0];
+                        thresholds.wall_on_l0 = thresholds.wall_on_r0 = p10[0] * 2U / 3U;
+                        thresholds.wall_off_l0 = thresholds.wall_off_r0 = p10[0] / 3U;
+                    } else if (ok_r) {
+                        center.left = med[1]; center.right = med[1];
+                        thresholds.wall_on_l0 = thresholds.wall_on_r0 = p10[1] * 2U / 3U;
+                        thresholds.wall_off_l0 = thresholds.wall_off_r0 = p10[1] / 3U;
+                    } else {
+                        center.left = 600U; center.right = 600U;
+                        thresholds.wall_on_l0 = thresholds.wall_on_r0 = 4096U;
+                        thresholds.wall_off_l0 = thresholds.wall_off_r0 = 4096U;
+                    }
                     center_valid = 1U;
                     stage_started = millis();
                     countdown_last = 0U;
-                    arm_good_mask = 0U;
+                    arm_good_mask = 0xFFU;
                     arm_good_since = stage_started;
                     arm_wait_reported = 0U;
                     phase = 4U;
@@ -584,9 +700,9 @@ void DW_Service(uint32_t now, MPU6050_Handle_t *mpu) {
                 }
                 unlock(x);
                 BT_Printf("DW,CAL_RESULT,valid=%u,lr=%u,rr=%u,p10_l=%u,p10_r=%u,p90_l=%u,p90_r=%u,auto_run=%u\r\n",
-                          (unsigned)ok, med[0], med[1], p10[0], p10[1], p90[0], p90[1], (unsigned)ok);
+                          (unsigned)ok, center.left, center.right, p10[0], p10[1], p90[0], p90[1], (unsigned)ok);
                 if (ok) BT_Printf("DW,CAL_STAGE,COMPLETE,channels=L0_R0,lr=%u,rr=%u,delay_ms=%lu,action=CLEAR_HANDS\r\n",
-                                  med[0], med[1], (unsigned long)DW_ARM_DELAY_MS);
+                                  center.left, center.right, (unsigned long)DW_ARM_DELAY_MS);
             }
         }
     }
@@ -618,7 +734,7 @@ void DW_Service(uint32_t now, MPU6050_Handle_t *mpu) {
     }
 
     if (phase == 7U && (uint32_t)(millis() - stage_started) >= DW_SETTLE_MS) {
-        (void)arm_leg_run(millis(), 7U);
+        (void)arm_leg_run(millis(), 7U, 0);
         now = millis();
     }
 
@@ -687,11 +803,11 @@ void DW_Service(uint32_t now, MPU6050_Handle_t *mpu) {
 
 uint8_t DW_Consume(char c, const ModeMenu *m, uint32_t now) {
     static uint8_t active, count, bad;
-    static uint32_t values[9], begin;
+    static uint32_t values[10], begin;
     if (c == 'P' || c == 'N' || c == 'K' || c == '?' || c == 'H' || c == 'G') { active = 0U; return 0U; }
     if (c == 'w') {
         active = 1U; count = bad = 0U; begin = now;
-        for (unsigned j = 0; j < 9; j++) values[j] = 0U;
+        for (unsigned j = 0; j < 10; j++) values[j] = 0U;
         return 1U;
     }
     if (!active) return 0U;
@@ -702,18 +818,22 @@ uint8_t DW_Consume(char c, const ModeMenu *m, uint32_t now) {
         DW_Config next = { values[0] / 100.f, values[1] / 100.f, values[2] / 100.f,
                            (float)values[3], (uint16_t)values[4], (uint8_t)values[5], kg };
         uint8_t rounds = (count >= 42U) ? (uint8_t)values[6] : 1U;
-        uint8_t front_align = (count == 54U) ? (uint8_t)values[8] : dw_front_align;
-        if (!bad && (count == 36U || count == 42U || count == 48U || count == 54U) && selected(m) && !phase && !result_pending &&
+        uint8_t front_align = (count >= 54U) ? (uint8_t)values[8] : dw_front_align;
+        uint8_t gyro_fb = (count == 60U) ? (uint8_t)values[9] : dw_gyro_fallback;
+        if (!bad && (count == 36U || count == 42U || count == 48U || count == 54U || count == 60U) &&
+            selected(m) && !phase && !result_pending &&
             Motor_OutputsLocked() && values[4] >= DW_SPEED_MIN_PPS && values[4] <= DW_SPEED_MAX_PPS &&
-            values[5] <= 15U && rounds >= 1U && rounds <= DW_MAX_ROUNDS && front_align <= 1U && DW_ConfigValid(&next)) {
+            values[5] <= 15U && rounds >= 1U && rounds <= DW_MAX_ROUNDS &&
+            front_align <= 1U && gyro_fb <= 1U && DW_ConfigValid(&next)) {
             cfg = next;
             dw_rounds = rounds;
             dw_front_align = front_align;
+            dw_gyro_fallback = gyro_fb;
             DW_Report();
         } else {
             BT_SendString("DW,REJECT,reason=CONFIG\r\n");
         }
-    } else if (c >= '0' && c <= '9' && count < 54U) {
+    } else if (c >= '0' && c <= '9' && count < 60U) {
         values[count / 6U] = values[count / 6U] * 10U + (uint32_t)(c - '0');
         count++;
     } else {

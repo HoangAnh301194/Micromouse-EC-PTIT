@@ -49,6 +49,7 @@ def build_parser() -> argparse.ArgumentParser:
     inspect_p.add_argument("--mm-per-count", type=float, default=DEFAULT_MM_PER_COUNT)
     inspect_p.add_argument("--empirical-165", action="store_true", help="Use 165.0/2414 mm/count.")
     inspect_p.add_argument("--zero-mode", choices=("first", "min", "raw"), default="first")
+    inspect_p.add_argument("--wheel-source", choices=("avg", "left", "right"), default="avg")
     inspect_p.add_argument("--auto-split", action="store_true")
     inspect_p.add_argument("--time-gap-s", type=float, default=0.5)
     inspect_p.add_argument("--max-lr-skew-mm", type=float, default=None)
@@ -68,6 +69,7 @@ def build_parser() -> argparse.ArgumentParser:
     an_p.add_argument("--empirical-165", action="store_true", help="Use 165.0/2414 mm/count.")
     an_p.add_argument("--zero-mode", choices=("first", "min", "raw"), default="first")
     an_p.add_argument("--yaw-mode", choices=("relative", "absolute"), default="relative")
+    an_p.add_argument("--wheel-source", choices=("avg", "left", "right"), default="avg")
     an_p.add_argument("--max-yaw-deg", type=float, default=8.0)
     an_p.add_argument("--max-lr-skew-mm", type=float, default=12.0)
     an_p.add_argument("--min-travel-mm", type=float, default=100.0)
@@ -88,6 +90,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.channels,
             mm_per_count=mm_per_count,
             zero_mode=args.zero_mode,
+            wheel_source=args.wheel_source,
             auto_split=args.auto_split,
             time_gap_s=args.time_gap_s,
             max_lr_skew_mm=args.max_lr_skew_mm,
@@ -121,6 +124,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         zero_mode=args.zero_mode,
         max_yaw_deg=args.max_yaw_deg,
         yaw_mode=args.yaw_mode,
+        wheel_source=args.wheel_source,
         max_lr_skew_mm=args.max_lr_skew_mm,
         auto_split=args.auto_split,
         time_gap_s=args.time_gap_s,

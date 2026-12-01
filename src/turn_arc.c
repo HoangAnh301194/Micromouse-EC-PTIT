@@ -4,6 +4,7 @@
 #include "drive_base.h"
 #include "double_wall.h"
 #include "front_align.h"
+#include "diag_straight.h"
 #include "encoder_onebox.h"
 #include "mode_test_resources.h"
 #include "control.h"
@@ -45,7 +46,7 @@ uint8_t TA_Busy(void) { return phase != 0U; }
 static uint8_t selected(const ModeMenu *m)
 {
     return m && m->page == MODE_MENU_PAGE_TURN &&
-           m->active_encoder_option < MODE_MENU_TURN_BACK;
+           m->active_encoder_option < MODE_MENU_TURN_DIAG;
 }
 
 void TA_SelectPreset(uint8_t kind)
@@ -120,7 +121,7 @@ void TA_Start(const ModeMenu *menu, uint8_t resources, uint32_t now)
 {
     ensure_cfg();
     if (!selected(menu) || phase || result_pending ||
-        EncoderOneBox_IsRunning() || DW_Busy() || FA_Busy() ||
+        EncoderOneBox_IsRunning() || DW_Busy() || FA_Busy() || DIAG_Busy() ||
         !Motor_OutputsLocked() || Board_ButtonPressed() || Board_GetClockFault() ||
         !Control_IsRunning() ||
         resources != (TEST_RES_MPU | TEST_RES_ENCODER | TEST_RES_MOTOR) ||

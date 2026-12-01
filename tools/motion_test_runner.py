@@ -15,6 +15,7 @@ import time
 from typing import Any
 
 from motion_experiment import (
+    CELL_SIZE_MM,
     MotionCsvLogger,
     MotionSppClient,
     analyze_motion_csv,
@@ -239,10 +240,11 @@ def run_suite_c_wheel_pi(client: MotionSppClient, port: str, pwm_limit: float = 
 
 
 def run_suite_d_straight(client: MotionSppClient, port: str) -> list[dict[str, Any]]:
-    """Stage D: Lifted-wheel Straight Profile tests (165mm, 330mm, hold_heading=0)."""
+    """Stage D: Lifted-wheel Straight Profile tests (1-cell 180mm, 2-cell 360mm, hold_heading=0)."""
+    cell_mm = float(CELL_SIZE_MM)
     cases = [
-        ("D1_straight_165mm_nolh", "D1", "STRAIGHT", (165.0, 100.0, 60.0, 0.0, 300.0, 300.0, 120.0, 0), 5.0),
-        ("D2_straight_330mm_nolh", "D2", "STRAIGHT", (330.0, 100.0, 60.0, 0.0, 300.0, 300.0, 120.0, 0), 7.0),
+        (f"D1_straight_{int(round(cell_mm))}mm_nolh", "D1", "STRAIGHT", (cell_mm, 100.0, 60.0, 0.0, 300.0, 300.0, 120.0, 0), 5.0),
+        (f"D2_straight_{int(round(2.0 * cell_mm))}mm_nolh", "D2", "STRAIGHT", (2.0 * cell_mm, 100.0, 60.0, 0.0, 300.0, 300.0, 120.0, 0), 7.0),
     ]
     results = []
     for name, tid, verb, args, tout in cases:

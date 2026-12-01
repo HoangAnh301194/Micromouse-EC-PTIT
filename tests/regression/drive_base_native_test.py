@@ -100,6 +100,18 @@ int main(void)
     }
     assert(DriveCal_Summarize(buf, 150U, 96U, &med, &p10, &p90) == 0U);
 
+    /* 6. Gyro heading hold & diagonal L45/R45 post avoidance. */
+    assert(fabsf(DriveHeading_WrapDeg(190.0f) - (-170.0f)) < 1e-4f);
+    assert(fabsf(DriveHeading_WrapDeg(-195.0f) - 165.0f) < 1e-4f);
+    /* CCW drift (current > target) yields positive steer (left faster, right slower -> CW). */
+    assert(DriveHeading_Steer(45.0f, 50.0f, 0.0f, 40.0f, 5.0f, 2000.0f) > 0.0f);
+    assert(DriveHeading_Steer(45.0f, 40.0f, 0.0f, 40.0f, 5.0f, 2000.0f) < 0.0f);
+    assert(fabsf(DriveHeading_Steer(0.0f, 30.0f, 100.0f, 50.0f, 5.0f, 600.0f) - 600.0f) < 1e-4f);
+    /* L45 excess steers right (>0); R45 excess steers left (<0); below threshold yields 0. */
+    assert(fabsf(DriveDiag_PostSteer(300U, 320U, 350U, 350U, 1.5f, 800.0f)) < 1e-5f);
+    assert(DriveDiag_PostSteer(550U, 200U, 350U, 350U, 1.5f, 800.0f) > 0.0f);
+    assert(DriveDiag_PostSteer(200U, 550U, 350U, 350U, 1.5f, 800.0f) < 0.0f);
+
     puts("Drive base native tests: PASS");
     return 0;
 }

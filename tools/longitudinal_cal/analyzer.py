@@ -13,7 +13,7 @@ WHEEL_DIAMETER_MM = 34.0
 ENCODER_PPR = 1430
 DEFAULT_MM_PER_COUNT = math.pi * WHEEL_DIAMETER_MM / float(ENCODER_PPR)
 EMPIRICAL_MM_PER_COUNT = 165.0 / 2414.0
-DEFAULT_CELL_LENGTH_MM = 165.0
+DEFAULT_CELL_LENGTH_MM = 180.0
 DEFAULT_BIN_STEP_MM = 1.0
 ALL_CHANNELS = ("L0", "L45", "L90", "R0", "R45", "R90")
 DEFAULT_CHANNELS = ("L0", "R0", "L45", "R45")
@@ -279,6 +279,7 @@ def load_static_runs(
     zero_mode: str = "first",
     max_yaw_deg: float | None = None,
     yaw_mode: str = "relative",
+    wheel_source: str = "avg",
     max_lr_skew_mm: float | None = None,
     auto_split: bool = False,
     time_gap_s: float = 0.5,
@@ -292,6 +293,8 @@ def load_static_runs(
         raise ValueError(f"Unsupported zero_mode: {zero_mode}")
     if yaw_mode not in ("relative", "absolute"):
         raise ValueError(f"Unsupported yaw_mode: {yaw_mode}")
+    if wheel_source not in ("avg", "left", "right"):
+        raise ValueError(f"Unsupported wheel_source: {wheel_source}")
     if mm_per_count <= 0.0:
         raise ValueError("mm_per_count must be positive")
 
@@ -299,6 +302,13 @@ def load_static_runs(
     runs: list[StaticRun] = []
     warnings: list[str] = []
     global_seg_num = 0
+
+    def _seg_x(pt: _RawCsvPoint) -> float:
+        if wheel_source == "left" and pt.enc_l_mm is not None:
+            return pt.enc_l_mm
+        if wheel_source == "right" and pt.enc_r_mm is not None:
+            return pt.enc_r_mm
+        return pt.x_mm
 
     for raw_path in paths:
         path = Path(raw_path)
@@ -313,9 +323,9 @@ def load_static_runs(
                 continue
 
             if zero_mode == "first":
-                x0 = seg[0].x_mm
+                x0 = _seg_x(seg[0])
             elif zero_mode == "min":
-                x0 = min(item.x_mm for item in seg)
+                x0 = min(_seg_x(item) for item in seg)
             else:
                 x0 = 0.0
 
@@ -327,7 +337,7 @@ def load_static_runs(
             dropped_yaw = 0
             dropped_skew = 0
             for pt in seg:
-                x_rel = pt.x_mm - x0
+                x_rel = _seg_x(pt) - x0
                 if x_rel < x_min_mm:
                     continue
                 if x_max_mm is not None and x_rel > x_max_mm:
@@ -692,6 +702,7 @@ def analyze_static_mapping(
     zero_mode: str = "first",
     max_yaw_deg: float | None = 8.0,
     yaw_mode: str = "relative",
+    wheel_source: str = "avg",
     max_lr_skew_mm: float | None = 12.0,
     auto_split: bool = False,
     time_gap_s: float = 0.5,
@@ -710,6 +721,7 @@ def analyze_static_mapping(
         zero_mode=zero_mode,
         max_yaw_deg=max_yaw_deg,
         yaw_mode=yaw_mode,
+        wheel_source=wheel_source,
         max_lr_skew_mm=max_lr_skew_mm,
         auto_split=auto_split,
         time_gap_s=time_gap_s,
@@ -724,6 +736,7 @@ def analyze_static_mapping(
         zero_mode=zero_mode,
         max_yaw_deg=max_yaw_deg,
         yaw_mode=yaw_mode,
+        wheel_source=wheel_source,
         max_lr_skew_mm=max_lr_skew_mm,
         auto_split=auto_split,
         time_gap_s=time_gap_s,

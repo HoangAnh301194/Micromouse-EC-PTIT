@@ -40,10 +40,9 @@ STM32F411CEU6 -- USART2 PA2(TX)/PA3(RX) -- JDY-33
 | `tools/classic_spp_protocol.py` | Xử lý các dòng UART, parser telemetry và map CRC32 |
 | `tools/windows_bluetooth_link_debug.ps1` | Theo dõi sự kiện Windows Bluetooth và PnP khi gặp lỗi |
 | `tests/regression/classic_spp_protocol_test.py` | Kiểm thử tự động cho parser và nhận diện COM |
-| `web/ble_debug_console.html` | Web BLE cũ (tên `Nezumi_Chan`), tách biệt Classic SPP |
 
-**Cảnh báo:** GUI hiện **chỉ nhận dữ liệu (RX-only)**; việc có thể thu telemetry từ
-STM32 không xác nhận đã điều khiển MCU qua SPP hay chạy đồng thời BLE + Classic.
+Dashboard gửi lệnh Mode Menu sau khi firmware trả về `SPP CONNECTED`.
+[Lệnh và điều kiện sử dụng](../docs/mode_menu/README.md).
 
 ### B. Pull code, chuẩn bị phần cứng
 
@@ -59,10 +58,9 @@ python -m pip install pyserial
 1. Cấp nguồn cho Micromouse để JDY-33 hoạt động; bật Bluetooth trên Windows.
 2. **Không cần cắm ST-Link, USB–TTL hoặc dây USB vào PC** cho kết nối SPP.
    ST-Link chỉ cần khi nạp firmware; USB–TTL dùng khi gửi lệnh AT/debug UART bằng dây.
-3. Tạm ngắt Web BLE `Nezumi_Chan`; chỉ test Classic SPP.
-4. Pair `Nezumi_Chan_SPP` trong **Settings > Bluetooth & devices**.
+3. Pair `Nezumi_Chan_SPP` trong **Settings > Bluetooth & devices**.
    Windows hiện **Paired / Not connected** khi chưa mở cổng serial là bình thường.
-5. Nhấn **Win+R** > `bthprops.cpl` > **COM Ports**; tìm dòng
+4. Nhấn **Win+R** > `bthprops.cpl` > **COM Ports**; tìm dòng
    **Direction: Outgoing; Name: Nezumi_Chan_SPP**.
    Nếu chưa có, **Add > Outgoing > Nezumi_Chan_SPP > Port**.
    Ghi nhớ số COM thực tế; không chọn cổng Incoming.
@@ -123,36 +121,18 @@ Chi tiết thêm: [Windows connection debug](../docs/system_debug/WINDOWS_CLASSI
 
 ---
 
-**Quickstart hiện tại:** [README_TESTING.md](README_TESTING.md) — lệnh chạy Wall PID, IR, BLE và bộ kiểm thử Maze Readiness tất cả trong một.
+**Quickstart hiện tại:** [README_TESTING.md](README_TESTING.md) — lệnh chạy Wall PID, IR và Maze Readiness.
 
-The 33 historical `tools/` files were restored from `archive/debug-tools-precleanup-20261024`; on 24/10/2026, eight redundant copies were retired. Additional Classic SPP tools were added subsequently, so the historical count of 26 files is **not** the current directory size. Canonical regression tests live in `tests/regression/` and `tests/web/`, and the browser console lives in `web/ble_debug_console.html`. The archive remains unchanged.
+Các bài regression ở `tests/regression/` và kết quả đo ở `results/`. Các công cụ Web BLE và GATT đã được gỡ khỏi nhánh hiện tại. Dùng terminal ghi raw cho các profile còn phát log văn bản qua JDY-33. [Cách thu log Classic SPP](../docs/classic_spp/README.md#thu-log-văn-bản-nguyên-gốc).
 
-Keep the guarded Flash-map runner, BLE one-shot qualification, OLED/MPU hardware acceptance (`tools/oled_mpu_pipeline.py`), UART, IR, encoder, PID pipelines and nonduplicate host regressions; removing them would compromise future requalification. **Never delete or rewrite real `results/` logs**. Software tests cannot substitute for hardware acceptance.
+### Flash-map diagnostic
 
-- Web UI: `web/ble_debug_console.html`
-- Native contract: `tests/regression/flash_map_protocol_test.py`
-- How to run safely: `docs/system_debug/FLASH_MAP_WEB_PIPELINE.md`
-- Firmware profile: `flash_map_diag_96m`
+Use `tools/flash_map_pipeline.py` with the `flash_map_diag_96m` profile from `platformio_legacy.ini`. See the [operator guide](../docs/system_debug/FLASH_MAP_WEB_PIPELINE.md) and `tests/regression/flash_map_protocol_test.py`.
 
 Run read-only preview by default. Flash writing requires the dedicated,
 motor-locked diagnostic firmware and explicit write/backup flags. Do not
 mass-erase sectors 6/7 on upload, and do not confuse a CI PASS with a
 successful physical Flash readback/reboot test.
-
-Main BLE one-shot entrypoint: `python tools/ble_full_pipeline.py --name Nezumi_Chan` (motor OFF by default). For the full test matrix, safety gates and evidence paths see `docs/system_debug/BLE_ONE_SHOT_PIPELINE_20261024.md`.
-
-
-### JDY-33 RX A/B/C qualification — before considering PID tuning
-
-Run `python tools/ble_rx_qualification.py --port COM7 --name Nezumi_Chan`
-with ST-Link and COM7 USB-TTL connected, Web BLE disconnected, motor power
-safely isolated. A/B isolate receiver enable under identical autonomous
-TX load; C writes 16-byte nonce frames via GATT and requires matching
-MCU `RXACK` **on UART1** as independent proof of PA3 reception.
-Default one-run orchestration restores motor-locked `flash_map_diag_96m`
-on exit. Reports live under `results/ble_rx_ab_*`.
-See `docs/system_debug/BLE_RX_AB_QUALIFICATION_20261024.md`.
-This does not operate motors or change PID gains.
 
 ### PA0 gyro turn optimization 90° / 180° (new)
 

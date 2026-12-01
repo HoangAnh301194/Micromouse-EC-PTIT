@@ -9,9 +9,6 @@ int main(void) { return IR_BurstDiag_Main(); }
 #elif defined(WALL_PID_TEST_MODE)
 #include "wall_pid_test.h"
 int main(void) { return WallPidTest_Main(); }
-#elif defined(BLE_RX_DIAG)
-int BleRxDiag_Main(void);
-int main(void) { return BleRxDiag_Main(); }
 #elif defined(OLED_MPU_DIAG)
 int OLED_MPU_DiagMain(void);
 int main(void) { return OLED_MPU_DiagMain(); }
@@ -21,9 +18,9 @@ int main(void) { return IR_OLED_TestMain(); }
 #elif defined(IR_FILTER_DIAG)
 int IR_FilterDiag_Main(void);
 int main(void) { return IR_FilterDiag_Main(); }
-#elif defined(BLE_PROFILE_DIAG)
-int BleBenchmark_Main(void);
-int main(void) { return BleBenchmark_Main(); }
+#elif defined(CLASSIC_SPP_RATE_DIAG)
+int ClassicSppRateDiag_Main(void);
+int main(void) { return ClassicSppRateDiag_Main(); }
 #elif defined(FLASH_MAP_DIAG)
 #include "flash_map_diag.h"
 int main(void) { return FlashMapDiag_Main(); }

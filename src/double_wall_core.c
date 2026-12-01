@@ -1,4 +1,5 @@
 #include "double_wall_core.h"
+#include "drive_base_core.h"
 #include "encoder_onebox_core.h"
 #include <math.h>
 const DW_Config DW_Default = {3000.0f, 0.0f, 25.0f, 2500.0f, 7000U, 2U, 5.0f};
@@ -48,6 +49,28 @@ uint8_t DW_StepWalls(DW_Core *s, const DW_Config *c, uint16_t l, uint16_t r, uin
 }
 uint8_t DW_Step(DW_Core *s, const DW_Config *c, uint16_t l, uint16_t r, uint16_t lr, uint16_t rr, float dt) {
     return DW_StepFusion(s, c, l, r, lr, rr, 0.0f, dt, 3U);
+}
+uint8_t DW_StepHeading(DW_Core *s, const DW_Config *c, float target_yaw_deg, float current_yaw_deg, float gz_dps, float heading_kp) {
+    if (!s) return 0;
+    if (!DW_ConfigValid(c) || !isfinite(target_yaw_deg) || !isfinite(current_yaw_deg) ||
+        !isfinite(gz_dps) || !isfinite(heading_kp) || heading_kp < 0.0f) {
+        DW_Reset(s);
+        return 0;
+    }
+    DW_Reset(s);
+    s->wall_mask = 0U;
+    s->base = (float)c->speed_pps;
+    float cap = clip(c->cap, 0.0f, 0.55f * s->base);
+    cap = clip(cap, 0.0f, DW_WHEEL_MAX - s->base);
+    float yaw_err = DriveHeading_WrapDeg(current_yaw_deg - target_yaw_deg);
+    s->error = yaw_err * 0.01f;
+    s->p = heading_kp * yaw_err;
+    s->d = c->kg * gz_dps;
+    s->raw = s->p + s->d;
+    s->output = (cap > 0.0f) ? DriveHeading_Steer(target_yaw_deg, current_yaw_deg, gz_dps, heading_kp, c->kg, cap) : 0.0f;
+    s->left = s->base + s->output;
+    s->right = s->base - s->output;
+    return 1;
 }
 void DW_LossRamp(DW_Core *s, float initial_base, float initial_output, uint16_t missing) {
     if (!s) return;

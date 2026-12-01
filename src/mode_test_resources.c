@@ -25,6 +25,8 @@ uint8_t ModeTest_Resources(const ModeMenu *menu)
             return TEST_RES_IR|TEST_RES_MPU|TEST_RES_ENCODER|TEST_RES_MOTOR;
     }
     if (menu->page == MODE_MENU_PAGE_TURN) {
+        if (menu->active_encoder_option == MODE_MENU_TURN_DIAG)
+            return TEST_RES_IR | TEST_RES_MPU | TEST_RES_ENCODER | TEST_RES_MOTOR;
         if (menu->active_encoder_option < MODE_MENU_TURN_BACK)
             return TEST_RES_MPU | TEST_RES_ENCODER | TEST_RES_MOTOR;
     }

@@ -45,56 +45,56 @@ void TurnArc_GetPreset(uint8_t kind, int8_t dir, TurnArc_Config *out)
     if (kind >= TURN_ARC_KIND_COUNT) kind = TURN_ARC_SS90E;
     out->kind = kind;
     out->dir = (dir < 0) ? -1 : 1;
-    out->angle_kp = 4.0f;
+    out->angle_kp = 6.5f;
     out->gyro_rate_kp = 0.35f;
     out->heading_kp = 6.0f;
     out->max_pwm = 1000U;
 
     switch (kind) {
     case TURN_ARC_SS90F:
-        out->speed_mm_s = 280.0f;
-        out->max_w_dps = 340.0f;
-        out->alpha_dps2 = 1800.0f;
-        out->entry_mm = 15.0f;
-        out->exit_mm = 15.0f;
+        out->speed_mm_s = 230.0f;
+        out->max_w_dps = 380.0f;
+        out->alpha_dps2 = 2400.0f;
+        out->entry_mm = 22.0f;
+        out->exit_mm = 4.0f;
         break;
     case TURN_ARC_SS180:
-        out->speed_mm_s = 200.0f;
-        out->max_w_dps = 280.0f;
-        out->alpha_dps2 = 1500.0f;
-        out->entry_mm = 20.0f;
-        out->exit_mm = 20.0f;
+        out->speed_mm_s = 215.0f;
+        out->max_w_dps = 175.0f;
+        out->alpha_dps2 = 1100.0f;
+        out->entry_mm = 1.0f;
+        out->exit_mm = 5.0f;
         break;
     case TURN_ARC_SD45:
     case TURN_ARC_DS45:
         out->speed_mm_s = 220.0f;
-        out->max_w_dps = 240.0f;
-        out->alpha_dps2 = 1400.0f;
-        out->entry_mm = 15.0f;
+        out->max_w_dps = 260.0f;
+        out->alpha_dps2 = 1600.0f;
+        out->entry_mm = 20.0f;
         out->exit_mm = 15.0f;
         break;
     case TURN_ARC_SD135:
     case TURN_ARC_DS135:
-        out->speed_mm_s = 200.0f;
-        out->max_w_dps = 280.0f;
-        out->alpha_dps2 = 1500.0f;
-        out->entry_mm = 15.0f;
-        out->exit_mm = 15.0f;
+        out->speed_mm_s = 210.0f;
+        out->max_w_dps = 230.0f;
+        out->alpha_dps2 = 1400.0f;
+        out->entry_mm = 5.0f;
+        out->exit_mm = 10.0f;
         break;
     case TURN_ARC_DD90:
-        out->speed_mm_s = 220.0f;
-        out->max_w_dps = 280.0f;
-        out->alpha_dps2 = 1400.0f;
-        out->entry_mm = 10.0f;
-        out->exit_mm = 10.0f;
+        out->speed_mm_s = 200.0f;
+        out->max_w_dps = 320.0f;
+        out->alpha_dps2 = 2000.0f;
+        out->entry_mm = 24.0f;
+        out->exit_mm = 5.0f;
         break;
     case TURN_ARC_SS90E:
     default:
         out->speed_mm_s = 180.0f;
-        out->max_w_dps = 240.0f;
-        out->alpha_dps2 = 1200.0f;
-        out->entry_mm = 20.0f;
-        out->exit_mm = 20.0f;
+        out->max_w_dps = 300.0f;
+        out->alpha_dps2 = 2000.0f;
+        out->entry_mm = 32.0f;
+        out->exit_mm = 5.0f;
         break;
     }
 }

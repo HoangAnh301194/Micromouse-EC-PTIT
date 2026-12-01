@@ -1,172 +1,52 @@
-# Flash map WebBLE + UART1 diagnostic pipeline
+# Chẩn đoán Flash Map qua UART1 và Classic SPP
 
-> **Restored on `giomuadongbac`:** `tools/flash_map_pipeline.py` is again
-> available for the user-requested 5×5/16×16 Flash-map test. The BLE viewer
-> remains in `web/ble_debug_console.html` and the native test is under
-> `tests/regression/flash_map_protocol_test.py`. The complete restored debug tool suite is now also on the active
-> `giomuadongbac` branch; the historical snapshot remains in the [archive branch](https://github.com/HoangAnh301194/Micromouse_STM32F411CEU6_BLE_Debug_Web/tree/archive/debug-tools-precleanup-20261024).
-> Board-side Flash write / power-loss / JDY-33 acceptance is still pending.
+Profile `flash_map_diag_96m` trong `platformio_legacy.ini` khóa motor đến khi reset và không khởi động TIM11, IR hoặc MPU6050. Firmware tạo map mẫu 5×5 hoặc 16×16 để kiểm tra giao thức và bản ghi Flash.
 
+## Hai đường dữ liệu
 
-**Branch:** `giomuadongbac`. **Firmware profile:** `flash_map_diag_96m`.
+| Kết nối | Vai trò |
+|---|---|
+| USART1 PA9/PA10 qua USB–TTL, 115200 8N1 | Gửi lệnh và nhận các bản tin `FM_*` để xác minh độc lập |
+| USART2 PA2 TX qua JDY-33, COM Classic SPP Outgoing | Nhận `MAPCFG`, `MAPROW` và `MAPEND`. Profile tắt USART2 RX. |
 
-The experimental profile locks motors permanently until reset, does not start
-TIM11, IR or MPU6050, and never erases Flash. It only writes one map journal slot
-after an explicit `SAVE N CONFIRM` UART command. No physical-board acceptance
-has been completed from this chat.
+Map dùng header `MAP1`, chiều rộng, chiều cao, hai byte dành riêng và các ô theo hàng. Hàng 0 ở dưới cùng. Bốn cạnh N/E/S/W có bit 1/2/4/8. Journal hỗ trợ map 5×5 và 16×16 có CRC32, đồng thời đọc được bản lưu 5×5 đời cũ ở sector 7.
 
-## Hardware and protocol
+## Chạy chẩn đoán
 
-- Debug/results: **USART1 TX PA9 / RX PA10**, USB-UART, 115200 8N1. Emits `FM_BOOT`, `FM_INFO`, `FM_BEGIN`, `FM_SAVE`, `FM_VERIFY`, `FM_READ`, `FM_CFG`, `FM_ROW`, `FM_DONE`.
-- Map display: **JDY-33 BLE USART2 TX PA2 only**, Web Bluetooth service FFE0, characteristic FFE1. STM32 USART2 receive is disabled in the optional Flash Map diagnostic. All debug control commands use UART1 PA10/COM7. Sends `MAPCFG`, one `MAPROW` per row, then `MAPEND`; web verifies complete rows and CRC32 before rendering.
-- Two deterministic fake maps: **16×16** and **5×5**, byte header `MAP1`, width, height, two zero bytes, then N×N wall nibbles (N/E/S/W = 1/2/4/8), row zero at bottom. Flood fill is calculated by web; a wall nibble is not treated as an explored flag.
-- Existing legacy `main` 5×5 map is readable as a fallback from sector 7, offset zero. A versioned 5×5 or 16×16 new map uses the journal's CRC32-protected record slots.
+1. Ngắt VM motor và sao lưu dữ liệu Flash cần giữ. Dùng ST-Link để nạp profile chẩn đoán và tránh mass erase các sector lưu dữ liệu 6 và 7.
 
-## PowerShell steps
+   ```powershell
+   python -m platformio run -c platformio_legacy.ini -e flash_map_diag_96m -t upload
+   ```
 
-1. Update the working branch (protect any uncommitted changes):
+2. Thay COM7 bằng cổng USB–TTL của USART1 rồi chạy preview chỉ đọc.
 
-   `git fetch origin`
-   `git switch giomuadongbac`
-   `git pull --rebase origin giomuadongbac`
+   ```powershell
+   python tools/flash_map_pipeline.py --port COM7
+   ```
 
-2. Launch the updated HTML from the repository:
+   Công cụ gửi `INFO`, `PREVIEW 16`, `PREVIEW 5`, `READ` và `INFO`. Hai lệnh preview tạo map trong RAM. Công cụ kiểm tra từng hàng và CRC32 theo bản mẫu độc lập rồi lưu JSON và UART log vào `results/flash_map_diag/`.
 
-   `python -m http.server 8000 --directory web`
+3. Nếu cần kiểm tra luồng nhận qua JDY-33, thu văn bản raw bằng cổng COM SPP Outgoing. Firmware phát lại map được chọn khoảng 12 giây sau mỗi lần truyền xong. Chờ đủ `MAPCFG`, các dòng `MAPROW` và `MAPEND` trước khi đóng terminal.
 
-   Open **http://localhost:8000/ble_debug_console.html** in Chrome or Edge,
-   click **Connect** to JDY-33. The Web is receive-only; no GATT write
-   requests exist. The STM32 automatically rebroadcasts the last diagnostic
-   map about 12 seconds after each completed map transfer.
-   Browser GATT access needs a secure context (localhost is supported).
+   ```powershell
+   python tools/flash_map_pipeline.py --map-log capture.txt
+   ```
 
-3. Back up any important existing Flash data and check that ST-Link uploading
-   does **not** mass-erase reserved sectors 6 and 7. Flash the opt-in firmware:
+   [Cách thu log nguyên gốc](../classic_spp/README.md#thu-log-văn-bản-nguyên-gốc).
 
-   `python -m platformio run -e flash_map_diag_96m -t upload`
+4. Nếu cần thử ghi một map, thao tác dưới đây dùng một slot journal trống 1 KiB. Firmware chỉ ghi khi nhận `SAVE N CONFIRM` qua UART1 và không tự xóa sector.
 
-   Confirm `FM_BOOT,profile=flash_map_diag_96m,locked=1,tim11=OFF`
-   on PA9/PA10. This is not the ordinary motor-running firmware.
+   ```powershell
+   python tools/flash_map_pipeline.py --port COM7 --write-size 16 --allow-flash-write --backup-confirmed
+   ```
 
-4. Run the **safe, no-write preview** (COM7 is an example only):
+   Có thể dùng `--write-size 5`. Kiểm tra `FM_SAVE,status=0`, `FM_VERIFY,status=PASS` và `FM_READ,status=0`. Sau reset, map phát lúc boot là map thử trong RAM. Gửi `READ` qua UART1 để chọn map lưu trong Flash.
 
-   `python tools/flash_map_pipeline.py --port COM7 --web-hold-seconds 6`
+## Kiểm tra offline
 
-   This sends `INFO`, `PREVIEW 16`, `PREVIEW 5`, `READ`, `INFO`.
-   Only the first two create maps, and they are RAM-only. Each preview
-   is checked byte-for-byte and by CRC using the independent host generator.
-   WebBLE should automatically switch 16×16 → 5×5 and display CRC PASS.
+- `python tests/regression/flash_map_protocol_test.py` kiểm tra map C 5×5/16×16, CRC32 và dữ liệu lỗi.
+- `python tests/regression/flash_record_native_test.py` kiểm tra định dạng bản ghi Flash.
+- `python -m platformio run -c platformio_legacy.ini -e flash_map_diag_96m` biên dịch profile.
 
-5. To append **one real test map** into sector 7 (explicitly consumes one
-   previously erased 1 KiB slot; no auto-erase, no overwrite):
-
-   `python tools/flash_map_pipeline.py --port COM7 --write-size 16 --allow-flash-write --backup-confirmed`
-
-   Use `--write-size 5` to save a 5×5 map instead. The pipeline requires
-   both explicit flags. Check `FM_SAVE,status=0`, `FM_VERIFY,status=PASS`,
-   and a subsequent `FM_READ,status=0`. The firmware sends the read-back
-   map to BLE with `src=FLASH`.
-
-6. After MCU reset, the diagnostic firmware starts a fresh **RAM 16×16 test
-   map** and rebroadcasts it periodically. This is not persistent Flash data.
-   To display the actual persisted map, send `READ` over UART1/COM7;
-   the last selected map then repeats automatically over BLE.
-
-7. Export the BLE terminal log in the web page, then independently audit
-   the exact MAPCFG/MAPROW/MAPEND frames:
-
-   `python tools/flash_map_pipeline.py --ble-log "C:\path\to\nezumi_export.txt"`
-
-   BLE report verification checks the received rows and CRC, not just
-   a claimed UART success line.
-
-Test artifacts go to `results/flash_map_diag/` as timestamped JSON and
-UART .log files. Keep the web log export as complementary evidence.
-The Python pipeline itself does not read the Web Bluetooth transport; the
-browser verifies BLE frames and the optional `--ble-log` import audits them.
-
-## Tests and safety limits
-
-Offline tests:
-
-- `python tests/regression/flash_map_protocol_test.py` — actual C map 5×5/16×16,
-  CRC cross-check against Python zlib, and UART corrupted-row rejection.
-- `node tests/web/test_ble_map_web.js` — web JS syntax, dynamic sizes,
-  valid CRC render, bad CRC/missing-row rejection.
-- `python tests/regression/flash_record_native_test.py` — Flash record CRC C regression.
-- `python -m platformio run -e flash_map_diag_96m` — diagnostic firmware build.
-
-The interactive test is not a bench-proven guarantee of JDY-33 throughput,
-ST-Link sector preservation, or power-loss resilience. Record any real-board
-failures with UART .log and exported BLE lines. Save commands are never sent
-by default. The diagnostic does not implement navigation or map exploration.
-
-
-## 2026-10-24 — RX-disabled BLE monitor (current mode)
-
-### Hardware constraint
-
-The current Micromouse may have an unreliable JDY-33-to-STM32 UART2 receive
-path (FFE1 downlink). Prior short HELLO/PING diagnostics did succeed on
-some sessions, so a permanent physical fault is **not conclusively proven**.
-The optional Flash Map diagnostic now **does not depend on this path**.
-`USART2->CR1` disables `RE` and `RXNEIE` in the Flash Map firmware only.
-Other firmware profiles and physical pin mappings are unchanged.
-
-| Path | Role | Direction |
-|---|---|---|
-| UART1 PA9/PA10 via USB-TTL COM7 | Debug commands and verification | PC ↔ STM32 |
-| USART2 PA2 TX → JDY-33 RXD → Web notifications | Passive telemetry/map | STM32 → Web |
-| USART2 PA3 RX ← JDY-33 TXD | Unused in this profile | Disabled |
-
-### No BLE commands or Flash writes
-
-No Web **Read saved map**, **Preview** or retry buttons are exposed.
-Connecting to JDY-33 only subscribes to FFE1 notifications.
-The firmware generates the deterministic **16×16 RAM test map at boot**,
-broadcasts `MAPCFG`, 16 paced `MAPROW` records, and `MAPEND`, and
-retransmits the last chosen map **12 seconds after each finished broadcast**
-even if no Web browser is connected. With 120 ms per row, a full 16×16
-broadcast lasts about 2 seconds; a later subscriber may need slightly
-longer than 12 seconds to receive the next complete map.
-`MAPREADY` heartbeat is sent every ~3.5 seconds and the browser
-tracks MCU uptime resets without trying to send any requests.
-
-To display a different map while Web is connected use COM7 UART1:
-
-```powershell
-python -m serial.tools.miniterm COM7 115200
-```
-
-Inside Miniterm (NOT PowerShell) enter `PREVIEW 5`, `PREVIEW 16` or
-`READ`; `PREVIEW` uses RAM only, and `READ` reads saved Flash
-(in the prior run, a legacy 5×5 map). Whichever map was most recently
-selected is the one that will be rebroadcast periodically.
-Exit Miniterm with `Ctrl+]`.
-
-One-shot UART diagnostic (no Flash writes) remains available:
-
-```powershell
-python tools/flash_map_pipeline.py --port COM7 --web-hold-seconds 6
-```
-
-This changes the displayed diagnostic map through UART1, *not BLE RX*.
-Run the browser before launching the script to observe all phases.
-
-### Evidence and acceptance
-
-A Web terminal screenshot showing only `Connected` is insufficient.
-To pass the BLE uplink test require **all** `MAPCFG`, N `MAPROW`, and
-`MAPEND` with `MAP VERIFY PASS` and CRC32 matching the UART output.
-Use the browser **Export** button and `--ble-log` Python audit.
-
-`FM_REPLAY`, `FM_CFG`, `FM_ROW`, `FM_DONE` printed on COM7
-confirm firmware scheduling/USART1 mirror, but not radio delivery.
-If Web sees `MAPREADY` with no complete map, check UART2 TX PA2 →
-JDY-33 RXD, JDY module baudrate **115200**, GND, and BLE notify traffic.
-Web must not silently retry GATT writes; receiver just awaits the
-next autonomous broadcast.
-
-Note: this isolated Flash Map profile keeps motors locked, and
-**does not start TIM11/IR/MPU**. It cannot qualify production control
-jitter or motor-on BLE throughput. Those are separate tests.
+Đợt chuyển sang Classic SPP chưa nghiệm thu truyền map trên robot hoặc khả năng giữ dữ liệu khi mất điện.

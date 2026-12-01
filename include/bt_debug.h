@@ -29,7 +29,7 @@
 
 typedef struct {
     uint32_t tx_accepted;
-    uint32_t tx_uart_dr_bytes; /* DR writes, NOT confirmed BLE delivery. */
+    uint32_t tx_uart_dr_bytes; /* Counts writes to the USART2 data register. */
     uint32_t tx_drop;
     uint32_t irq_cycles;
     uint32_t irq_count;

@@ -26,15 +26,15 @@ static void run_trajectory(const LC_Config *cfg,
                            LC_EdgeKind *out_edge_kind,
                            uint8_t *out_corrected)
 {
-    /* Simulates a 1-cell 165 mm target trajectory using d_rem <- d_rem - dx_err. */
+    /* Simulates a 1-cell 180 mm target trajectory using d_rem <- d_rem - dx_err. */
     const float dt = 0.002f;
-    const float post_edge_true = 128.0f;
+    const float post_edge_true = 133.89f;
     const float wall_shift = 4.0f; /* wall curve crosses t_fall 4 mm later */
     LC_State st;
     LC_Reset(&st);
 
     float x_enc = 0.0f;
-    float d_rem = 165.0f;
+    float d_rem = 180.0f;
     *out_edge_kind = LC_EDGE_NONE;
     *out_corrected = 0U;
 
@@ -47,18 +47,18 @@ static void run_trajectory(const LC_Config *cfg,
         float x_true = x_enc + start_true_offset_mm;
         float x_true_delayed = x_true - velocity_mm_s * cfg->t_delay_s;
 
-        uint16_t sig = 20U;
+        uint16_t sig = 12U;
         if (is_wall) {
             if (x_true_delayed < (post_edge_true + wall_shift)) {
-                sig = 750U;
+                sig = 635U;
             } else {
-                sig = 100U;
+                sig = 40U;
             }
         } else {
-            if (x_true_delayed >= 116.0f && x_true_delayed < post_edge_true) {
-                sig = 420U;
+            if (x_true_delayed >= 118.0f && x_true_delayed < post_edge_true) {
+                sig = 199U;
             } else {
-                sig = 100U;
+                sig = 40U;
             }
         }
 
@@ -85,15 +85,18 @@ static void run_trajectory(const LC_Config *cfg,
 
 int main(void)
 {
-    /* 1. Tier 1 ambient subtraction and clamp */
+    /* 1. Tier 1 ambient subtraction, clamp, and 180 mm chassis geometry */
     assert(LC_SubtractAmbient(1000U, 250U) == 750U);
     assert(LC_SubtractAmbient(200U, 300U) == 0U);
     assert(LC_SubtractAmbient(5000U, 100U) == 3995U);
+    assert(fabsf(LC_CELL_LENGTH_DEFAULT_MM - 180.0f) < 0.01f);
+    assert(fabsf(LC_SENSOR_SIDE_AHEAD_MM - 57.0f) < 0.01f);
 
     /* 2. Config validation */
     LC_Config cfg;
     LC_GetDefaultConfig(&cfg);
     assert(LC_ConfigValid(&cfg) == 1U);
+    assert(fabsf(cfg.cell_length_mm - 180.0f) < 0.01f);
     cfg.left.t_fall = cfg.left.t_post; /* invalid order */
     assert(LC_ConfigValid(&cfg) == 0U);
     LC_GetDefaultConfig(&cfg);
@@ -103,18 +106,23 @@ int main(void)
     cfg.right.enabled = 0U;
     LC_State st;
     LC_Reset(&st);
-    LC_Input in = { 300U, 0U, 100.0f, 300.0f, 0.0f, 1U, 0.0f, 0.0f };
+    LC_Input in = { 90U, 0U, 100.0f, 300.0f, 0.0f, 1U, 0.0f, 0.0f };
     LC_StepResult res;
     assert(LC_Step(&st, &cfg, &in, &res) == 1U);
     assert(LC_Step(&st, &cfg, &in, &res) == 1U);
     in.s_left = 4000U; /* single-sample spike must be suppressed by median3 */
     assert(LC_Step(&st, &cfg, &in, &res) == 1U);
-    assert(res.left_signal == 300U);
+    assert(res.left_signal == 90U);
     assert(res.left_state == LC_STATE_IDLE);
 
-    /* 4. Post-only vs Wall+Post convergence across 4 initial conditions */
+    /* 4. Post-only vs Wall+Post convergence across initial conditions (180 mm cell) */
     LC_GetDefaultConfig(&cfg);
     cfg.right.enabled = 0U;
+    cfg.left.t_fall = 85U;
+    cfg.left.t_post = 154U;
+    cfg.left.t_wall = 395U;
+    cfg.left.x_edge_post_mm = 133.89f;
+    cfg.left.x_edge_wall_mm = 137.89f;
     cfg.t_delay_s = 0.002f;
     cfg.w_gate_mm = 20.0f;
 
@@ -137,25 +145,25 @@ int main(void)
     run_trajectory(&cfg, 1, -6.0f, 500.0f, &stop_wall_behind, &ek, &corr);
     assert(corr == 1U && ek == LC_EDGE_WALL);
 
-    assert(fabsf(stop_post_0 - 165.0f) < 1.5f);
-    assert(fabsf(stop_post_ahead - 165.0f) < 1.5f);
-    assert(fabsf(stop_post_behind - 165.0f) < 1.5f);
-    assert(fabsf(stop_wall_0 - 165.0f) < 1.5f);
-    assert(fabsf(stop_wall_ahead - 165.0f) < 1.5f);
-    assert(fabsf(stop_wall_behind - 165.0f) < 1.5f);
+    assert(fabsf(stop_post_0 - 180.0f) < 1.5f);
+    assert(fabsf(stop_post_ahead - 180.0f) < 1.5f);
+    assert(fabsf(stop_post_behind - 180.0f) < 1.5f);
+    assert(fabsf(stop_wall_0 - 180.0f) < 1.5f);
+    assert(fabsf(stop_wall_ahead - 180.0f) < 1.5f);
+    assert(fabsf(stop_wall_behind - 180.0f) < 1.5f);
 
     /* 5. Spatial window gate & Yaw gate rejections */
     LC_Reset(&st);
-    in = (LC_Input){ 420U, 0U, 60.0f, 300.0f, 0.0f, 1U, 0.0f, 0.0f };
+    in = (LC_Input){ 200U, 0U, 60.0f, 300.0f, 0.0f, 1U, 0.0f, 0.0f };
     assert(LC_Step(&st, &cfg, &in, &res) == 1U);
-    in.s_left = 100U; /* falls at x=60, far outside X_post=128 +/- 20 */
+    in.s_left = 40U; /* falls at x=60, far outside X_post=133.89 +/- 20 */
     assert(LC_Step(&st, &cfg, &in, &res) == 1U);
     assert(res.correction_valid == 0U && res.rejected_reason == LC_REJECT_WINDOW_GATE);
 
     LC_Reset(&st);
-    in = (LC_Input){ 420U, 0U, 128.0f, 300.0f, 12.0f, 1U, 0.0f, 0.0f };
+    in = (LC_Input){ 200U, 0U, 134.0f, 300.0f, 12.0f, 1U, 0.0f, 0.0f };
     assert(LC_Step(&st, &cfg, &in, &res) == 1U);
-    in.s_left = 100U; /* yaw=12 deg > yaw_max_deg=8 deg */
+    in.s_left = 40U; /* yaw=12 deg > yaw_max_deg=8 deg */
     assert(LC_Step(&st, &cfg, &in, &res) == 1U);
     assert(res.correction_valid == 0U && res.rejected_reason == LC_REJECT_YAW_GATE);
 
@@ -163,55 +171,57 @@ int main(void)
     LC_GetDefaultConfig(&cfg);
     cfg.t_delay_s = 0.0f;
     cfg.dual_side_tol_mm = 3.0f;
-    cfg.left.x_edge_post_mm = 128.0f;
-    cfg.right.x_edge_post_mm = 130.0f; /* diff = 2 mm <= 3 mm */
+    cfg.left.t_fall = 72U;  cfg.left.t_post = 100U;  cfg.left.t_wall = 282U;
+    cfg.right.t_fall = 85U; cfg.right.t_post = 154U; cfg.right.t_wall = 395U;
+    cfg.left.x_edge_post_mm = 134.0f;
+    cfg.right.x_edge_post_mm = 136.0f; /* diff = 2 mm <= 3 mm */
     LC_Reset(&st);
-    in = (LC_Input){ 420U, 420U, 127.0f, 0.0f, 0.0f, 1U, 0.0f, 2.0f };
+    in = (LC_Input){ 120U, 200U, 133.0f, 0.0f, 0.0f, 1U, 0.0f, 2.0f };
     assert(LC_Step(&st, &cfg, &in, &res) == 1U);
-    in.s_left = 100U;
-    in.s_right = 100U;
+    in.s_left = 40U;
+    in.s_right = 40U;
     assert(LC_Step(&st, &cfg, &in, &res) == 1U);
-    assert(res.correction_valid == 1U && res.side_used == LC_SIDE_BOTH);
-    /* wl=1/(1+0)=1.0, wr=1/(1+2)=0.333 -> weighted x_corr = (1*128 + 0.333*130)/1.333 = 128.5 */
-    assert(fabsf(res.x_corrected_mm - 128.5f) < 0.05f);
+    assert(res.correction_valid == 1U && res.side_used == LC_SIDE_BOTH && res.edge_kind == LC_EDGE_POST);
+    /* wl=1/(1+0)=1.0, wr=1/(1+2)=0.333 -> weighted x_corr = (1*134 + 0.333*136)/1.333 = 134.5 */
+    assert(fabsf(res.x_corrected_mm - 134.5f) < 0.05f);
 
     /* Outside tol -> pick smaller lateral error */
-    cfg.right.x_edge_post_mm = 134.0f; /* diff = 6 mm > 3 mm */
+    cfg.right.x_edge_post_mm = 140.0f; /* diff = 6 mm > 3 mm */
     LC_Reset(&st);
-    in = (LC_Input){ 420U, 420U, 127.0f, 0.0f, 0.0f, 1U, 3.0f, 0.2f };
+    in = (LC_Input){ 120U, 200U, 133.0f, 0.0f, 0.0f, 1U, 3.0f, 0.2f };
     assert(LC_Step(&st, &cfg, &in, &res) == 1U);
-    in.s_left = 100U;
-    in.s_right = 100U;
+    in.s_left = 40U;
+    in.s_right = 40U;
     assert(LC_Step(&st, &cfg, &in, &res) == 1U);
     assert(res.correction_valid == 1U && res.side_used == LC_SIDE_RIGHT);
 
     /* Outside tol with equal lateral errors -> dual conflict rejection */
     LC_Reset(&st);
-    in = (LC_Input){ 420U, 420U, 127.0f, 0.0f, 0.0f, 1U, 1.0f, 1.0f };
+    in = (LC_Input){ 120U, 200U, 133.0f, 0.0f, 0.0f, 1U, 1.0f, 1.0f };
     assert(LC_Step(&st, &cfg, &in, &res) == 1U);
-    in.s_left = 100U;
-    in.s_right = 100U;
+    in.s_left = 40U;
+    in.s_right = 40U;
     assert(LC_Step(&st, &cfg, &in, &res) == 1U);
     assert(res.correction_valid == 0U && res.rejected_reason == LC_REJECT_DUAL_CONFLICT);
 
-    /* 7. Multi-cell cumulative drift tracking without resetting encoder */
+    /* 7. Multi-cell cumulative drift tracking with real 180 mm L0 defaults */
     LC_GetDefaultConfig(&cfg);
     cfg.right.enabled = 0U;
     cfg.t_delay_s = 0.0f;
     LC_Reset(&st);
-    /* Cell 0: drifted +3 mm (x_enc = 125 vs X_post = 128) -> dx_err = +3 mm */
-    assert(LC_StepRawOnOff(&st, &cfg, 450U, 20U, 0U, 0U, 124.0f, 0.0f, 0.0f, 1U, 0.0f, 0.0f, &res) == 1U);
-    assert(LC_StepRawOnOff(&st, &cfg, 100U, 20U, 0U, 0U, 125.0f, 0.0f, 0.0f, 1U, 0.0f, 0.0f, &res) == 1U);
-    assert(res.correction_valid == 1U && res.cell_index == 0 && fabsf(res.dx_err_mm - 3.0f) < 0.01f);
+    /* Cell 0: drifted +3 mm (x_enc = 131.67 vs X_post = 134.67) -> dx_err = +3 mm */
+    assert(LC_StepRawOnOff(&st, &cfg, 140U, 20U, 0U, 0U, 130.67f, 0.0f, 0.0f, 1U, 0.0f, 0.0f, &res) == 1U);
+    assert(LC_StepRawOnOff(&st, &cfg,  60U, 20U, 0U, 0U, 131.67f, 0.0f, 0.0f, 1U, 0.0f, 0.0f, &res) == 1U);
+    assert(res.correction_valid == 1U && res.cell_index == 0 && fabsf(res.dx_err_mm - 3.0f) < 0.02f);
     /* Same cell duplicate edge blocked by one_correction_per_cell */
-    assert(LC_StepRawOnOff(&st, &cfg, 450U, 20U, 0U, 0U, 129.0f, 0.0f, 0.0f, 1U, 0.0f, 0.0f, &res) == 1U);
-    assert(LC_StepRawOnOff(&st, &cfg, 100U, 20U, 0U, 0U, 130.0f, 0.0f, 0.0f, 1U, 0.0f, 0.0f, &res) == 1U);
+    assert(LC_StepRawOnOff(&st, &cfg, 140U, 20U, 0U, 0U, 135.0f, 0.0f, 0.0f, 1U, 0.0f, 0.0f, &res) == 1U);
+    assert(LC_StepRawOnOff(&st, &cfg,  60U, 20U, 0U, 0U, 136.0f, 0.0f, 0.0f, 1U, 0.0f, 0.0f, &res) == 1U);
     assert(res.correction_valid == 0U && res.rejected_reason == LC_REJECT_ALREADY_APPLIED);
-    /* Cell 1: true edge at 165 + 128 = 293, encoder at 288 -> est = 288 + 3 = 291 -> dx_err = +2 mm */
-    assert(LC_StepRawOnOff(&st, &cfg, 450U, 20U, 0U, 0U, 287.0f, 0.0f, 0.0f, 1U, 0.0f, 0.0f, &res) == 1U);
-    assert(LC_StepRawOnOff(&st, &cfg, 100U, 20U, 0U, 0U, 288.0f, 0.0f, 0.0f, 1U, 0.0f, 0.0f, &res) == 1U);
-    assert(res.correction_valid == 1U && res.cell_index == 1 && fabsf(res.dx_err_mm - 2.0f) < 0.01f);
-    assert(fabsf(st.cumulative_corr_mm - 5.0f) < 0.01f);
+    /* Cell 1: true edge at 180 + 134.67 = 314.67, encoder at 309.67 -> est = 309.67 + 3 = 312.67 -> dx_err = +2 mm */
+    assert(LC_StepRawOnOff(&st, &cfg, 140U, 20U, 0U, 0U, 308.67f, 0.0f, 0.0f, 1U, 0.0f, 0.0f, &res) == 1U);
+    assert(LC_StepRawOnOff(&st, &cfg,  60U, 20U, 0U, 0U, 309.67f, 0.0f, 0.0f, 1U, 0.0f, 0.0f, &res) == 1U);
+    assert(res.correction_valid == 1U && res.cell_index == 1 && fabsf(res.dx_err_mm - 2.0f) < 0.02f);
+    assert(fabsf(st.cumulative_corr_mm - 5.0f) < 0.02f);
 
     puts("LONGITUDINAL_CAL_NATIVE_PASS");
     return 0;

@@ -1,4 +1,4 @@
-> **Active debug workflow — 29/10/2026:** Web BLE UI is **temporarily frozen** (preserved, not deleted). Use the existing **Python Classic SPP** tools through the Windows **Outgoing** `Nezumi_Chan_SPP` COM port. The desktop dashboard is **receive-only**; do not assume bidirectional commands work. `src/bt_debug.c` / JDY-33 USART2 remain in use. See [Classic SPP setup](docs/classic_spp/README.md) and [working-policy handoff](.agents/rules/AGENTS.md).
+> **Active debug workflow — 02/12/2026:** Use the **Python Classic SPP** dashboard through the Windows **Outgoing** `Nezumi_Chan_SPP` COM port. The `mode_menu_96m` firmware supports telemetry and Mode Menu commands over the shared JDY-33 USART2 connection. The Web BLE frontend and BLE-only diagnostics have been retired. See [Classic SPP setup](docs/classic_spp/README.md) and [Mode Menu](docs/mode_menu/README.md).
 >
 > Quickstart on an already-running STM32 firmware that transmits text telemetry (replace `COM16` with the actual Windows Outgoing COM):
 >
@@ -9,7 +9,7 @@
 > python tools/classic_spp_dashboard.py --port COM16
 > ```
 >
-> Close the link diagnostic before opening Dashboard (only one process may own the COM port). `classic_spp_rate_diag_96m` emits a **binary throughput test**, and must use `tools/classic_spp_rate_pipeline.py` instead of the text dashboard. **Do not rebuild/flash current source until the unresolved merge markers in `src/main.c` have been reconciled and the firmware build passes.** The Python viewer can still be used with an already working board firmware.
+> Close the link diagnostic before opening Dashboard. Only one process may own the COM port. Use `tools/classic_spp_rate_pipeline.py` to capture the **binary throughput test** from `classic_spp_rate_diag_96m`.
 
 
 > **Mới — kiểm thử giới hạn Bluetooth Classic SPP khi TIM11/IMU/IR chạy 1 kHz:** [Hướng dẫn benchmark 64 mức tải, tới 156% giới hạn UART, firmware motor-locked và Python report](docs/system_debug/CLASSIC_SPP_REALTIME_RATE_20261028.md). Profile `classic_spp_rate_diag_96m`; tool `tools/classic_spp_rate_pipeline.py`. Đây là bài kiểm tra motor-OFF, chưa nghiệm thu debug khi robot chạy thực tế.
@@ -19,7 +19,7 @@
 > **Bluetooth Classic SPP trên Windows (đã test COM16):** [README kết nối + module/file + lệnh pull + Dashboard](docs/classic_spp/README.md). Không cần USB–TTL/ST-Link để xem telemetry qua Bluetooth; dùng cổng COM **Outgoing** của Nezumi_Chan_SPP.
 
 
-> **Bàn giao OLED và dọn tools trùng lặp (24/10/2026):** Bộ 33 file lịch sử được khôi phục từ [nhánh archive](https://github.com/HoangAnh301194/Micromouse_STM32F411CEU6_BLE_Debug_Web/tree/archive/debug-tools-precleanup-20261024). Sau yêu cầu dọn của người dùng, loại 8 bản sao không cần thiết, còn **26 file trong `tools/`** (gồm `tools/README.md`); regression chuẩn ở `tests/`, WebBLE ở [`web/ble_debug_console.html`](web/ble_debug_console.html). **Toàn bộ log `results/`, pipeline nghiệm thu OLED và firmware gốc được giữ nguyên.**
+> **Bàn giao OLED và công cụ lịch sử (24/10/2026):** Xem [nhánh archive](https://github.com/HoangAnh301194/Micromouse_STM32F411CEU6_BLE_Debug_Web/tree/archive/debug-tools-precleanup-20261024) để tra bản công cụ cũ. Các bài regression hiện ở `tests/regression/` và dữ liệu đo ở `results/`.
 
 
 > **Tiến độ mới nhất và ngữ cảnh bàn giao đa agent:** [PROJECT_STATUS.md](PROJECT_STATUS.md). Agent/chat mới bắt đầu từ [AGENTS.md](.agents/rules/AGENTS.md); kết quả nghiệm thu I2C–MPU6050 nằm tại [docs/mpu_i2c_rc2/README.md](docs/mpu_i2c_rc2/README.md).
@@ -83,7 +83,7 @@ control.c
               └── Motor_SetPair()
 ```
 
-BLE and USART1 debug formatting / telemetry run in main context, not in the TIM11 ISR. MPU6050 async I2C work is also progressed outside TIM11.
+JDY-33 USART2 and USART1 debug telemetry is formatted in the main loop. MPU6050 async I2C work is also progressed outside TIM11.
 
 ## Peripheral ownership
 
@@ -109,7 +109,7 @@ Only three motion states are active:
 - `MOTION_STRAIGHT`
 - `MOTION_TURN`
 
-BLE commands:
+Commands for the generic firmware over JDY-33 USART2:
 
 ```text
 F  straight 180 mm
@@ -442,26 +442,9 @@ The 104529 Motor-ON endurance phase passed 33 software stages with zero TIM11 ga
 
 The MPU6050 gyro, asynchronous temperature measurement and I2C1 driver are maintained as one logical module without relocating validated source files. Public include: [`mpu6050_i2c_module.h`](include/mpu6050_i2c_module.h). The **[module README](docs/mpu_i2c_rc2/README.md)** records integration, measured acceptance (STILL, SHADOW and 80–100% motor LIVE), constraints and future optimization. Raw evidence in `results/` is retained unchanged. The completed MPU 180-second test pipeline has been retired; other modules' motor/UART/clock tools remain available.
 
-### Flash map WebBLE diagnostic
+### Flash map diagnostic
 
-The WebBLE 5×5/16×16 map viewer is retained at [web/ble_debug_console.html](web/ble_debug_console.html). Flash-map bench automation is available at [`tools/flash_map_pipeline.py`](tools/flash_map_pipeline.py); see the [operator guide](docs/system_debug/FLASH_MAP_WEB_PIPELINE.md). Production does not save maps automatically.
-
-### One-command JDY-33 BLE PA2/PA3 qualification (new, hardware pending)
-
-For motor-locked Bluetooth testing without a PA9/PA10 USB-TTL adapter:
-```powershell
-python tools/ble_full_pipeline.py --name Nezumi_Chan
-```
-The command auto-flashes ST-Link builds, uses the Windows BLE adapter and Bleak,
-runs 18 sizes/rates at 115200 and six at 38400, writes loss/CRC/TIM11/IR/MPU
-metrics and restores the motor-locked image. An additional guarded, raised-wheel
-real speed-PID motor-ON phase can be enabled by:
-```powershell
-python tools/ble_full_pipeline.py --name Nezumi_Chan --motor-on --fixture-ready --independent-vm-cutoff --allow-30-percent
-```
-See [BLE one-shot documentation](docs/system_debug/BLE_ONE_SHOT_PIPELINE_20261024.md).
-No physical BLE benchmark PASS exists yet. Do not open the legacy browser Web
-Console simultaneously; the benchmark uses BLE GATT directly from Python.
+Use [`tools/flash_map_pipeline.py`](tools/flash_map_pipeline.py) over wired UART1 to preview and verify 5×5/16×16 maps. The tool can also check complete `MAPCFG` / `MAPROW` / `MAPEND` frames from a text capture. See the [operator guide](docs/system_debug/FLASH_MAP_WEB_PIPELINE.md).
 
 ## System Test PA0 + UART1 (no OLED, 26/10/2026)
 

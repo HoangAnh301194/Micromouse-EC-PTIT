@@ -115,7 +115,7 @@ void Motion_CommandTurnProfile(float angle_deg,
                                float current_yaw_deg,
                                const Motion_TurnProfile_t *profile);
 
-/* 5-phase clothoid smooth turn APIs (165mm cell geometry + Gyro slip comp). */
+/* 5-phase clothoid smooth turn APIs (180mm cell geometry + Gyro slip comp). */
 void Motion_GetSmoothTurnPreset(Motion_SmoothTurnKind_t kind,
                                 int8_t direction,
                                 Motion_SmoothTurnProfile_t *out);

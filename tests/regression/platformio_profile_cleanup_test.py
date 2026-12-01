@@ -17,11 +17,7 @@ ARCHIVED_ACTIVE = (
     "integration_diag_motor_off_96m",
     "integration_diag_motor_on_96m",
     "flash_map_diag_96m",
-    "ble_profile_motor_off_115200_96m",
-    "ble_profile_motor_off_38400_96m",
     "classic_spp_rate_diag_96m",
-    "ble_profile_motor_on_pid_115200_96m",
-    "ble_rx_diag_96m",
     "ir_filter_diag_96m",
     "ir_burst_diag_96m",
     "wall_pid_4cell_96m",
@@ -67,7 +63,7 @@ def test_cleanup():
     assert active.get("platformio", "default_envs", fallback="") == "mode_menu_96m"
     assert active_set == set(ACTIVE), (sorted(active_set-set(ACTIVE)), sorted(set(ACTIVE)-active_set))
     assert set(RETIRED).isdisjoint(active_set)
-    assert set(ARCHIVED_ACTIVE+RETIRED) == legacy_set, "Archive lost old environments"
+    assert set(ARCHIVED_ACTIVE+RETIRED) == legacy_set, "Unexpected legacy environments"
     # Guard the actual expanded firmware flags, not merely parent names.
     for name in ACTIVE:
         parent = active.get("env:"+name,"extends",fallback="")
@@ -77,7 +73,7 @@ def test_cleanup():
             )
     main = effective_flags(active, "genericSTM32F411CE")
     assert "-DIR_FILTER_DIAG=1" not in main
-    assert "-DBLE_PROFILE_DIAG=1" not in main
+    assert "-DCLASSIC_SPP_RATE_DIAG=1" not in main
     assert "-DINTEGRATION_DIAG_MOTOR_ON=1" not in main
     assert "-DENCODER_SPEED_PID_DIAG=1" not in main
     assert "-DCLOCK_VALIDATE_96M=1" in main
@@ -86,8 +82,12 @@ def test_cleanup():
     assert "-DOLED_SHARED_I2C=1" in unified
     assert "-DIR_FILTER_DIAG=1" in effective_flags(legacy, "ir_burst_diag_96m")
     assert "-DIR_BURST_DIAG=1" in effective_flags(legacy, "ir_burst_diag_96m")
-    assert "-DBLE_RX_DIAG=1" in effective_flags(legacy, "ble_rx_diag_96m")
-    print("PLATFORMIO_MODES_CLEANUP_PASS: %d active, %d archived-only, unified default=mode_menu_96m" %
+    spp_rate = effective_flags(legacy, "classic_spp_rate_diag_96m")
+    assert "-DCLASSIC_SPP_RATE_DIAG=1" in spp_rate
+    assert "-DINTEGRATION_DIAG=1" in spp_rate
+    assert "-DINTEGRATION_DIAG_MOTOR_OFF=1" in spp_rate
+    assert "-DINTEGRATION_DIAG_MOTOR_ON=1" not in spp_rate
+    print("PLATFORMIO_MODES_CLEANUP_PASS: %d active, %d legacy, unified default=mode_menu_96m" %
           (len(ACTIVE), len(legacy_set)))
 
 if __name__ == "__main__":

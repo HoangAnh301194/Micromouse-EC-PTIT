@@ -6,7 +6,7 @@
 - **Baudrate:** `115200 8N1`.
 - **Phân tách gói:** Theo dòng kết thúc bằng `\n` (chấp nhận `\r\n` hoặc `\n`).
 - **Tương thích ngược (lệnh 1 ký tự không có tiền tố `$`):**
-  - `F` / `f`: Chạy thẳng 1 ô mê cung (`165.0 mm`).
+  - `F` / `f`: Chạy thẳng 1 ô mê cung (`180.0 mm`).
   - `T` / `t`: Chạy thẳng `2500.0 mm`.
   - `Q` / `q`: Chạy `Quick Step Test` mức `LOW`.
   - `L` / `l`: Quay trái `+90.0°`.

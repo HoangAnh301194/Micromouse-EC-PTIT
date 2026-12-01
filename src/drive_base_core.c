@@ -210,3 +210,45 @@ uint8_t DriveCal_Summarize(uint16_t *samples,
 
     return (p10 >= min_p10_adc && (uint32_t)(p90 - p10) <= (uint32_t)(med / 4U)) ? 1U : 0U;
 }
+
+float DriveHeading_WrapDeg(float deg)
+{
+    if (!isfinite(deg)) return 0.0f;
+    deg = fmodf(deg + 180.0f, 360.0f);
+    if (deg < 0.0f) deg += 360.0f;
+    return deg - 180.0f;
+}
+
+float DriveHeading_Steer(float target_yaw_deg,
+                         float current_yaw_deg,
+                         float gz_dps,
+                         float heading_kp,
+                         float gyro_kd,
+                         float cap_pps)
+{
+    if (!isfinite(target_yaw_deg) || !isfinite(current_yaw_deg) || !isfinite(gz_dps) ||
+        !isfinite(heading_kp) || !isfinite(gyro_kd) || !isfinite(cap_pps) ||
+        heading_kp < 0.0f || gyro_kd < 0.0f || cap_pps <= 0.0f) {
+        return 0.0f;
+    }
+    float yaw_err = DriveHeading_WrapDeg(current_yaw_deg - target_yaw_deg);
+    float raw = heading_kp * yaw_err + gyro_kd * gz_dps;
+    return clamp_f(raw, -cap_pps, cap_pps);
+}
+
+float DriveDiag_PostSteer(uint16_t l45_adc,
+                          uint16_t r45_adc,
+                          uint16_t post_th_l45,
+                          uint16_t post_th_r45,
+                          float post_kp,
+                          float post_cap_pps)
+{
+    if (l45_adc > 4095U || r45_adc > 4095U ||
+        !isfinite(post_kp) || !isfinite(post_cap_pps) ||
+        post_kp <= 0.0f || post_cap_pps <= 0.0f) {
+        return 0.0f;
+    }
+    float ex_l = (post_th_l45 > 0U && l45_adc > post_th_l45) ? (float)(l45_adc - post_th_l45) : 0.0f;
+    float ex_r = (post_th_r45 > 0U && r45_adc > post_th_r45) ? (float)(r45_adc - post_th_r45) : 0.0f;
+    return clamp_f(post_kp * (ex_l - ex_r), -post_cap_pps, post_cap_pps);
+}

@@ -120,17 +120,17 @@ static void CheckMulti(void) {
     assert(!OneBoxCore_StartCells(&s,0,0,0,850));
     assert(!OneBoxCore_StartCells(&s,0,0,16,850));
     assert(OneBoxCore_StartCells(&s,0,0,5,850));
-    assert(s.target_counts==12070 && s.timeout_ticks>6500);
-    o=OneBoxCore_Step(&s,2414,2414);assert(!o.reason);
-    o=OneBoxCore_Step(&s,12070,12070);assert(o.reason==ONEBOX_REASON_DONE);
+    assert(s.target_counts==12050 && s.timeout_ticks>6500);
+    o=OneBoxCore_Step(&s,2410,2410);assert(!o.reason);
+    o=OneBoxCore_Step(&s,12050,12050);assert(o.reason==ONEBOX_REASON_DONE);
     assert(OneBoxCore_StartCells(&s,0,0,15,350));
-    assert(s.target_counts==36210 && s.timeout_ticks>100000);
+    assert(s.target_counts==36150 && s.timeout_ticks>100000);
 }
 int main(void) {
     CheckMulti();
     CheckSharedArrival();
     CheckSpeedPid();
-    assert(ONEBOX_TARGET_L==2414L && ONEBOX_TARGET_R==2414L);
+    assert(ONEBOX_CELL_MM==180.0f && ONEBOX_TARGET_L==2410L && ONEBOX_TARGET_R==2410L);
     CheckTargets();CheckHostLoss();CheckReverse();
     CheckDivergence();CheckStall();CheckTimeout();CheckExternalStop();
     puts("encoder_onebox_native_test: PASS");

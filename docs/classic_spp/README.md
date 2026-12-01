@@ -7,9 +7,8 @@
 Micromouse chỉ sử dụng **một module JDY-33**:
 
 - **Classic SPP:** tên Nezumi_Chan_SPP. Ứng dụng desktop Python kết nối bằng **cổng COM Bluetooth ảo của Windows**.
-- **BLE:** tên Nezumi_Chan. Web Bluetooth sử dụng dịch vụ FFE0 / characteristic FFE1.
-- Cả hai dùng USART2 của STM32: **PA2 TX -> JDY-33 RXD; PA3 RX <- JDY-33 TXD**; UART **115200 baud, 8N1**.
-- Công cụ desktop hiện **receive-only**: nhận telemetry/bản đồ, không gửi motion command, không ghi Flash, không thay đổi cấu hình STM32.
+- JDY-33 nối với USART2 của STM32 qua **PA2 TX → JDY-33 RXD; PA3 RX ← JDY-33 TXD**, UART **115200 baud, 8N1**.
+- Dashboard nhận telemetry và gửi các lệnh điều khiển Mode Menu sau khi firmware xác nhận `SPP CONNECTED`. [Lệnh và điều kiện sử dụng](../mode_menu/README.md).
 
 Để chạy SPP **không cần cắm dây ST-Link hoặc USB–TTL vào PC**. Cấp nguồn cho Micromouse, bật Bluetooth laptop và mở đúng COM Outgoing. ST-Link chỉ để nạp/debug firmware qua SWD; USB–TTL chỉ để cấu hình AT hoặc debug UART qua dây.
 
@@ -35,14 +34,13 @@ STM32 (src/bt_debug.c)
 | Entrypoint firmware | src/main.c | Chọn chế độ runtime/diagnostic theo build flag |
 | Chẩn đoán bản đồ (tùy chọn) | src/flash_map_diag.c, include/flash_map_diag.h | Gửi MAPCFG/MAPROW/MAPEND qua USART2, motor locked |
 | Sinh/kiểm tra map | src/flash_map_protocol.c, include/flash_map_protocol.h | Định dạng map và xác thực payload |
-| Cấu hình build | platformio.ini | Môi trường firmware mặc định và flash_map_diag_96m |
+| Cấu hình build | platformio.ini, platformio_legacy.ini | Firmware mặc định và các profile chẩn đoán |
 | **Giao diện desktop chính** | **tools/classic_spp_dashboard.py** | Tkinter: Terminal, Maze, telemetry/PID plot, ghi/replay log |
 | **Test kết nối SPP** | **tools/classic_spp_link_diag.py** | COM scan, thời gian mở COM, số byte nhận và lỗi hệ thống |
 | Phân loại COM Windows | tools/classic_spp_ports.py | Heuristic phân loại Incoming/Outgoing từ BTHENUM |
 | Bộ giải mã giao thức | tools/classic_spp_protocol.py | Line framing, MAP CRC32, parse telemetry |
 | Debug Windows | tools/windows_bluetooth_link_debug.ps1 | Event Viewer + PnP khi điều tra pairing/disconnect |
 | Unit tests | tests/regression/classic_spp_protocol_test.py | Kiểm thử parser và nhận diện COM offline |
-| Web BLE cũ | web/ble_debug_console.html | Web Bluetooth độc lập, không thay đổi |
 | Tài liệu mở rộng | docs/system_debug/JDY33_CLASSIC_SPP_DESKTOP_20261028.md | Mô tả tính năng và giới hạn |
 | Debug kết nối nâng cao | docs/system_debug/WINDOWS_CLASSIC_SPP_CONNECTION_DEBUG_20261028.md | Windows Events, PnP và ETW |
 
@@ -67,12 +65,11 @@ Python 3.12 đã thử thành công. Dashboard dùng Tkinter có trong bộ cài
 ## 4. Pair với JDY-33 và xác định COM
 
 1. Bật nguồn Micromouse để cấp nguồn cho JDY-33.
-2. Đóng Web BLE Nezumi_Chan khi thử Classic SPP lần đầu.
-3. Windows > **Settings > Bluetooth & devices > Add device > Bluetooth** > chọn **Nezumi_Chan_SPP** để ghép đôi.
-4. Nhấn **Win+R**, nhập **bthprops.cpl** > tab **COM Ports**.
-5. Chọn dòng **Direction = Outgoing**, **Name = Nezumi_Chan_SPP** (hoặc tên trước đây JDY-33-SPP); ghi số COM.
-6. Nếu chưa có cổng Outgoing, chọn **Add... > Outgoing**, thiết bị Nezumi_Chan_SPP, dịch vụ Port.
-7. Windows có thể hiển thị **Paired / Not connected** khi chương trình chưa mở COM; không cần kết nối thủ công trước.
+2. Windows > **Settings > Bluetooth & devices > Add device > Bluetooth** > chọn **Nezumi_Chan_SPP** để ghép đôi.
+3. Nhấn **Win+R**, nhập **bthprops.cpl** > tab **COM Ports**.
+4. Chọn dòng **Direction = Outgoing**, **Name = Nezumi_Chan_SPP** (hoặc tên trước đây JDY-33-SPP); ghi số COM.
+5. Nếu chưa có cổng Outgoing, chọn **Add... > Outgoing**, thiết bị Nezumi_Chan_SPP, dịch vụ Port.
+6. Windows có thể hiển thị **Paired / Not connected** khi chương trình chưa mở COM; không cần kết nối thủ công trước.
 
 Xem các COM có trên máy:
 
@@ -95,7 +92,7 @@ Lưu ý: phân loại Incoming/Outgoing từ Hardware ID là **heuristic**; thô
 PID,READY,state=IDLE,locked=1,calibrated=1,rxbytes=12,ore=0,fe=126,ne=3,rxoverflow=0
 ~~~
 
-Điều này xác nhận **STM32 -> JDY-33 -> Bluetooth SPP -> Windows -> Python** hoạt động. Không có bằng chứng ở đây để khẳng định chiều ngược lại, hoạt động đồng thời BLE/SPP, hay truyền đủ một map 16x16 đã nghiệm thu.
+Phép thử ngày 28/10/2026 xác nhận dữ liệu theo chiều **STM32 → JDY-33 → Bluetooth SPP → Windows → Python**. Mode Menu có quy trình bắt tay hai chiều riêng. [Mode Menu](../mode_menu/README.md).
 
 **COM16 không cố định**: trên cùng máy, COM16 từng là Incoming và chỉ sau khi tạo lại đã trở thành Outgoing. Mỗi lần Windows ghép đôi/tạo cổng lại, hãy kiểm tra.
 
@@ -144,7 +141,7 @@ Firmware diagnostic **flash_map_diag_96m** có thể broadcast map giả lập q
 **Chỉ nạp khi thật sự muốn chuyển sang chế độ test map** và đã kết nối ST-Link:
 
 ~~~powershell
-python -m platformio run -e flash_map_diag_96m -t upload
+python -m platformio run -c platformio_legacy.ini -e flash_map_diag_96m -t upload
 ~~~
 
 Nếu Windows Python báo No module named platformio, dùng CLI trong môi trường PlatformIO hoặc cài riêng PlatformIO Core; **không cần sửa hoặc nạp firmware để test SPP đang hoạt động**.
@@ -160,7 +157,6 @@ Nếu Windows Python báo No module named platformio, dùng CLI trong môi trư�
 | GUI không có Maze nhưng có PID,READY | Cần firmware phát bản tin map, không phải vấn đề Bluetooth |
 | serial_error hoặc mất kết nối | Thu log Python và Windows đồng thời để đối chiếu thời điểm |
 | fe / ne khác 0 trong PID,READY | Counter lỗi UART RX của STM32; kiểm tra **chênh lệch/tốc độ tăng** qua thời gian, không kết luận do Bluetooth từ một giá trị đơn lẻ |
-| BLE mất kết nối khi chạy SPP | Dual-mode không có nghĩa đã nghiệm thu hai link đồng thời; test lần lượt |
 
 Theo dõi sự kiện Windows (PowerShell Administrator), chạy **đồng thời** với script COM ở cửa sổ PowerShell khác:
 
@@ -176,6 +172,16 @@ Có bộ **`classic_spp_rate_diag_96m`** và **`tools/classic_spp_rate_pipeline.
 
 [Chi tiết cách nạp, chạy và ngưỡng nghiệm thu](../system_debug/CLASSIC_SPP_REALTIME_RATE_20261028.md).
 
+## Thu log văn bản nguyên gốc
+
+Với các profile chẩn đoán phát `W`, `MW`, `MC` hoặc `MAP`, đóng dashboard rồi mở terminal nối tiếp có lưu raw ở 115200 8N1 trên COM **Outgoing**. Ví dụ từ PowerShell, thay COM5 bằng cổng thực tế:
+
+```powershell
+cmd /d /c "python -m serial.tools.miniterm COM5 115200 --raw --quiet > capture.txt"
+```
+
+Có thể theo dõi file bằng `Get-Content -Wait -LiteralPath capture.txt` ở cửa sổ khác. Đợi dòng kết thúc của profile rồi bấm `Ctrl+]` để thoát miniterm. Giữ nguyên các dòng để công cụ phân tích kiểm tra số mẫu và checksum.
+
 ## 9. Kiểm thử offline
 
 ~~~powershell
@@ -187,7 +193,6 @@ Xem thêm:
 
 - [JDY-33 desktop console](../system_debug/JDY33_CLASSIC_SPP_DESKTOP_20261028.md)
 - [Windows Bluetooth connection debug](../system_debug/WINDOWS_CLASSIC_SPP_CONNECTION_DEBUG_20261028.md)
-- [Flash Map/Web BLE pipeline](../system_debug/FLASH_MAP_WEB_PIPELINE.md)
-- [Web BLE viewer](../../web/ble_debug_console.html)
+- [Chẩn đoán Flash Map qua UART1](../system_debug/FLASH_MAP_WEB_PIPELINE.md)
 
 **Không cần đổi lại tên Bluetooth, PIN, baudrate, hoặc firmware khi kết nối SPP đã hoạt động tốt.**

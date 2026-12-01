@@ -202,9 +202,11 @@ class LongitudinalCalLabTest(unittest.TestCase):
                 "--post", str(combined), "--post-segs", "1",
                 "--wall", str(combined), "--wall-segs", "2",
                 "--out", str(out_dir),
-                "--auto-split", "--pair", "L0_R0",
+                "--auto-split", "--wheel-source", "left", "--pair", "L0_R0",
             ])
             self.assertEqual(rc, 0)
+            parsed = json.loads((out_dir / "summary.json").read_text(encoding="utf-8"))
+            self.assertEqual(parsed["cell_length_mm"], 180.0)
             self.assertTrue((out_dir / "profile_overlay.png").is_file())
 
 

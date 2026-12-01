@@ -15,10 +15,10 @@
 
 | File | Vai trò |
 |---|---|
-| `src/ble_benchmark.c` | Tái sử dụng firmware đo 1 kHz; thêm tự động chạy bộ test SPP trên PA0; motor-OFF |
-| `platformio.ini` | Profile `classic_spp_rate_diag_96m` |
+| `src/classic_spp_rate_diag.c` | Firmware đo 1 kHz, tự động chạy bộ test SPP khi nhấn PA0 và khóa motor |
+| `platformio_legacy.ini` | Profile `classic_spp_rate_diag_96m` |
 | `tools/classic_spp_rate_pipeline.py` | Nhận dữ liệu binary CRC16 qua COM SPP, xuất CSV/JSON, đánh giá độ trễ vòng điều khiển và tần số IMU/IR |
-| `tools/ble_full_pipeline.py` | Bộ giải mã giao thức binary `B5 62` đã có; được tool SPP tái sử dụng |
+| `tools/classic_spp_rate_protocol.py` | Bộ giải mã khung nhị phân `B5 62` xen kẽ bản tin ASCII |
 | `tests/regression/classic_spp_rate_pipeline_test.py` | Test offline chấm điểm, parser phân mảnh và các ca lỗi |
 | `.github/workflows/classic-spp-regression.yml` | Host regression |
 | `.github/workflows/firmware-regression.yml` | Build firmware và chạy regression không cần board |
@@ -28,7 +28,7 @@
 1. **Ngắt nguồn VM motor vật lý** trước khi nạp/test lần đầu; firmware cũng khóa đầu ra motor. Không chạy motor, không điều khiển từ PC.
 2. Đặt robot cố định để MPU6050 có thể hiệu chuẩn gyro; cấp nguồn ổn định cho board và JDY-33.
 3. Sau khi nạp firmware, **rút ST-Link nếu muốn**; công cụ đo chỉ cần Bluetooth SPP, không cần USB–TTL.
-4. Tắt Web BLE và Dashboard trước khi chạy pipeline vì COM cần độc quyền.
+4. Đóng dashboard và các chương trình đang giữ COM trước khi chạy pipeline.
 5. Không gửi lệnh SPP vào board trong bài test: firmware thử tải **tắt USART2 RX**; chỉ PA0 vật lý kích hoạt thu phát. Phương án này tránh phụ thuộc lỗi chiều xuống JDY-33 chưa nghiệm thu.
 
 ## 3. Nạp firmware benchmark (ST-Link cần một lần)
@@ -40,8 +40,8 @@ cd D:\MICROMOUSE_26\code_mau
 git switch giomuadongbac
 git pull --ff-only origin giomuadongbac
 python -m pip install platformio pyserial
-python -m platformio run -e classic_spp_rate_diag_96m
-python -m platformio run -e classic_spp_rate_diag_96m -t upload
+python -m platformio run -c platformio_legacy.ini -e classic_spp_rate_diag_96m
+python -m platformio run -c platformio_legacy.ini -e classic_spp_rate_diag_96m -t upload
 ```
 
 Chỉ nạp khi ST-Link kết nối chính xác và nguồn VM motor đã ngắt. Nạp profile này **thay thế firmware đang chạy**, không ảnh hưởng code ở nhánh phụ.

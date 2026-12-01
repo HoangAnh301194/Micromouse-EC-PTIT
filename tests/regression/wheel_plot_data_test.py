@@ -14,4 +14,6 @@ assert len(d.rows)==1 and "pwm_L" not in d.rows[-1]
 assert d.add("ENC,101,203","2026-11-24T16:00:00.050")
 assert abs(d.rows[-1]["t"]-0.05)<0.001 and d.rows[-1]["count_R"]==3
 assert not d.add("IR,valid=0",t)
+assert d.add("DIAG_CSV,ms=40,hcells=2,yaw_cd=-25,err_cd=-25,gz_cd=-120,l45=400,r45=120,steer_h=-18,steer_p=75,u=57,ref_l=5557,ref_r=5443,sp_l=5500,sp_r=5400,pwm_l=570,pwm_r=545,dl=220,dr=218,rem=3189,imu=1",t)
+assert d.kind=="DIAG" and abs(d.rows[-1]["angle_error"]-(-0.25))<1e-4 and d.rows[-1]["l45"]==400
 print("wheel_plot_data_test: PASS")

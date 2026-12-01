@@ -6,7 +6,15 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 from classic_spp_rate_pipeline import assess, refine_against_baseline, measured_recommendations, EXPECTED_CASES
-from ble_full_pipeline import Decoder, crc16
+from classic_spp_rate_protocol import Decoder, crc16
+
+
+def benchmark_frame(size, seq, session=3, micros=321):
+    frame = bytearray([0xb5, 0x62, 1, ord("D"), size, session])
+    frame += seq.to_bytes(4, "little") + micros.to_bytes(4, "little")
+    frame += bytes(size - 16)
+    frame += crc16(frame).to_bytes(2, "little")
+    return frame
 
 
 def session_events(s, size, hz, late=0, gap=0, gyro=3980, ir=4000,
@@ -42,19 +50,23 @@ def session_frames(s, hz, size):
 
 class SppRateTests(unittest.TestCase):
     def test_crc_decoder_split_binary_and_ascii(self):
-        pkt = bytearray([0xb5, 0x62, 1, ord("D"), 20, 3])
-        pkt += (13).to_bytes(4, "little") + (321).to_bytes(4, "little")
-        pkt += bytes([0, 0, 0, 0])
-        pkt += crc16(pkt).to_bytes(2, "little")
-        dec = Decoder()
-        dec.feed(b"!Q,state=START,cases=15\\n".replace(b"\\n",b"\n"))
-        dec.feed(bytes(pkt[:1]))
-        dec.feed(bytes(pkt[1:9]))
-        dec.feed(bytes(pkt[9:]))
-        self.assertEqual(dec.crc_failures, 0)
-        self.assertEqual(dec.frames[0]["session"], 3)
-        self.assertEqual(dec.frames[0]["seq"], 13)
-        self.assertEqual(dec.events[0]["state"], "START")
+        for size in (16, 20, 32, 64, 128):
+            with self.subTest(size=size):
+                dec = Decoder()
+                first = benchmark_frame(size, 13)
+                dec.feed(b"!Q,state=START,cases=64\n" + first[:1])
+                self.assertEqual(dec.discarded, 0)
+                remaining = first[1:] + benchmark_frame(size, 14) + b"!E,s=3,gen=2,ok=2\n"
+                for offset in range(0, len(remaining), 7):
+                    dec.feed(remaining[offset:offset + 7])
+                self.assertEqual(dec.crc_failures, 0)
+                self.assertEqual(dec.discarded, 0)
+                self.assertEqual([frame["session"] for frame in dec.frames], [3, 3])
+                self.assertEqual([frame["seq"] for frame in dec.frames], [13, 14])
+                self.assertEqual([frame["size"] for frame in dec.frames], [size, size])
+                self.assertEqual([event["type"] for event in dec.events], ["!Q", "!E"])
+                self.assertEqual(dec.events[0]["state"], "START")
+        self.assertEqual(crc16(b"123456789"), 0x29B1)
         self.assertEqual(EXPECTED_CASES, 64)
 
     def test_good_case_and_baseline(self):
@@ -112,14 +124,11 @@ class SppRateTests(unittest.TestCase):
         self.assertIsNone(measured_recommendations(rows)["64"]["recommended_tested_Hz"])
 
     def test_crc16_bad_frame_rejected(self):
-        payload = bytearray([0xb5, 0x62, 1, ord("D"), 20, 1])
-        payload += (1).to_bytes(4, "little") + (42).to_bytes(4, "little")
-        payload += bytes([0, 0, 0, 0])
-        payload += crc16(payload).to_bytes(2, "little")
-        payload[10] ^= 0x01
+        bad = benchmark_frame(20, 1)
+        bad[10] ^= 0x01
         dec = Decoder()
-        dec.feed(bytes(payload))
-        self.assertEqual(len(dec.frames), 0)
+        dec.feed(bad + benchmark_frame(20, 2))
+        self.assertEqual([frame["seq"] for frame in dec.frames], [2])
         self.assertGreater(dec.crc_failures, 0)
 
     def test_control_gap_rejected(self):

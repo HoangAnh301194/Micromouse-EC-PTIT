@@ -276,11 +276,15 @@ int main(void) {
     assert(ModeMenu_Select(&m) == MODE_MENU_EVENT_TURN_CHANGE && m.page == MODE_MENU_PAGE_TURN);
     assert(ModeTest_Resources(&m) == 0U);
     assert(!strcmp(ModeMenu_TurnName(0), "SS90E"));
+    assert(!strcmp(ModeMenu_TurnName(MODE_MENU_TURN_DIAG), "DIAG"));
     assert(!strcmp(ModeMenu_TurnName(MODE_MENU_TURN_BACK), "Back"));
     for (i = 0; i < MODE_MENU_TURN_BACK; ++i) {
         assert(ModeMenu_Next(&m) == MODE_MENU_EVENT_TURN_CHANGE && m.encoder_focus == i);
         assert(ModeMenu_Select(&m) == MODE_MENU_EVENT_TURN_CHANGE && m.active_encoder_option == i);
-        assert(ModeTest_Resources(&m) == (TEST_RES_MPU | TEST_RES_ENCODER | TEST_RES_MOTOR));
+        if (i == MODE_MENU_TURN_DIAG)
+            assert(ModeTest_Resources(&m) == (TEST_RES_IR | TEST_RES_MPU | TEST_RES_ENCODER | TEST_RES_MOTOR));
+        else
+            assert(ModeTest_Resources(&m) == (TEST_RES_MPU | TEST_RES_ENCODER | TEST_RES_MOTOR));
     }
     assert(ModeMenu_Next(&m) == MODE_MENU_EVENT_TURN_CHANGE && m.encoder_focus == MODE_MENU_TURN_BACK);
     assert(ModeMenu_Select(&m) == MODE_MENU_EVENT_TURN_CHANGE && m.page == MODE_MENU_PAGE_TEST);

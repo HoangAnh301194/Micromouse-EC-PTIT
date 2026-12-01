@@ -14,6 +14,7 @@
 #include "double_wall.h"
 #include "front_align.h"
 #include "turn_arc.h"
+#include "diag_straight.h"
 #include "mode_test_resources.h"
 #endif
 #include "stm32f4xx.h"
@@ -294,6 +295,7 @@ void TIM1_TRG_COM_TIM11_IRQHandler(void)
     DW_Tick();
     FA_Tick();
     TA_Tick();
+    DIAG_Tick();
 #endif
 #if !defined(MODE_MENU_ONLY)
     /* In sensor-only mode, only encoder/IR/MPU acquisition runs in TIM11.

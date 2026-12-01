@@ -18,8 +18,14 @@
  * No hardware, ISR, motor, flash, or UART dependencies.
  */
 
-#define LC_CELL_LENGTH_DEFAULT_MM 165.0f
+#define LC_CELL_LENGTH_DEFAULT_MM 180.0f
 #define LC_ADC_MAX                4095U
+
+/* Measured chassis longitudinal geometry relative to rear drive wheel axle (x = 0). */
+#define LC_AXLE_TO_TAIL_MM        42.0f
+#define LC_AXLE_TO_FRONT_MM       63.0f
+#define LC_SENSOR_SIDE_AHEAD_MM   57.0f  /* L0 / R0 side sensors ahead of axle */
+#define LC_SENSOR_FRONT_AHEAD_MM  41.0f  /* L90 / R90 front sensors ahead of axle */
 
 typedef enum {
     LC_STATE_IDLE = 0,

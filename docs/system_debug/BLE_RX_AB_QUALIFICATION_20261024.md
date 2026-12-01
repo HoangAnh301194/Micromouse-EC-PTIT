@@ -1,5 +1,7 @@
 # JDY-33 USART2 PA3 RX — A/B/C hardware qualification
 
+> Historical procedure. The GATT tool and isolated BLE RX firmware were retired from the active branch on 02/12/2026. For current link checks, see [Classic SPP setup](../classic_spp/README.md).
+
 **Goal:** distinguish genuine MCU USART2 reception from merely successful
 Windows WebBluetooth/GATT writes before considering BLE-based PID parameter
 adjustment. Hardware has recently passed **TX-only** 16x16 map CRC32 twice.

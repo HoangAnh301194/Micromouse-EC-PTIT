@@ -2,9 +2,9 @@
 /* Legacy production/integration orchestration extracted from main.c.
  * Body unchanged, to isolate motion and IR diagnostic entrypoints. */
 #if !defined(MAZE_SENSOR_CAPTURE_MODE) && !defined(TURN_PID_DIAG) && !defined(WALL_PID_TEST_MODE) && !defined(SYSTEM_TEST_MODE) && \
-    !defined(BLE_RX_DIAG) && !defined(OLED_MPU_DIAG) && \
+    !defined(OLED_MPU_DIAG) && \
     !defined(IR_OLED_TEST) && !defined(IR_FILTER_DIAG) && \
-    !defined(BLE_PROFILE_DIAG) && !defined(FLASH_MAP_DIAG)
+    !defined(CLASSIC_SPP_RATE_DIAG) && !defined(FLASH_MAP_DIAG)
 #include "board.h"
 #include "bt_debug.h"
 #if defined(ENCODER_PROFILE_DIAG) && (!defined(INTEGRATION_DIAG) || \
@@ -39,6 +39,7 @@
 #include "double_wall.h"
 #include "front_align.h"
 #include "turn_arc.h"
+#include "diag_straight.h"
 #include "ir_calibration_360.h"
 #include "oled_shared.h"
 #include "ssd1306.h"
@@ -353,9 +354,12 @@ static void ModeMenu_Report(const ModeMenu *menu, ModeMenuEvent event)
                   (unsigned)menu->active_encoder_option);
         if (menu->page == MODE_MENU_PAGE_TURN) {
             if (menu->encoder_focus == MODE_MENU_NO_SELECTION)
-                BT_SendString("Motion Turn: choose SS90E / SS90F / SS180 / SD45 / DS45 / SD135 / DS135 / DD90 / Back\r\n");
-            else if (menu->active_encoder_option != MODE_MENU_NO_SELECTION &&
-                     menu->active_encoder_option < MODE_MENU_TURN_BACK) {
+                BT_SendString("Motion Turn: choose SS90E / SS90F / SS180 / SD45 / DS45 / SD135 / DS135 / DD90 / DIAG / Back\r\n");
+            else if (menu->active_encoder_option == MODE_MENU_TURN_DIAG) {
+                BT_SendString("Selected Motion Turn option 9: DIAG\r\n");
+                DIAG_Report();
+            } else if (menu->active_encoder_option != MODE_MENU_NO_SELECTION &&
+                     menu->active_encoder_option < MODE_MENU_TURN_DIAG) {
                 BT_Printf("Selected Motion Turn option %u: %s\r\n",
                           (unsigned)(menu->active_encoder_option + 1U),
                           ModeMenu_TurnName(menu->active_encoder_option));
@@ -820,7 +824,7 @@ int Main_Runtime(void)
              * Motors remain locked regardless of Bluetooth traffic. */
             char command = BT_ReceiveChar();
             ModeMenuEvent remote = MODE_MENU_EVENT_NONE;
-            if (DW_Consume(command,&mode_menu,now) || FA_Consume(command,&mode_menu,now) || TA_Consume(command,&mode_menu,now) || MultiMenu_Consume(command,&mode_menu,now) || PidMenu_Consume(command, &mode_menu, now)) {
+            if (DW_Consume(command,&mode_menu,now) || FA_Consume(command,&mode_menu,now) || TA_Consume(command,&mode_menu,now) || DIAG_Consume(command,&mode_menu,now) || MultiMenu_Consume(command,&mode_menu,now) || PidMenu_Consume(command, &mode_menu, now)) {
                 /* gain configuration never enters the single-byte command dispatcher */
             } else if (command == '?') {
                 BT_SendString("SPP CONNECTED\r\n");
@@ -866,6 +870,7 @@ int Main_Runtime(void)
                     if (DW_Busy()) DW_Abort();
                     if (FA_Busy()) FA_Abort();
                     if (TA_Busy()) TA_Abort();
+                    if (DIAG_Busy()) DIAG_Abort();
                     if (EncoderOneBox_IsRunning()) EncoderOneBox_Abort();
                     remote = ModeMenu_Next(&mode_menu);
                 }
@@ -882,15 +887,17 @@ int Main_Runtime(void)
                     if (DW_Busy()) DW_Abort();
                     if (FA_Busy()) FA_Abort();
                     if (TA_Busy()) TA_Abort();
+                    if (DIAG_Busy()) DIAG_Abort();
                     if (EncoderOneBox_IsRunning()) EncoderOneBox_Abort();
                     remote = ModeMenu_Select(&mode_menu);
                 }
             } else if (command == 'H') {
-                DW_Ping(); FA_Ping(); TA_Ping(); EncoderOneBox_HostPing(); /* lease only */
+                DW_Ping(); FA_Ping(); TA_Ping(); DIAG_Ping(); EncoderOneBox_HostPing(); /* lease only */
             } else if (command == 'P') {
                 if (DW_Busy()) DW_Abort();
                 else if (FA_Busy()) FA_Abort();
                 else if (TA_Busy()) TA_Abort();
+                else if (DIAG_Busy()) DIAG_Abort();
                 else if (IRC_IsMotionActive(&ir_calibration)) IRC_Abort(&ir_calibration,"USER_STOP");
                 else if (EncoderOneBox_IsRunning()) EncoderOneBox_Abort();
                 else if (ModeMenu_PauseTest(&mode_menu)) {
@@ -901,7 +908,15 @@ int Main_Runtime(void)
             } else if (command == 'G') {
                 if(mode_menu.page==MODE_MENU_PAGE_DW)DW_Start(&mode_menu,test_resource_mask,now);
                 else if(mode_menu.page==MODE_MENU_PAGE_FA)FA_Start(&mode_menu,test_resource_mask,now);
-                else if(mode_menu.page==MODE_MENU_PAGE_TURN && mode_menu.active_encoder_option < MODE_MENU_TURN_BACK) {
+                else if(mode_menu.page==MODE_MENU_PAGE_TURN && mode_menu.active_encoder_option == MODE_MENU_TURN_DIAG) {
+                    if (mpu_status==MPU6050_OK && !mpu.calibrated && !mpu.calibrating) {
+                        (void)MPU6050_Calibrate(&mpu);
+                        mpu_ready_reported=0U;
+                        BT_SendString("TEST,MPU,CALIB_RESTART,KEEP_STILL\r\n");
+                    }
+                    DIAG_Start(&mode_menu, test_resource_mask, now);
+                }
+                else if(mode_menu.page==MODE_MENU_PAGE_TURN && mode_menu.active_encoder_option < MODE_MENU_TURN_DIAG) {
                     if (mpu_status==MPU6050_OK && !mpu.calibrated && !mpu.calibrating) {
                         (void)MPU6050_Calibrate(&mpu);
                         mpu_ready_reported=0U;
@@ -997,7 +1012,7 @@ int Main_Runtime(void)
             } else if (command == 'C') {
                 if (mpu_status != MPU6050_OK) {
                     BT_SendString("TEST,MPU,CALIB_REJECTED,reason=MPU_NOT_READY\r\n");
-                } else if (EncoderOneBox_IsRunning() || DW_Busy() || FA_Busy() || TA_Busy() ||
+                } else if (EncoderOneBox_IsRunning() || DW_Busy() || FA_Busy() || TA_Busy() || DIAG_Busy() ||
                            IRC_IsMotionActive(&ir_calibration) || !Motor_OutputsLocked()) {
                     BT_SendString("TEST,MPU,CALIB_REJECTED,reason=MOTION_ACTIVE\r\n");
                 } else {
@@ -1030,7 +1045,7 @@ int Main_Runtime(void)
 #if defined(MODE_MENU_ONLY)
         {
             uint8_t menu_key = Board_ButtonPressed();
-            if (EncoderOneBox_SuppressMenuButton() || DW_SuppressKey() || FA_SuppressKey() || TA_SuppressKey()) menu_key = 0U;
+            if (EncoderOneBox_SuppressMenuButton() || DW_SuppressKey() || FA_SuppressKey() || TA_SuppressKey() || DIAG_SuppressKey()) menu_key = 0U;
             uint8_t was_calibration = mode_menu.page == MODE_MENU_PAGE_MAIN &&
                                       mode_menu.selected == 0U;
             ModeMenuEvent event = ModeMenu_Poll(&mode_menu, menu_key, now);
@@ -1054,6 +1069,7 @@ int Main_Runtime(void)
                 if (DW_Busy()) DW_Abort();
                 if (FA_Busy()) FA_Abort();
                 if (TA_Busy()) TA_Abort();
+                if (DIAG_Busy()) DIAG_Abort();
                     if (EncoderOneBox_IsRunning()) EncoderOneBox_Abort();
                 if (event == MODE_MENU_EVENT_TEST_SELECT ||
                     (event == MODE_MENU_EVENT_ENCODER_SELECT &&
@@ -1177,6 +1193,7 @@ int Main_Runtime(void)
             DW_Service(now,mpu_status==MPU6050_OK?&mpu:0);
             FA_Service(now,mpu_status==MPU6050_OK?&mpu:0);
             TA_Service(now,mpu_status==MPU6050_OK?&mpu:0);
+            DIAG_Service(now,mpu_status==MPU6050_OK?&mpu:0);
             /* Live dashboard after completed run: no CSV write, does not
              * change the per-run CAL_IR capture or its START/STOP lifetime. */
             if (mode_menu.page==MODE_MENU_PAGE_MAIN &&
@@ -1747,9 +1764,9 @@ int Main_Runtime(void)
 /* Legacy production/integration orchestration extracted from main.c.
  * Body unchanged, to isolate motion and IR diagnostic entrypoints. */
 #if !defined(MAZE_SENSOR_CAPTURE_MODE) && !defined(IR_BURST_DIAG) && !defined(WALL_PID_TEST_MODE) && \
-    !defined(BLE_RX_DIAG) && !defined(OLED_MPU_DIAG) && \
+    !defined(OLED_MPU_DIAG) && \
     !defined(IR_OLED_TEST) && !defined(IR_FILTER_DIAG) && \
-    !defined(BLE_PROFILE_DIAG) && !defined(FLASH_MAP_DIAG)
+    !defined(CLASSIC_SPP_RATE_DIAG) && !defined(FLASH_MAP_DIAG)
 #include "board.h"
 #include "bt_debug.h"
 #if defined(ENCODER_PROFILE_DIAG) && (!defined(INTEGRATION_DIAG) || \
@@ -2216,7 +2233,7 @@ static void HandleBleCommand(char c)
     switch (c) {
     case 'f':
     case 'F':
-        if (ready && Motion_IsDone()) Motion_CommandStraight(165.0f, yaw);
+        if (ready && Motion_IsDone()) Motion_CommandStraight(180.0f, yaw);
         break;
 
     case 't':

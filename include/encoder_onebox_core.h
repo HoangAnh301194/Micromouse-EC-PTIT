@@ -3,15 +3,14 @@
 
 #include <stdint.h>
 
-/* Empirical one-cell (165 mm center-to-center) wheel increments.
- * Eight manual rolls on 2026-11-23:
- * left mean 2400.375, right mean 2389.625 quadrature counts.
- * Updated 2026-11-25: 10 passive ENC captures, left mean 2413.9,
- * right mean 2427.4 (end minus first sample). Use rounded left mean
- * for both wheels per request; assumes captures span one physical cell.
+/* Standard 180.0 mm one-cell (post-to-post center-to-center) wheel increments.
+ * Kinematics (34.0 mm wheels, 1430 PPR -> pi*34/1430 = 0.0746952 mm/count):
+ * 180.0 mm = 2409.79 -> 2410 counts (consistent with 2026-11-25 passive mean
+ * L=2413.9 and 2026-12-02 12-pass hand-push mean L=2404.8 counts).
  * These are only initial travel targets; motor-driven braking needs tuning.
  */
-#define ONEBOX_TARGET_L 2414L
+#define ONEBOX_CELL_MM  180.0f
+#define ONEBOX_TARGET_L 2410L
 #define ONEBOX_TARGET_R ONEBOX_TARGET_L
 /* First motor-on one-cell trial: deliberately limited to 20% duty.
  * Duty is NOT wheel speed; a stall at low duty is detected and aborted.
@@ -50,7 +49,7 @@ void Motion_SyncPD(float base, int32_t error, float rate, float heading_correcti
 #define MOTION_HEADING_KP 35.0f
 #define MOTION_HEADING_KD 2.0f
 #define MOTION_HEADING_TOL 1.0f
-#define MOTION_MM_PER_COUNT (165.0f/2414.0f)
+#define MOTION_MM_PER_COUNT (ONEBOX_CELL_MM / (float)ONEBOX_TARGET_L)
 typedef struct { float ks, kv; } WheelFF;
 extern const WheelFF motion_ff_l, motion_ff_r;
 #define ONEBOX_KS_PM 80.0f

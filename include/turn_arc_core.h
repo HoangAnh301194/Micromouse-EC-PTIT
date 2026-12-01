@@ -6,7 +6,7 @@
 
 #define TURN_ARC_WHEEL_DIA_MM   34.0f
 #define TURN_ARC_WHEEL_BASE_MM  84.0f
-#define TURN_ARC_COUNTS_PER_MM  ((float)ONEBOX_TARGET_L / 165.0f)
+#define TURN_ARC_COUNTS_PER_MM  ((float)ONEBOX_TARGET_L / ONEBOX_CELL_MM)
 #define TURN_ARC_WHEEL_MAX_PPS  8000.0f
 #define TURN_ARC_DT_S           0.001f
 
@@ -64,7 +64,7 @@ typedef struct {
     float right_ref_pps;
 } TurnArc_State;
 
-/* Populate factory-calibrated clothoid turn arc preset for 165 mm cell geometry. */
+/* Populate factory-calibrated clothoid turn arc preset for 180 mm cell geometry. */
 void TurnArc_GetPreset(uint8_t kind, int8_t dir, TurnArc_Config *out);
 
 /* Return human-readable preset code ("SS90E", ..., "DD90"). */

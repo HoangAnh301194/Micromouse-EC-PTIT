@@ -49,11 +49,11 @@ Trước khi cho motor chạy, cần kiểm tra VM cutoff độc lập, chân ST
 ```powershell
 git pull --ff-only origin giomuadongbac
 python tests/regression/wall_pid_4cell_native_test.py
-python -m platformio run -e wall_pid_4cell_96m
-python -m platformio run -e wall_pid_4cell_96m -t upload
+python -m platformio run -c platformio_legacy.ini -e wall_pid_4cell_96m
+python -m platformio run -c platformio_legacy.ini -e wall_pid_4cell_96m -t upload
 ```
 
-Giữ robot cố định, đợi IMU hoàn tất calibration; PC13 báo sẵn sàng. Firmware chỉ có **một lượt chạy sau mỗi lần reset**; không tự lặp và không nhận lệnh bắt đầu từ BLE RX.
+Giữ robot cố định, đợi IMU hoàn tất calibration. PC13 báo sẵn sàng. Firmware chạy một lượt sau mỗi lần reset và chỉ khởi động bằng PA0.
 
 **Nên tiến hành tuần tự:** gá nâng bánh (đảo chiều/counter/motor-lock) → thử trên mặt sàn với trần PWM giảm và khu vực trống → chạy hành lang 720 mm. Nếu không có cutoff VM độc lập hoặc không thể bố trí đường thoát an toàn, dừng ở test trên gá. Tham số build hiện tại vẫn là cap 80%; muốn giảm PWM cho lượt đầu, sửa `WP_PWM_CAP_PM` trong `include/wall_pid_test_core.h`, build/nạp lại và xác minh giới hạn trước khi cấp nguồn motor. Không tăng PWM cap khi chưa có số liệu.
 
@@ -61,18 +61,18 @@ Giữ robot cố định, đợi IMU hoàn tất calibration; PC13 báo sẵn s�
 
 | Khi nào | PA0 | Phản hồi |
 |---|---|---|
-| Khởi động, đang calibration | Không bấm | Đợi `W,READY` trong BLE terminal |
+| Khởi động, đang calibration | Không bấm | Đợi `W,READY` trong terminal |
 | Đủ cảm biến/IMU, robot đặt cân giữa 2 tường | **Bấm rồi thả ≥40 ms** | START, chạy liên tục đến 720 mm theo encoder |
 | **Đang chạy** | **Nhấn PA0 ngay** | ISR TIM11 khóa motor, không cần chờ thả |
-| Sau DONE/FAULT | Không khởi động lại | Đọc toàn bộ log BLE; reset STM32 để bắt đầu lượt mới |
+| Sau DONE/FAULT | Không khởi động lại | Đọc toàn bộ log, reset STM32 để bắt đầu lượt mới |
 
 PC13 nháy chậm khi ready, nháy nhanh khi chạy, sáng liên tục sau khi dừng. Nếu không có `W,READY`, kiểm tra IMU calibration, IR EMA warmup, MPU timestamp và pin PA0; không bỏ qua điều kiện an toàn.
 
-## 4. Log qua BLE USART2 PA2/PA3
+## 4. Log qua JDY-33 USART2
 
-Chỉ dùng JDY-33 BLE TX; **không dùng PA9/PA10 (UART1)**. Mở terminal Web Bluetooth đang có của repo hoặc BLE terminal nhận notify, ghép các đoạn notification theo thứ tự trước khi giải mã thành dòng text. Kết nối terminal **trước khi bấm PA0**.
+Mở terminal ghi raw trên COM Classic SPP **Outgoing** trước khi bấm PA0. Firmware phát qua JDY-33 USART2 TX. [Cách thu log](../classic_spp/README.md#thu-log-văn-bản-nguyên-gốc).
 
-Firmware phát HELLO/READY/START. Khi chạy, lưu khoảng **20 mẫu/s vào RAM** để không làm nghẽn BLE và không can thiệp vào TIM11.
+Firmware phát HELLO/READY/START. Khi chạy, firmware lưu khoảng **20 mẫu/s vào RAM** và gửi trace sau khi dừng.
 
 Sau khi dừng, firmware phát `W,END` và bắt đầu phát lại các dòng `W,<csv>` với nhịp giới hạn. Sau 800 ms, firmware phát thêm `W,POST` đo độ trôi (**có thể xen giữa những dòng trace**); cuối cùng phát `W,TRACE_END`. Mỗi chunk **tối đa 20 byte, cách 125 ms**, tức 160 byte/s từ STM32 sang USART2. Tốc độ này là giới hạn thử nghiệm bảo thủ, **không phải BLE goodput đã được xác nhận**.
 
@@ -109,18 +109,15 @@ Chụp đủ log và đánh giá ít nhất 3 lượt trên hành lang an toàn:
 
 Giai đoạn này **chưa phải nghiệm thu high-speed Wall PID**. EMA0.10 vẫn thiếu đo độ trễ cạnh thực; hệ số đổi ADC→mm là ước lượng cục bộ; khi đạt tốc độ lớn, độ trễ cảm biến có thể gây lắc hoặc va chạm. Không chỉnh gain từ một lần chạy hoặc coi `DONE` là thành công về độ chính xác.
 
-### Chuyển BLE terminal log thành báo cáo
+### Chuyển log terminal thành báo cáo
 
-Dùng nút **Export** trên `web/ble_debug_console.html`, lưu các dòng
-`W,...` thành file văn bản, ví dụ `wall_4cell_ble.txt`. Dòng
-nhận BLE phải đã được ghép theo ký tự xuống dòng; không dùng text
-rời của từng notification.
+Lưu các dòng `W,...` nguyên vẹn thành file văn bản, ví dụ `wall_4cell_run01.txt`. Trình phân tích cũng đọc được log BLE đã xuất trước đây.
 
 ```powershell
-python tools/wall_pid_ble_report.py --input wall_4cell_ble.txt
+python tools/wall_pid_ble_report.py --input wall_4cell_run01.txt
 ```
 
-Tool tạo `wall_4cell_ble_report/trace.csv` và `summary.json`.
+Tool tạo `wall_4cell_run01_report/trace.csv` và `summary.json`.
 Nếu `data_complete=false`, không dùng trace đó để tuning PID.
 Hệ số EMA 0,10 và hệ số nhạy L0/R0 phải được giữ nguyên giữa các
 lượt để so sánh đúng.

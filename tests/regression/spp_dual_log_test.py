@@ -241,6 +241,7 @@ def main():
         assert is_menu_navigation_line("FA,CAL_SAVED,flash=OK,l90=1800,r90=1750")
         assert is_menu_navigation_line("DW,FA_BEGIN,round=1,leg=1,l90=1200,r90=1210,ref_l90=1800,ref_r90=1750")
         assert is_menu_navigation_line("DW,FA_END,reason=SETTLED,round=1,leg=1,aligned=1,l90=1800,r90=1750,ed=0,ey=0")
+        assert is_menu_navigation_line("DW,LC,round=1,leg=1,cell=0,edge=POST,side=L,dx100=320,cum100=320")
         assert classify_spp_line("FA_IR,valid=1,L0=0,L45=0,L90=1800,R0=0,R45=0,R90=1750") == "status"
         fa_cal = "FA,CAL_SAMPLE,ms=20,scan=5,n=1,l90_raw=1810,r90_raw=1760,l90=1805,r90=1755,age=400"
         fa_run = "FA_CSV,ms=50,l90_ref=1805,r90_ref=1755,lraw=1600,rraw=1580,l90=1605,r90=1585,ed=580,ey=12,v=920,w=17,ref_l=903,ref_r=937,sp_l=890,sp_r=910,pwm_l=210,pwm_r=218,aligned=0,settle=0,age=420,imu=1,yaw=120,gz=45"
@@ -293,6 +294,17 @@ def main():
         log.write("TURN,RESULT,reason=DONE,kind=0,name=SS90E,dir=1,ms=650", host_time=t2)
         assert log.last_saved_path == ta1
         assert log.write("TURN_CSV,ms=40,kind=0,dir=1,phase=2,target_cd=9000,yaw_cd=1200,err_cd=7800,gz_cd=15000,dist10=210,v10=1800,w10=1500,ref_l=1000,ref_r=4200,sp_l=980,sp_r=4150,pwm_l=200,pwm_r=520,dl=120,dr=510,imu=1", host_time=t2) is None
+
+        # Diagonal Straight session creates CSV under mode 7 - motion turn/DIAG_<N>hc.
+        assert classify_spp_line("DIAG_CSV,ms=20,hcells=2,yaw_cd=15,err_cd=15,gz_cd=100,l45=120,r45=110,steer_h=12,steer_p=0,u=12,ref_l=5512,ref_r=5488,sp_l=5400,sp_r=5390,pwm_l=560,pwm_r=555,dl=110,dr=109,rem=3299,imu=1") == "data"
+        log.write("TURN,MENU,page=9,focus=8,active=8", host_time=t0)
+        log.write("DIAG,VALUES,hcells=2,speed_pps=5500,hkp100=4500,gkd100=500,cap=2500,post_en=1,post_th=350,pkp100=150,busy=0", host_time=t0)
+        log.write("DIAG,START,hcells=2,speed_pps=5500,target_counts=3408,target_mm=255,post_en=1,post_th=350,pwm_max=1000", host_time=t1)
+        dg1 = log.write("DIAG_CSV,ms=20,hcells=2,yaw_cd=15,err_cd=15,gz_cd=100,l45=120,r45=110,steer_h=12,steer_p=0,u=12,ref_l=5512,ref_r=5488,sp_l=5400,sp_r=5390,pwm_l=560,pwm_r=555,dl=110,dr=109,rem=3299,imu=1", host_time=t1)
+        assert dg1 and dg1.parent == (root / "mode 7 - motion turn" / "DIAG_2hc")
+        assert read_csv(dg1)[-1][:3] == ["20", "2", "15"]
+        log.write("DIAG,RESULT,reason=DONE,ms=620,hcells=2,err_cd=8,dl=3410,dr=3409,target=3408,locked=1", host_time=t2)
+        assert log.last_saved_path == dg1
 
         assert not list(root.rglob("*_status.log"))
         assert not list(root.rglob("connections"))

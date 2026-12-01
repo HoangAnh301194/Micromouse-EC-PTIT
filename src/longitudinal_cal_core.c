@@ -174,16 +174,11 @@ uint16_t LC_SubtractAmbient(uint16_t s_on, uint16_t s_off)
 
 void LC_GetDefaultConfig(LC_Config *cfg)
 {
-    LC_SideConfig side_def;
     if (!cfg) return;
 
-    side_def.t_fall = 220U;
-    side_def.t_post = 340U;
-    side_def.t_wall = 560U;
-    side_def.x_edge_post_mm = 128.0f;
-    side_def.x_edge_wall_mm = 132.0f;
-    side_def.enabled = 1U;
-
+    /* Initialized from 180 mm static mapping (02/12/2026, L0/R0 side sensors,
+     * wheel D=34mm, PPR=1430, side sensors 57 mm ahead of wheel axle).
+     * t_delay_s and final x_edge_* require Stage 3 dynamic verification. */
     cfg->cell_length_mm = LC_CELL_LENGTH_DEFAULT_MM;
     cfg->w_gate_mm = 20.0f;
     cfg->yaw_max_deg = 8.0f;
@@ -193,8 +188,20 @@ void LC_GetDefaultConfig(LC_Config *cfg)
     cfg->lateral_max_mm = 0.0f;
     cfg->use_median3 = 0U;
     cfg->one_correction_per_cell = 1U;
-    cfg->left = side_def;
-    cfg->right = side_def;
+
+    cfg->left.t_fall = 72U;
+    cfg->left.t_post = 100U;
+    cfg->left.t_wall = 282U;
+    cfg->left.x_edge_post_mm = 134.67f;
+    cfg->left.x_edge_wall_mm = 133.33f;
+    cfg->left.enabled = 1U;
+
+    cfg->right.t_fall = 85U;
+    cfg->right.t_post = 154U;
+    cfg->right.t_wall = 395U;
+    cfg->right.x_edge_post_mm = 133.89f;
+    cfg->right.x_edge_wall_mm = 134.95f;
+    cfg->right.enabled = 1U;
 }
 
 uint8_t LC_ConfigValid(const LC_Config *cfg)

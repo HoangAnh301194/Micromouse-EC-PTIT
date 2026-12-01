@@ -2,7 +2,11 @@
 from collections import deque
 from datetime import datetime
 import math
-from spp_dual_log import sensor_test_csv, decode_fa, FA_KEYS, decode_turn, TURN_KEYS
+from spp_dual_log import (
+    sensor_test_csv, decode_fa, FA_KEYS, decode_turn, TURN_KEYS,
+    decode_diag, DIAG_KEYS,
+    ONEBOX_CELL_MM, ONEBOX_MM_PER_COUNT,
+)
 from double_wall_analysis import decode, plot_row, META
 
 class WheelPlotData:
@@ -26,6 +30,50 @@ class WheelPlotData:
             if self.kind!="DW":self.clear();self.kind="DW"
             if self.rows and d["ms"]/1000<self.rows[-1]["t"]:self.clear();self.kind="DW"
             self.rows.append(plot_row(d))
+            return True
+        if line.startswith("DIAG_CSV,"):
+            d = decode_diag(line, DIAG_KEYS)
+            if d is None:
+                return False
+            if self.kind != "DIAG" or (self.rows and d["ms"] / 1000.0 < self.rows[-1]["t"]):
+                self.clear()
+                self.kind = "DIAG"
+            actual_mm = (d["dl"] + d["dr"]) * 0.5 * ONEBOX_MM_PER_COUNT
+            target_mm = d["hcells"] * ONEBOX_CELL_MM * 0.70710678
+            row = {
+                "t": d["ms"] / 1000.0,
+                "ref_L": d["ref_l"], "ref_R": d["ref_r"],
+                "speed_L": d["sp_l"], "speed_R": d["sp_r"],
+                "error_L": d["ref_l"] - d["sp_l"], "error_R": d["ref_r"] - d["sp_r"],
+                "pwm_L": d["pwm_l"], "pwm_R": d["pwm_r"],
+                "count_L": d["dl"], "count_R": d["dr"],
+                "angle": d["yaw_cd"] / 100.0,
+                "target": 0.0,
+                "angle_error": d["err_cd"] / 100.0,
+                "gyro": d["gz_cd"] / 100.0,
+                "remaining": d["rem"],
+                "distance_actual": actual_mm,
+                "distance_target": target_mm,
+                "distance_error": target_mm - actual_mm,
+                "pd_p": float(d["steer_h"]),
+                "pd_d": float(d["steer_p"]),
+                "pd_out": float(d["u"]),
+                "l45": d["l45"], "r45": d["r45"],
+            }
+            if d["imu"] == 1:
+                angle = math.radians(row["angle"])
+                counts = (d["dl"], d["dr"])
+                if self.odom_previous is not None:
+                    pl, pr, pa, pt = self.odom_previous
+                    ds = ((counts[0] - pl) + (counts[1] - pr)) * 0.5 * ONEBOX_MM_PER_COUNT
+                    mid = (angle + pa) * 0.5
+                    if row["t"] - pt > 0.15:
+                        self.odom_gap = True
+                    self.pose = (self.pose[0] + ds * math.cos(mid), self.pose[1] + ds * math.sin(mid))
+                self.odom_previous = (*counts, angle, row["t"])
+                row["x_mm"], row["y_mm"] = self.pose
+                row["odom_gap"] = self.odom_gap
+            self.rows.append(row)
             return True
         if line.startswith("TURN_CSV,"):
             d = decode_turn(line, TURN_KEYS)
@@ -54,7 +102,7 @@ class WheelPlotData:
                 counts = (d["dl"], d["dr"])
                 if self.odom_previous is not None:
                     pl, pr, pa, pt = self.odom_previous
-                    ds = ((counts[0] - pl) + (counts[1] - pr)) * 0.5 * 165.0 / 2414.0
+                    ds = ((counts[0] - pl) + (counts[1] - pr)) * 0.5 * ONEBOX_MM_PER_COUNT
                     mid = (angle + pa) * 0.5
                     if row["t"] - pt > 0.15:
                         self.odom_gap = True
@@ -137,7 +185,7 @@ class WheelPlotData:
         if kind=="HEADING": row["target"]=0.0
         if d.get("TARGET_CELLS"):
             row["cells"]=int(d["TARGET_CELLS"]);row["cell_progress"]=float(d["CELL_PROGRESS"])
-            row["distance_target"]=row["cells"]*165.0;row["distance_error"]=float(d["DISTANCE_ERROR_MM"]);row["distance_actual"]=row["distance_target"]-row["distance_error"]
+            row["distance_target"]=row["cells"]*ONEBOX_CELL_MM;row["distance_error"]=float(d["DISTANCE_ERROR_MM"]);row["distance_actual"]=row["distance_target"]-row["distance_error"]
         if d.get("hold_only")=="1": row["hold_only"]=1
         for k,col in (("pd_p","PD_P"),("pd_d","PD_D"),("pd_out","PD_OUT")):
             if d.get(col) not in (None,""): row[k]=float(d[col])
@@ -145,11 +193,11 @@ class WheelPlotData:
         if kind=="HEADING" and not row.get("hold_only") and row.get("phase") not in (6,7): row.pop("pd_out",None)
         if "error_L" in row and "error_R" in row: row["error_diff"]=row["error_L"]-row["error_R"]
         if kind=="ONEBOX" and not d.get("TARGET_CELLS"):
-            row["distance_target"]=165.0
-            row["distance_actual"]=(row["count_L"]+row["count_R"])*0.5*165/2414
+            row["distance_target"]=ONEBOX_CELL_MM
+            row["distance_actual"]=(row["count_L"]+row["count_R"])*0.5*ONEBOX_MM_PER_COUNT
             if d.get("DELTA_L") not in (None,"") and d.get("DELTA_R") not in (None,""):
-                row["distance_actual"]=(int(d["DELTA_L"])+int(d["DELTA_R"]))*0.5*165/2414
-            row["distance_error"]=165-row["distance_actual"]
+                row["distance_actual"]=(int(d["DELTA_L"])+int(d["DELTA_R"]))*0.5*ONEBOX_MM_PER_COUNT
+            row["distance_error"]=ONEBOX_CELL_MM-row["distance_actual"]
         if kind=="PIVOT":
             sign=1 if row.get("target",0)>0 else -1
             row["norm_L"]=-sign*row["count_L"]; row["norm_R"]=sign*row["count_R"]
@@ -163,7 +211,7 @@ class WheelPlotData:
                 # Origin is first received valid sample, not absolute ground truth.
                 if self.odom_previous is not None:
                     pl,pr,pa,pt=self.odom_previous
-                    ds=(counts[0]-pl+counts[1]-pr)*0.5*165.0/2414.0
+                    ds=(counts[0]-pl+counts[1]-pr)*0.5*ONEBOX_MM_PER_COUNT
                     mid=(angle+pa)*0.5
                     if row["t"]-pt>0.15: self.odom_gap=True
                     self.pose=(self.pose[0]+ds*math.cos(mid),self.pose[1]+ds*math.sin(mid))
