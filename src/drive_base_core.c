@@ -1,0 +1,212 @@
+#include "drive_base_core.h"
+#include <math.h>
+#include <stddef.h>
+
+const DriveProfile_Config DriveProfile_CorridorDefault = {
+    180U,   /* ramp_ticks */
+    500L,   /* decel_counts */
+    150L,   /* min_decel_win */
+    0.05f,  /* min_start_frac */
+    450.0f  /* min_end_pps */
+};
+
+const DriveWheel_Config DriveWheel_CorridorDefault = {
+    {ONEBOX_DEFAULT_P, ONEBOX_DEFAULT_I, ONEBOX_DEFAULT_D},
+    {95.0f, 0.085f},
+    1000.0f
+};
+
+static float clamp_f(float v, float lo, float hi)
+{
+    return (v < lo) ? lo : ((v > hi) ? hi : v);
+}
+
+float DriveProfile_Ramp(const DriveProfile_Config *cfg,
+                        uint32_t ticks,
+                        int32_t target_counts,
+                        int32_t remaining_counts,
+                        float base_pps)
+{
+    if (!cfg || target_counts <= 0L || !isfinite(base_pps) || base_pps <= 0.0f) {
+        return 0.0f;
+    }
+
+    int32_t rem = (remaining_counts > 0L) ? remaining_counts : 0L;
+    int32_t decel_win = target_counts / 4L;
+    if (decel_win > cfg->decel_counts) decel_win = cfg->decel_counts;
+    if (decel_win < cfg->min_decel_win) decel_win = cfg->min_decel_win;
+
+    float start_frac = clamp_f(cfg->min_start_frac, 0.0f, 1.0f);
+    float accel_scale = 1.0f;
+    if (cfg->ramp_ticks > 0U && ticks < cfg->ramp_ticks) {
+        accel_scale = start_frac + (1.0f - start_frac) * (float)ticks / (float)cfg->ramp_ticks;
+    }
+
+    float min_frac = (base_pps > cfg->min_end_pps && cfg->min_end_pps >= 0.0f)
+                         ? (cfg->min_end_pps / base_pps)
+                         : 1.0f;
+    float decel_scale = 1.0f;
+    if (decel_win > 0L && rem < decel_win) {
+        decel_scale = min_frac + (1.0f - min_frac) * (float)rem / (float)decel_win;
+    }
+    if (decel_scale < min_frac) decel_scale = min_frac;
+
+    return (accel_scale < decel_scale) ? accel_scale : decel_scale;
+}
+
+void DriveBase_DesaturateDiff(float base_pps,
+                              float steer_pps,
+                              float max_wheel_pps,
+                              float min_wheel_pps,
+                              float *left_pps,
+                              float *right_pps)
+{
+    if (!left_pps || !right_pps) return;
+    if (!isfinite(base_pps) || !isfinite(steer_pps) ||
+        !isfinite(max_wheel_pps) || !isfinite(min_wheel_pps)) {
+        *left_pps = 0.0f;
+        *right_pps = 0.0f;
+        return;
+    }
+
+    float ref_l = base_pps + steer_pps;
+    float ref_r = base_pps - steer_pps;
+    if (ref_l > max_wheel_pps) {
+        ref_r -= (ref_l - max_wheel_pps);
+        ref_l = max_wheel_pps;
+        if (ref_r < min_wheel_pps) ref_r = min_wheel_pps;
+    } else if (ref_r > max_wheel_pps) {
+        ref_l -= (ref_r - max_wheel_pps);
+        ref_r = max_wheel_pps;
+        if (ref_l < min_wheel_pps) ref_l = min_wheel_pps;
+    }
+    *left_pps = ref_l;
+    *right_pps = ref_r;
+}
+
+void DriveWheel_Reset(DriveWheel_Pair *wheels)
+{
+    if (!wheels) return;
+    OneBoxSpeedPid_Reset(&wheels->left);
+    OneBoxSpeedPid_Reset(&wheels->right);
+}
+
+static void step_wheel_pair(DriveWheel_Pair *wheels,
+                            const DriveWheel_Config *cfg,
+                            float ref_left_pps,
+                            float ref_right_pps,
+                            float meas_left_pps,
+                            float meas_right_pps,
+                            uint8_t is_signed,
+                            int16_t *pwm_left_out,
+                            int16_t *pwm_right_out)
+{
+    int16_t pl = 0;
+    int16_t pr = 0;
+    if (wheels && cfg) {
+        if (is_signed) {
+            pl = OneBoxSpeedPid_StepSignedFFCap(&wheels->left, &cfg->gains, &cfg->ff,
+                                                ref_left_pps, meas_left_pps, cfg->max_pwm);
+            pr = OneBoxSpeedPid_StepSignedFFCap(&wheels->right, &cfg->gains, &cfg->ff,
+                                                ref_right_pps, meas_right_pps, cfg->max_pwm);
+        } else {
+            pl = OneBoxSpeedPid_StepFFCap(&wheels->left, &cfg->gains, &cfg->ff,
+                                          ref_left_pps, meas_left_pps, cfg->max_pwm);
+            pr = OneBoxSpeedPid_StepFFCap(&wheels->right, &cfg->gains, &cfg->ff,
+                                          ref_right_pps, meas_right_pps, cfg->max_pwm);
+        }
+    }
+    if (pwm_left_out) *pwm_left_out = pl;
+    if (pwm_right_out) *pwm_right_out = pr;
+}
+
+void DriveWheel_StepForward(DriveWheel_Pair *wheels,
+                            const DriveWheel_Config *cfg,
+                            float ref_left_pps,
+                            float ref_right_pps,
+                            float meas_left_pps,
+                            float meas_right_pps,
+                            int16_t *pwm_left_out,
+                            int16_t *pwm_right_out)
+{
+    step_wheel_pair(wheels, cfg, ref_left_pps, ref_right_pps,
+                    meas_left_pps, meas_right_pps, 0U,
+                    pwm_left_out, pwm_right_out);
+}
+
+void DriveWheel_StepSigned(DriveWheel_Pair *wheels,
+                           const DriveWheel_Config *cfg,
+                           float ref_left_pps,
+                           float ref_right_pps,
+                           float meas_left_pps,
+                           float meas_right_pps,
+                           int16_t *pwm_left_out,
+                           int16_t *pwm_right_out)
+{
+    step_wheel_pair(wheels, cfg, ref_left_pps, ref_right_pps,
+                    meas_left_pps, meas_right_pps, 1U,
+                    pwm_left_out, pwm_right_out);
+}
+
+uint8_t DriveWall_PresenceStep(uint8_t current,
+                               uint16_t adc,
+                               uint16_t on_th,
+                               uint16_t off_th,
+                               uint16_t *debounce_count,
+                               uint16_t required_samples)
+{
+    uint16_t req = (required_samples > 0U) ? required_samples : DRIVE_WALL_DEBOUNCE_DEFAULT;
+    uint8_t next = current ? (adc > off_th) : (adc >= on_th);
+    if (!debounce_count) return next;
+    if (next == current) {
+        *debounce_count = 0U;
+        return current;
+    }
+    if (++(*debounce_count) >= req) {
+        *debounce_count = 0U;
+        return next;
+    }
+    return current;
+}
+
+uint8_t DriveWall_Mask(uint16_t left_adc,
+                       uint16_t right_adc,
+                       uint16_t th_left,
+                       uint16_t th_right)
+{
+    return (uint8_t)((left_adc >= th_left ? 1U : 0U) |
+                     (right_adc >= th_right ? 2U : 0U));
+}
+
+uint8_t DriveCal_Summarize(uint16_t *samples,
+                           uint16_t count,
+                           uint16_t min_p10_adc,
+                           uint16_t *med_out,
+                           uint16_t *p10_out,
+                           uint16_t *p90_out)
+{
+    if (!samples || count < 2U) return 0U;
+
+    for (uint16_t i = 1U; i < count; i++) {
+        uint16_t a = samples[i];
+        uint16_t j = i;
+        while (j > 0U && samples[j - 1U] > a) {
+            samples[j] = samples[j - 1U];
+            j--;
+        }
+        samples[j] = a;
+    }
+
+    uint16_t med = (uint16_t)(((uint32_t)samples[(count - 1U) / 2U] +
+                               (uint32_t)samples[count / 2U]) / 2U);
+    uint16_t p10_idx = (count >= 10U) ? (uint16_t)(count / 10U - 1U) : 0U;
+    uint16_t p90_idx = (count >= 10U) ? (uint16_t)(count * 9U / 10U - 1U) : (uint16_t)(count - 1U);
+    uint16_t p10 = samples[p10_idx];
+    uint16_t p90 = samples[p90_idx];
+
+    if (med_out) *med_out = med;
+    if (p10_out) *p10_out = p10;
+    if (p90_out) *p90_out = p90;
+
+    return (p10 >= min_p10_adc && (uint32_t)(p90 - p10) <= (uint32_t)(med / 4U)) ? 1U : 0U;
+}

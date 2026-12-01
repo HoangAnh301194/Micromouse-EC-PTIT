@@ -1,0 +1,2 @@
+timestamp,ENC_L,ENC_R,ir_valid,L0,L45,L90,R0,R45,R90,mpu_valid,yaw_cd,gz_cd
+2026-12-02T02:20:22.185,23371,40364,1,333,0,2,672,69,2,1,6564,0

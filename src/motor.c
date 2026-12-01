@@ -165,6 +165,26 @@ void Motor_LockOutputs(void)
     UnlockIRQ(irq_state);
 }
 
+#if defined(MODE_MENU_ONLY)
+/* Only compiled in the opt-in one-box image; the ordinary menu stays
+ * permanently locked. Re-arm is forbidden if the 300ms watchdog latched. */
+uint8_t Motor_OneBoxUnlockOutputs(void)
+{
+    uint32_t irq = LockIRQ();
+    if (command_timeout_latched || Board_GetClockFault() != 0U) {
+        UnlockIRQ(irq);
+        return 0U;
+    }
+    if (outputs_locked) {
+        Motor_Stop();
+        command_age_ms = 0U;
+        outputs_locked = 0U;
+    }
+    UnlockIRQ(irq);
+    return 1U;
+}
+#endif
+
 #if defined(WALL_PID_TEST_MODE)
 uint8_t Motor_WallPidTestUnlockOutputs(void)
 {

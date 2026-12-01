@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
-"""JDY-33 Classic SPP dashboard with safe menu Next/Select commands.
+"""JDY-33 Classic SPP dashboard with menu-only status and sensor data views.
 
-Only '?' link probe and 'N'/'K' menu navigation can be sent.
-No motor/PID/Flash commands. Web BLE remains untouched.
+Guarded menu commands, automatic Mode-1 WALL/OPEN and six-channel ADC bars.
+Flash auto-save only for valid six-channel calibration. Web BLE is untouched.
 Run: python tools/classic_spp_dashboard.py --port COM37
 """
 from __future__ import annotations
 
 import argparse
 import csv
+from decimal import Decimal, InvalidOperation
+from wheel_plot_data import WheelPlotData
+from mpu_angle_view import AngleSample, draw_angle
+from mpu_calib_audit import parse_mpu_cal_line, record_mpu_cal_event
+from wheel_speed_metrics import summarize_wheels, save_wheel_summary
 import os
 from collections import defaultdict, deque
 from datetime import datetime
@@ -25,8 +30,7 @@ from classic_spp_handshake import SPPHandshake
 from classic_spp_ports import classify_port
 from spp_dual_log import (DualSessionLog, classify_spp_line,
                           data_to_csv_row, csv_row_text, CSV_COLUMNS,
-                          TEST_CSV_COLUMNS, sensor_test_csv)
-from motion_dashboard_tab import MotionControlTab
+                          TEST_CSV_COLUMNS, sensor_test_csv, is_menu_navigation_line)
 
 
 BAUD = 115200
@@ -77,11 +81,9 @@ class SPPReader:
     def __init__(self, events: queue.Queue):
         self.events = events
         self.stop = threading.Event()
-        # Lease for opt-in 1 Box Forward only: MCU aborts if H stops for 350ms.
+        # Lease for supervised motion: MCU aborts if H stops for 1000ms.
         self.motion_lease = threading.Event()
-        # Watchdog heartbeat for Motion Control Test commands ($0,HB every 0.3s)
-        self.motion_hb = threading.Event()
-        self.commands: queue.Queue[bytes] = queue.Queue(maxsize=64)
+        self.commands: queue.Queue[bytes] = queue.Queue(maxsize=32)
         self.thread: threading.Thread | None = None
 
     def _emit(self, kind: str, value):
@@ -107,35 +109,31 @@ class SPPReader:
 
     def close(self):
         self.motion_lease.clear()
-        self.motion_hb.clear()
         self.stop.set()
 
-    def set_motion_hb(self, enabled: bool):
-        if enabled:
-            self.motion_hb.set()
-        else:
-            self.motion_hb.clear()
-
-    def send_raw_line(self, line: str) -> bool:
-        if not self.thread or not self.thread.is_alive():
-            return False
-        try:
-            self.commands.put_nowait(line.encode("ascii"))
-            return True
-        except queue.Full:
-            return False
-
-    def send_emergency_stop(self):
-        self.motion_lease.clear()
-        self.motion_hb.clear()
-        if self.thread and self.thread.is_alive():
-            try:
-                self.commands.put_nowait(b"!\n$0,STOP\n")
-            except queue.Full:
-                pass
-
     def send_menu(self, command: bytes) -> bool:
-        if command not in (b"N", b"K", b"P", b"G", b"E", b"Y", b"I") or not self.thread or not self.thread.is_alive():
+        if command not in (b"N", b"K", b"O", b"P", b"G", b"E", b"Y", b"I", b"V", b"R", b"C") or not self.thread or not self.thread.is_alive():
+            return False
+        return self._enqueue(command)
+
+    def send_pid(self, values):
+        limits = (10000, 20000, 1000) * 2
+        if len(values) != 6 or any(not isinstance(v, int) or not 0 <= v <= m
+                                   for v, m in zip(values, limits)):
+            return False
+        frame = ("p" + "".join(f"{v:05d}" for v in values) + ";").encode("ascii")
+        return self._enqueue(frame)
+
+    def send_motion(self, values):
+        if len(values) not in (8,10) or any(not isinstance(v,int) or not 0<=v<=99999 for v in values):
+            return False
+        return self._enqueue(("q"+"".join(f"{v:05d}" for v in values)+";").encode("ascii"))
+
+    def send_cells(self, cells, speed=100):
+        return isinstance(cells,int) and 1<=cells<=15 and isinstance(speed,int) and 42<=speed<=100 and self._enqueue(f"m{cells:02d}{speed:03d};".encode("ascii"))
+
+    def _enqueue(self, command):
+        if not self.thread or not self.thread.is_alive():
             return False
         try:
             self.commands.put_nowait(command)
@@ -149,58 +147,39 @@ class SPPReader:
         fault = None
         try:
             import serial
-            with serial.Serial(port=port, baudrate=baud, timeout=0.15,
-                               write_timeout=2.0) as link:
+            with serial.Serial(port=port, baudrate=baud, timeout=0.02,
+                               write_timeout=0.5) as link:
                 connected_at = time.monotonic()
                 self._emit("state", "%s COM open; verifying SPP firmware" % port)
                 framer = LineFramer()
                 handshake = SPPHandshake()
                 last_motion_ping = 0.0
-                last_hb_ping = 0.0
-                telemetry_only = False
                 while not self.stop.is_set():
                     # The first probe may be lost while Windows/RFCOMM or the
                     # MCU is becoming ready. Retry safely and rate-limit probes.
                     now = time.monotonic()
-                    if not telemetry_only and handshake.should_probe(now):
-                        try:
-                            link.write(b"?")
-                            handshake.record_probe(now)
-                            if handshake.attempts == handshake.fast_attempts:
-                                self._emit("warning", (
-                                    "COM open, no SPP CONNECTED after %d probes; "
-                                    "%d RX bytes. Check firmware/MPU boot status "
-                                    "and COM Outgoing; use Reconnect COM if needed."
-                                    % (handshake.attempts, total_bytes)
-                                ))
-                        except serial.SerialTimeoutException:
-                            # Do not tear down a healthy RX stream on a slow Windows BT write.
-                            handshake.record_probe(now)
-                            self._emit("warning", "SPP probe write timeout (RX kept alive)")
+                    if handshake.should_probe(now):
+                        link.write(b"?")
+                        link.flush()  # Match the previously working two-pane SPP.
+                        handshake.record_probe(now)
+                        if handshake.attempts == handshake.fast_attempts:
+                            self._emit("warning", (
+                                "COM open, no SPP CONNECTED after %d probes; "
+                                "%d RX bytes. Check firmware/MPU boot status "
+                                "and COM Outgoing; use Reconnect COM if needed."
+                                % (handshake.attempts, total_bytes)
+                            ))
                     # All serial operations remain in this worker, never Tkinter.
                     for _ in range(4):
                         try:
                             command = self.commands.get_nowait()
                         except queue.Empty:
                             break
-                        try:
-                            link.write(command)
-                        except serial.SerialTimeoutException:
-                            self._emit("warning", "SPP command write timeout")
+                        link.write(command)
                     if self.motion_lease.is_set() and (
-                            time.monotonic() - last_motion_ping >= 0.1):
-                        try:
-                            link.write(b"H")
-                        except serial.SerialTimeoutException:
-                            pass
+                            time.monotonic() - last_motion_ping >= 0.05):
+                        link.write(b"H")
                         last_motion_ping = time.monotonic()
-                    if self.motion_hb.is_set() and (
-                            time.monotonic() - last_hb_ping >= 0.30):
-                        try:
-                            link.write(b"$0,HB\n")
-                        except serial.SerialTimeoutException:
-                            pass
-                        last_hb_ping = time.monotonic()
                     chunk = link.read(link.in_waiting or 1)
                     if not chunk:
                         continue
@@ -211,10 +190,6 @@ class SPPReader:
                         self._emit("rx_bytes", total_bytes)
                     for line in framer.feed(chunk):
                         handshake.observe_line(line)
-                        if not handshake.confirmed and not telemetry_only and (
-                                line.startswith("t=") and "encL=" in line):
-                            telemetry_only = True
-                            self._emit("state", "%s SPP RX active (production telemetry)" % port)
                         self._emit("line", line)
                     if framer.discarded:
                         self._emit("warning", "Line buffer overflow: %d" % framer.discarded)
@@ -243,6 +218,15 @@ class Dashboard:
         self.events: queue.Queue = queue.Queue(maxsize=MAX_EVENTS)
         self.reader = SPPReader(self.events)
         self.maze = MazeState()
+        self.wheel_data = WheelPlotData()
+        self.angle_sample = AngleSample()
+        self.angle_preview = False
+        self.angle_last_rx = None
+        self.angle_ready = False
+        self.mpu_cal_state = 0
+        self._last_mpu_cal_key = None
+        self.wheel_preview = False
+        self.wheel_dirty = True
         self.metrics = {}
         self.series = defaultdict(lambda: deque(maxlen=400))
         self.samples = 0
@@ -269,7 +253,23 @@ class Dashboard:
         self.active_test_name = None
         self.test_stream_running = False
         self.onebox_start_pending = False
+        self.quick_target = None
+        self.quick_buttons = []
         self.active_data_stream = None
+        self.sensor_mask = dict.fromkeys(("IR", "MPU", "ENC", "MOTOR"), False)
+        self.sensor_live = {}
+        self.cal_rows=deque(maxlen=1000)
+        self.cal_live=(0,)*6
+        self.cal_live_valid=False
+        self.cal_monitoring=False
+        self.cal_phase="IDLE"
+        self.cal_stage="IDLE"
+        self.cal_protocol_error=False
+        self.cal_wall_state=[False]*6
+        self.cal_thresholds={}
+        self.cal_review=False
+        self.cal_visible=False
+        self.cal_note=tk.StringVar(value="Mode 1: chọn để bắt đầu")
         self.plot_a = tk.StringVar(value="l0")
         self.plot_b = tk.StringVar(value="r0")
 
@@ -288,8 +288,8 @@ class Dashboard:
         outer.pack(fill="both", expand=True)
         ttk.Label(outer, text="Nezumi Chan · Classic SPP Console",
                   style="Title.TLabel").pack(anchor="w")
-        ttk.Label(outer, text="JDY-33 · STM32 USART2 PA2/PA3 · '?' check, N=Next, K=Select. "
-                  "No motor or Flash commands.",
+        ttk.Label(outer, text="JDY-33 · STM32 USART2 PA2/PA3 · '?' check, N=Next, K=Select, N=Retry / K=Exit in Mode 1. "
+                  "Mode 1 is stationary: wall capture → open-space capture; motors remain locked.",
                   style="Muted.TLabel").pack(anchor="w", pady=(1, 8))
         bar = ttk.Frame(outer)
         bar.pack(fill="x", pady=(0, 8))
@@ -320,79 +320,286 @@ class Dashboard:
         self.terminal_tab = ttk.Frame(self.tabs, padding=8)
         self.maze_tab = ttk.Frame(self.tabs, padding=8)
         self.telemetry_tab = ttk.Frame(self.tabs, padding=8)
-        self.motion_tab = MotionControlTab(
-            self.tabs,
-            send_cmd_fn=self.reader.send_raw_line,
-            send_stop_fn=self.reader.send_emergency_stop,
-            set_hb_fn=self.reader.set_motion_hb,
-            get_port_fn=lambda: self.port_value.get().strip(),
-        )
         self.tabs.add(self.terminal_tab, text="Terminal")
         self.tabs.add(self.maze_tab, text="Maze viewer")
-        self.tabs.add(self.telemetry_tab, text="Telemetry & PID")
-        self.tabs.add(self.motion_tab, text="Motion Control Test")
+        self.tabs.add(self.telemetry_tab, text="PID Tuning")
+        self.analysis_tab=ttk.Frame(self.tabs,padding=8)
+        self.tabs.add(self.analysis_tab,text="Motion Analysis")
         self._terminal_widgets()
         self._maze_widgets()
         self._telemetry_widgets()
+        self._analysis_widgets()
 
     def _terminal_widgets(self):
-        panes = ttk.PanedWindow(self.terminal_tab, orient="horizontal")
-        panes.pack(fill="both", expand=True)
-        left = ttk.LabelFrame(panes, text="Continuous data - MPU / IR / Encoder", padding=5)
-        right = ttk.LabelFrame(panes, text="Micromouse status - modes / events", padding=5)
+        quick = ttk.LabelFrame(self.terminal_tab, text="Chọn nhanh Mode (1-Click)", padding=4)
+        quick.pack(fill="x", pady=(0, 4))
+        qrow1 = ttk.Frame(quick)
+        qrow1.pack(fill="x", pady=(0, 2))
+        qrow2 = ttk.Frame(quick)
+        qrow2.pack(fill="x")
+        quick_items_r1 = (
+            ("Double Wall (IR)", "DW"),
+            ("Front Align (IR)", "FA"),
+            ("1 Box (Enc)", "1BOX_ENC"),
+            ("1 Box (+MPU)", "1BOX_MPU"),
+            ("Multi-Box (Enc)", "MULTI_ENC"),
+            ("Multi-Box (+MPU)", "MULTI_MPU"),
+            ("Calib Mode 1", "CAL"),
+        )
+        quick_items_r2 = (
+            ("Pivot 90° L", "PIVOT_90L"),
+            ("Pivot 90° R", "PIVOT_90R"),
+            ("Pivot 180° L", "PIVOT_180L"),
+            ("IR Log", "IR_LOG"),
+            ("MPU Log", "MPU_LOG"),
+            ("Encoder Log", "ENC_LOG"),
+            ("All Sensors", "ALL_SENSORS"),
+        )
+        for label, target_id in quick_items_r1:
+            b = ttk.Button(qrow1, text=label, state="disabled",
+                           command=lambda tid=target_id: self.quick_select_mode(tid))
+            b.pack(side="left", padx=(0, 4))
+            self.quick_buttons.append(b)
+        for label, target_id in quick_items_r2:
+            b = ttk.Button(qrow2, text=label, state="disabled",
+                           command=lambda tid=target_id: self.quick_select_mode(tid))
+            b.pack(side="left", padx=(0, 4))
+            self.quick_buttons.append(b)
+        self.turn_drawer_btn = ttk.Button(qrow2, text="Motion Turn ▾",
+                                          command=self._toggle_turn_drawer)
+        self.turn_drawer_btn.pack(side="left", padx=(0, 4))
+        self.turn_drawer = ttk.Frame(quick)
+        self.turn_drawer_open = False
+        self.ta_dir_left = tk.BooleanVar(value=True)
+        self.ta_dir_btn = ttk.Button(self.turn_drawer, text="Chiều: Trái (+1)", width=15,
+                                     command=self._toggle_ta_dir)
+        self.ta_dir_btn.pack(side="left", padx=(0, 6), pady=(4, 0))
+        self.turn_arc_buttons = []
+        for idx, (arc_code, arc_label) in enumerate((
+            ("SS90E", "SS90E 90°"), ("SS90F", "SS90F Fast"), ("SS180", "SS180°"),
+            ("SD45", "SD45 In"), ("DS45", "DS45 Out"), ("SD135", "SD135 In"),
+            ("DS135", "DS135 Out"), ("DD90", "DD90 Diag"),
+        )):
+            ab = ttk.Button(self.turn_drawer, text=arc_label, state="disabled",
+                            command=lambda k=idx, n=arc_code: self.quick_select_turn_arc(k, n))
+            ab.pack(side="left", padx=(0, 4), pady=(4, 0))
+            self.turn_arc_buttons.append(ab)
+            self.quick_buttons.append(ab)
+        controls = ttk.Frame(self.terminal_tab)
+        controls.pack(fill="x", pady=(0, 4))
+        self.main_split = ttk.PanedWindow(self.terminal_tab, orient="vertical")
+        self.main_split.pack(fill="both", expand=True)
+        panes = ttk.PanedWindow(self.main_split, orient="horizontal")
+        self.main_split.add(panes, weight=3)
+        left = ttk.LabelFrame(panes, text="Continuous data — sensor samples", padding=5)
+        dashboard = self.sensor_dashboard = ttk.LabelFrame(left, text="Sensor Dashboard", padding=2)
+        dashboard.rowconfigure(0, weight=1)
+        for col, weight in enumerate((3, 2, 4)):
+            dashboard.columnconfigure(col, weight=weight, uniform="sensor")
+        self.ir_panel = ttk.LabelFrame(dashboard, text="IR — 6 ADC")
+        self.ir_panel.grid(row=0, column=0, sticky="nsew", padx=3)
+        self.ir_canvas = tk.Canvas(self.ir_panel, bg="#101923", highlightthickness=0, width=300, height=200)
+        self.ir_canvas.pack(fill="both", expand=True)
+        self.encoder_panel = ttk.LabelFrame(dashboard, text="Encoder / Motion")
+        self.encoder_panel.grid(row=0, column=2, sticky="nsew", padx=3)
+        self.encoder_summary = ttk.Label(self.encoder_panel, text="ENC DISABLED", justify="left")
+        self.encoder_summary.pack(fill="x", padx=4, pady=2)
+        right = ttk.LabelFrame(panes, text="Mode selection", padding=5)
+        self.left_log_frame = left
         panes.add(left, weight=3)
         panes.add(right, weight=2)
 
         data_bar = ttk.Frame(left)
         data_bar.pack(fill="x", pady=(0, 5))
         ttk.Label(data_bar, text="Stream:").pack(side="left")
-        ttk.Combobox(data_bar, textvariable=self.data_filter, width=12,
-                     values=("All", "MPU", "IR", "ENC", "ONEBOX_CSV", "ALL", "ENC_CSV", "CSV", "DATA"),
-                     state="readonly").pack(side="left", padx=5)
+        self.data_filter_combo = ttk.Combobox(
+            data_bar, textvariable=self.data_filter, width=12,
+            values=("All", "CAL_IR", "MPU", "PIVOT_CSV", "IR", "ENC",
+                    "ONEBOX_CSV", "ALL", "ENC_CSV", "CSV", "DATA"),
+            state="readonly")
+        self.data_filter_combo.pack(side="left", padx=5)
         ttk.Button(data_bar, text="Clear data", command=self.clear_data).pack(side="right")
-        self.data_text = self._make_log_text(left, "none")
+        self.data_split = ttk.PanedWindow(left, orient="vertical")
+        self.data_split.pack(fill="both", expand=True)
+        self.log_pane = ttk.Frame(self.data_split)
+        self.data_split.add(self.log_pane, weight=1)
+        self.data_text = self._make_log_text(self.log_pane, "none")
+        self.data_text.configure(height=6)
+        self.cal_pane=ttk.LabelFrame(self.ir_panel,text="Mode 1 — IR calibration (6 mắt)")
+        ttk.Label(self.cal_pane,textvariable=self.cal_note).pack(anchor="w")
+        self.cal_canvas=tk.Canvas(self.cal_pane,bg="#101923",height=180,highlightthickness=0)
+        self.cal_canvas.pack(fill="both",expand=True)
+        self.cal_canvas.bind("<Configure>",lambda event:self._draw_calibration_panel())
+        cal_actions = ttk.Frame(self.cal_pane)
+        cal_actions.pack(fill="x", pady=3)
+        self.cal_again_btn = ttk.Button(
+            cal_actions, text="Calibrate Again", state="disabled",
+            command=self.request_calibration_again)
+        self.cal_again_btn.pack(side="left")
+        ttk.Label(cal_actions, text="KEY ngắn: đo lại | KEY giữ: thoát").pack(side="left", padx=6)
+        self.wheel_pane = ttk.Frame(self.encoder_panel)
+        self.wheel_pane.pack(fill="both", expand=True)
+        self.wheel_pane.columnconfigure(0, weight=1, uniform="wheel")
+        self.wheel_pane.columnconfigure(1, weight=1, uniform="wheel")
+        self.wheel_pane.rowconfigure(1, weight=1)
+        self.wheel_canvases = []
+        self.wheel_checks = {}
+        legend = ttk.Frame(self.wheel_pane)
+        legend.grid(row=0, column=0, columnspan=2, sticky="ew")
+        for key, label in (("ref", "REF"), ("speed", "SPEED"), ("error", "ERROR"), ("pwm", "PWM"), ("count", "ENC")):
+            var = tk.BooleanVar(value=True)
+            self.wheel_checks[key] = var
+            ttk.Checkbutton(legend, text=label, variable=var,
+                            command=self._mark_wheels).pack(side="left")
+        for i, side in enumerate(("L", "R")):
+            frame = ttk.LabelFrame(self.wheel_pane, text="Motor " + ("trái (L)" if i == 0 else "phải (R)"))
+            frame.grid(row=1, column=i, sticky="nsew", padx=2)
+            canvas = tk.Canvas(frame, bg="#101923", highlightthickness=0, width=145, height=145)
+            canvas.pack(fill="both", expand=True)
+            canvas.bind("<Configure>", lambda event: self._mark_wheels())
+            self.wheel_canvases.append(canvas)
+        self.angle_pane = ttk.LabelFrame(dashboard, text="MPU — Yaw / góc quay Micromouse")
+        self.angle_pane.grid(row=0, column=1, sticky="nsew", padx=3)
+        self.angle_canvas = tk.Canvas(self.angle_pane, bg="#081722", highlightthickness=0, height=160)
+        self.angle_canvas.pack(fill="both", expand=True)
+        self.angle_canvas.bind("<Configure>", lambda event: self._draw_angle_panel())
         # Header is selected when the first frame identifies ENC/IR/MPU.
 
-        controls = ttk.Frame(right)
-        controls.pack(fill="x", pady=(0, 6))
-        self.next_btn = ttk.Button(controls, text="Chuyển (KEY ngắn)",
+        self.next_btn = ttk.Button(controls, text="Chuyển",
                                    command=lambda: self.send_menu(b"N"), state="disabled")
         self.next_btn.pack(side="left", padx=(0, 6))
-        self.select_btn = ttk.Button(controls, text="Chọn (KEY giữ)",
+        self.select_btn = ttk.Button(controls, text="Chọn",
                                      command=lambda: self.send_menu(b"K"), state="disabled")
         self.select_btn.pack(side="left")
-        stream_bar = ttk.Frame(right)
-        stream_bar.pack(fill="x", pady=(0, 6))
-        self.start_test_btn = ttk.Button(stream_bar, text="Start test",
+        stream_bar = controls
+        self.start_test_btn = ttk.Button(stream_bar, text="Start",
                                          command=lambda: self.send_test_control(b"G"),
                                          state="disabled")
         self.start_test_btn.pack(side="left", padx=(0, 6))
-        self.stop_test_btn = ttk.Button(stream_bar, text="Stop test",
+        self.stop_test_btn = ttk.Button(stream_bar, text="Stop",
                                         command=lambda: self.send_test_control(b"P"),
                                         state="disabled")
         self.stop_test_btn.pack(side="left")
-        ttk.Label(stream_bar, text="Pause/resume selected sensor only",
-                  style="Muted.TLabel").pack(side="left", padx=(8, 0))
-        reset_bar = ttk.Frame(right)
-        reset_bar.pack(fill="x", pady=(0, 6))
-        self.reset_enc_btn = ttk.Button(reset_bar, text="Reset Encoder",
+        reset_bar = controls
+        self.reset_enc_btn = ttk.Button(reset_bar, text="Reset ENC",
                                         command=lambda: self.send_sensor_reset(b"E", "Encoder Test"),
                                         state="disabled")
         self.reset_enc_btn.pack(side="left", padx=(0, 6))
-        self.reset_yaw_btn = ttk.Button(reset_bar, text="Zero MPU yaw",
+        self.reset_yaw_btn = ttk.Button(reset_bar, text="Zero Yaw",
                                         command=lambda: self.send_sensor_reset(b"Y", "MPU Test"),
                                         state="disabled")
         self.reset_yaw_btn.pack(side="left", padx=(0, 6))
-        self.restart_ir_btn = ttk.Button(reset_bar, text="Restart IR scan",
+        self.calib_mpu_btn = ttk.Button(reset_bar, text="Calib MPU",
+                                        command=self.send_mpu_calib,
+                                        state="disabled")
+        self.calib_mpu_btn.pack(side="left", padx=(0, 6))
+        self.restart_ir_btn = ttk.Button(reset_bar, text="Reset IR",
                                          command=lambda: self.send_sensor_reset(b"I", "IR Test"),
                                          state="disabled")
         self.restart_ir_btn.pack(side="left")
-        status_bar = ttk.Frame(right)
+        self.multi_panel=ttk.LabelFrame(right,text="Multi Box Forward",padding=5)
+        self.multi_cells=tk.StringVar(value="5")
+        self.multi_speed=tk.StringVar(value="100")
+        self.multi_speed_ack=None
+        self.multi_ack=None
+        self.multi_pending=False
+        self.multi_cruise=850
+        self.multi_info=tk.StringVar(value="Waiting for STM32 settings")
+        self.multi_progress=tk.StringVar(value="0 / 5 cells")
+        self.multi_progress_value=tk.DoubleVar(value=0)
+        multi_row=ttk.Frame(self.multi_panel);multi_row.pack(fill="x")
+        ttk.Label(multi_row,text="Cells (1–15):").pack(side="left")
+        self.multi_entry=ttk.Entry(multi_row,textvariable=self.multi_cells,width=5);self.multi_entry.pack(side="left",padx=4)
+        ttk.Label(multi_row,text="Speed % (42–100):").pack(side="left")
+        self.multi_speed_entry=ttk.Entry(multi_row,textvariable=self.multi_speed,width=5);self.multi_speed_entry.pack(side="left",padx=4)
+        self.multi_apply=ttk.Button(multi_row,text="Apply",command=self.apply_cells);self.multi_apply.pack(side="left")
+        ttk.Label(self.multi_panel,textvariable=self.multi_info,wraplength=300).pack(anchor="w")
+        self.multi_mode_note=tk.StringVar(value="IR OFF")
+        ttk.Label(self.multi_panel,textvariable=self.multi_mode_note).pack(anchor="w")
+        ttk.Label(self.multi_panel,textvariable=self.multi_progress).pack(anchor="w")
+        self.multi_bar=ttk.Progressbar(self.multi_panel,variable=self.multi_progress_value,maximum=100);self.multi_bar.pack(fill="x")
+        self.multi_speed.trace_add("write",lambda *_:self._update_test_controls() if hasattr(self,"pid_status_bar") else None)
+        self.multi_cells.trace_add("write",lambda *_:self._update_test_controls() if hasattr(self,"pid_status_bar") else None)
+        self.pid_panel = ttk.LabelFrame(right, text="Wheel PID (RAM) — PPS / permille", padding=6)
+        self.pid_values = [tk.StringVar(value=x) for x in ("0.09", "0.25", "0", "0.09", "0.25", "0")]
+        self.pid_ready = False
+        self.pid_pending = False
+        self.pid_entries = []
+        for col, side in enumerate(("L", "R")):
+            ttk.Label(self.pid_panel, text="Motor " + ("trái" if col == 0 else "phải")).grid(row=0, column=col*2, columnspan=2, sticky="w")
+            for row, gain in enumerate(("P", "I", "D"), 1):
+                ttk.Label(self.pid_panel, text=f"{gain}_{side}").grid(row=row, column=col*2, padx=4, pady=2)
+                entry = ttk.Entry(self.pid_panel, textvariable=self.pid_values[col*3+row-1], width=12)
+                entry.grid(row=row, column=col*2+1, padx=4, pady=2, sticky="ew")
+                self.pid_entries.append(entry)
+        self.pid_apply_btn = ttk.Button(self.pid_panel, text="Áp dụng PID", command=self.apply_pid, state="disabled")
+        self.pid_apply_btn.grid(row=4, column=0, columnspan=4, pady=4)
+        self.motion_panel = ttk.LabelFrame(self.telemetry_tab, text="Motion tuning (RAM; select Encoder / PID first)", padding=4)
+        self.motion_values=[tk.StringVar(value=str(v)) for v in (850,220,2200,450,3,220,40,2,35,2)]
+        self.motion_entries=[]
+        self.motion_ready=False
+        self.motion_pending=False
+        labels=("Cruise PPS","Min PPS","Accel PPS/s","Decel counts","Sync Kp","Sync cap PPS","Pivot Kp","Pivot Kd","Heading Kp","Heading Kd")
+        for i,(label,var) in enumerate(zip(labels,self.motion_values)):
+            col=(i%4)*2; row=i//4
+            ttk.Label(self.motion_panel,text=label).grid(row=row,column=col,padx=2,pady=2)
+            e=ttk.Entry(self.motion_panel,textvariable=var,width=7,state="disabled")
+            e.grid(row=row,column=col+1,padx=2); self.motion_entries.append(e)
+        self.motion_note=tk.StringVar(value="Select PID on STM32 to read values.")
+        self.motion_apply=ttk.Button(self.motion_panel,text="Apply motion",command=self.apply_motion,state="disabled")
+        self.motion_apply.grid(row=3,column=0,columnspan=2,pady=3)
+        ttk.Label(self.motion_panel,textvariable=self.motion_note).grid(row=3,column=2,columnspan=6,sticky="w")
+        self.pid_note = tk.StringVar(value="Chờ thông số từ STM32")
+        ttk.Label(self.pid_panel, textvariable=self.pid_note, wraplength=360).grid(row=5, column=0, columnspan=4, sticky="w")
+        status_bar = self.pid_status_bar = ttk.Frame(right)
         status_bar.pack(fill="x", pady=(0, 5))
-        ttk.Label(status_bar, text="Filter:").pack(side="left")
-        ttk.Entry(status_bar, textvariable=self.filter_text, width=15).pack(side="left", padx=5)
-        ttk.Button(status_bar, text="Clear status", command=self.clear_status).pack(side="right")
+        ttk.Label(status_bar, text="Menu / Calibration — trạng thái và thao tác",
+                  style="Muted.TLabel").pack(side="left")
+        ttk.Button(status_bar, text="Clear", command=self.clear_status).pack(side="right")
+        self.dw_panel=ttk.LabelFrame(right,text="Wall PID + Gyro Fusion (RAM)",padding=5)
+        self.dw_vars=[tk.StringVar(value=v) for v in ("3000.0","0.0","25.0","2500","7000","2","3","5.0")]
+        self.dw_front_align=tk.BooleanVar(value=True)
+        self.dw_entries=[];self.dw_ack=None;self.dw_pending=False;self.dw_valid=False
+        self.dw_note=tk.StringVar(value="Waiting for STM32")
+        for i,(label,var) in enumerate(zip(("Kp","Ki","Kd","Cap PPS","Speed PPS","Cells","Rounds","Kg (Gyro)"),self.dw_vars)):
+            ttk.Label(self.dw_panel,text=label).grid(row=i//4*2,column=i%4)
+            e=ttk.Entry(self.dw_panel,textvariable=var,width=8);e.grid(row=i//4*2+1,column=i%4,padx=2);self.dw_entries.append(e)
+            var.trace_add("write",lambda *_:self._update_test_controls() if hasattr(self,"status_text") and not getattr(self,"dw_updating",False) else None)
+        self.dw_fa_chk=ttk.Checkbutton(self.dw_panel,text="Front Align cuối hành lang (L90/R90 Flash)",variable=self.dw_front_align,command=lambda:self._update_test_controls() if hasattr(self,"status_text") and not getattr(self,"dw_updating",False) else None)
+        self.dw_fa_chk.grid(row=4,column=0,columnspan=4,sticky="w",pady=(2,2))
+        self.dw_apply=ttk.Button(self.dw_panel,text="Apply PID / Speed",command=self.apply_dw);self.dw_apply.grid(row=5,column=0,columnspan=4)
+        ttk.Label(self.dw_panel,textvariable=self.dw_note,wraplength=350).grid(row=6,column=0,columnspan=4)
+
+        self.fa_panel=ttk.LabelFrame(right,text="Front Wall Align — L90/R90 -> Flash + PID",padding=5)
+        self.fa_vars=[tk.StringVar(value=v) for v in ("4800","700","55","4500","50","4.5","3200","700")]
+        self.fa_hold=tk.BooleanVar(value=True)
+        self.fa_entries=[];self.fa_ack=None;self.fa_pending=False;self.fa_saved=False;self.fa_updating=False
+        self.fa_note=tk.StringVar(value="Waiting for STM32")
+        for i,(label,var) in enumerate(zip(("Kp Dist","Ki Dist","Kd Dist","Kp Yaw","Kd Yaw","Kg Gyro","Max PPS","Max PWM"),self.fa_vars)):
+            ttk.Label(self.fa_panel,text=label).grid(row=i//4*2,column=i%4)
+            e=ttk.Entry(self.fa_panel,textvariable=var,width=8);e.grid(row=i//4*2+1,column=i%4,padx=2);self.fa_entries.append(e)
+            var.trace_add("write",lambda *_:self._update_test_controls() if hasattr(self,"status_text") and not self.fa_updating else None)
+        self.fa_hold_chk=ttk.Checkbutton(self.fa_panel,text="Hold liên tục (bỏ tích = tự dừng khi vào tâm)",variable=self.fa_hold,command=lambda:self._update_test_controls() if hasattr(self,"status_text") and not self.fa_updating else None)
+        self.fa_hold_chk.grid(row=4,column=0,columnspan=4,sticky="w",pady=(2,2))
+        self.fa_apply=ttk.Button(self.fa_panel,text="Apply FA Config",command=self.apply_fa);self.fa_apply.grid(row=5,column=0,columnspan=4)
+        ttk.Label(self.fa_panel,textvariable=self.fa_note,wraplength=350).grid(row=6,column=0,columnspan=4)
+
+        self.ta_panel=ttk.LabelFrame(right,text="Motion Turn Arc (RAM)",padding=5)
+        self.ta_vars=[tk.StringVar(value=v) for v in ("180.0","240.0","1200","20.0","20.0","4.00","0.35","6.00","1000")]
+        self.ta_kind_idx=0
+        self.ta_entries=[];self.ta_ack=None;self.ta_pending=False;self.ta_updating=False
+        self._ta_pending_dir_sync=None
+        self.ta_note=tk.StringVar(value="Waiting for STM32")
+        for i,(label,var) in enumerate(zip(("Speed mm/s","Max W dps","Alpha dps²","Entry mm","Exit mm","Angle Kp","Gyro Kg","Heading Kp","Max PWM"),self.ta_vars)):
+            ttk.Label(self.ta_panel,text=label).grid(row=i//3*2,column=i%3)
+            e=ttk.Entry(self.ta_panel,textvariable=var,width=9);e.grid(row=i//3*2+1,column=i%3,padx=2);self.ta_entries.append(e)
+            var.trace_add("write",lambda *_:self._update_test_controls() if hasattr(self,"status_text") and not self.ta_updating else None)
+        self.ta_dir_chk=ttk.Checkbutton(self.ta_panel,text="Chiều Trái (+1) (bỏ tích = Phải -1)",variable=self.ta_dir_left,command=self._on_ta_dir_changed)
+        self.ta_dir_chk.grid(row=6,column=0,columnspan=3,sticky="w",pady=(2,2))
+        self.ta_apply=ttk.Button(self.ta_panel,text="Apply Turn Arc",command=self.apply_ta);self.ta_apply.grid(row=7,column=0,columnspan=3)
+        ttk.Label(self.ta_panel,textvariable=self.ta_note,wraplength=350).grid(row=8,column=0,columnspan=3)
         self.status_text = self._make_log_text(right, "word")
+        self._sync_sensor_panels()
 
     def _data_header(self, stream=None):
         columns = TEST_CSV_COLUMNS.get(stream, CSV_COLUMNS)
@@ -431,6 +638,7 @@ class Dashboard:
         self.map_canvas.bind("<Configure>", lambda event: self._mark_maze())
 
     def _telemetry_widgets(self):
+        self.motion_panel.pack(fill="x", pady=(0,4))
         controls = ttk.Frame(self.telemetry_tab)
         controls.pack(fill="x")
         ttk.Label(controls, text="Series A:").pack(side="left")
@@ -449,7 +657,7 @@ class Dashboard:
         self.plot_canvas.bind("<Configure>", lambda event: self._mark_plot())
         fields = ttk.Frame(self.telemetry_tab)
         fields.pack(fill="both", expand=True)
-        ttk.Label(fields, text="Latest decoded numeric fields:").pack(anchor="w")
+        ttk.Label(fields, text="Latest decoded numeric fields: dl/dr, sync, remain (counts or centidegrees), phase 1=ACC 2=CRUISE 3=DEC 4=SETTLE 5=END").pack(anchor="w")
         self.metric_table = ttk.Treeview(fields, columns=("name", "value"),
                                          show="headings", height=9)
         self.metric_table.heading("name", text="Field (units unchanged)")
@@ -457,6 +665,10 @@ class Dashboard:
         self.metric_table.column("name", width=230)
         self.metric_table.column("value", width=150)
         self.metric_table.pack(fill="both", expand=True)
+
+    def _analysis_widgets(self):
+        from motion_analysis_view import MotionAnalysisView
+        self.analysis_view=MotionAnalysisView(self.analysis_tab,self.wheel_data)
 
     def refresh_ports(self):
         ports = available_ports()
@@ -470,13 +682,217 @@ class Dashboard:
         # Keep manually entered ports; never silently choose among multiple
         # outgoing Bluetooth devices or assume a hard-coded COM number.
 
+    def apply_pid(self):
+        if not self.menu_ready or self.active_test_name != "PID" or not self.pid_ready or self.pid_pending:
+            return
+        limits = (10000, 20000, 1000) * 2
+        try:
+            values = []
+            for var, limit in zip(self.pid_values, limits):
+                raw = Decimal(var.get().strip()) * 10000
+                if not raw.is_finite() or raw != raw.to_integral_value() or not 0 <= raw <= limit:
+                    raise ValueError
+                values.append(int(raw))
+        except (InvalidOperation, ValueError, OverflowError):
+            self.pid_note.set("P: 0..1; I: 0..2; D: 0..0.1; tối đa 4 chữ số thập phân.")
+            return
+        if self.reader.send_pid(values):
+            self.pid_pending = True
+            self.pid_note.set("Đã gửi; chờ STM32 xác nhận RAM...")
+            self._update_test_controls()
+            self.root.after(2000, self._pid_ack_timeout)
+        else:
+            self.pid_note.set("Không gửi được PID; kiểm tra SPP.")
+
+    def apply_motion(self):
+        if not self.menu_ready or self.active_test_name not in ("PID","MPU PID") or not self.motion_ready or self.motion_pending:
+            return
+        try:
+            v=[Decimal(x.get().strip())*(100 if i in (4,6,7,8,9) else 1) for i,x in enumerate(self.motion_values)]
+            if any(not x.is_finite() or x!=x.to_integral_value() for x in v): raise ValueError
+            vals=list(map(int,v))
+            lo=(350,100,500,100,0,0,500,0,0,0); hi=(1100,1100,4000,1200,1000,400,10000,1000,10000,1000)
+            if any(not a<=x<=b for x,a,b in zip(vals,lo,hi)) or vals[1]>vals[0]: raise ValueError
+        except (ValueError,InvalidOperation,OverflowError):
+            self.motion_note.set("Invalid tuning values; cruise 350–1100 PPS, min <= cruise.")
+            return
+        if self.reader.send_motion(vals):
+            self.motion_pending=True
+            self.motion_note.set("Waiting for STM32 ACK...")
+            self._update_test_controls()
+            self.root.after(2000,self._motion_timeout)
+
+    def _motion_timeout(self):
+        if self.motion_pending:
+            self.motion_pending=False
+            self.motion_note.set("No ACK. Select PID again to read RAM.")
+            self._update_test_controls()
+
+    def _pid_ack_timeout(self):
+        if self.pid_pending:
+            self.pid_pending = False
+            self.pid_note.set("Chưa nhận ACK; chọn lại PID để đọc RAM hoặc gửi lại.")
+            self._update_test_controls()
+
+    def apply_cells(self):
+        if self.active_test_name not in ("Multi Box Forward + MPU","Multi Box Forward - Encoder Only") or self.test_stream_running or self.onebox_start_pending or self.multi_pending: return
+        try:
+            n=int(self.multi_cells.get());speed=int(self.multi_speed.get())
+            if not 1<=n<=15 or not 42<=speed<=100: raise ValueError
+        except ValueError:
+            self.multi_info.set("Enter an integer 1–15");return
+        if self.reader.send_cells(n,speed):
+            self.multi_pending=True;self.multi_ack=None
+            self.multi_info.set("Waiting for STM32 ACK")
+            self._update_test_controls()
+            self.root.after(1600,self._multi_ack_timeout)
+    def _multi_ack_timeout(self):
+        if self.multi_pending:
+            self.multi_pending=False;self.multi_info.set("No ACK — Apply again");self._update_test_controls()
+
+    def dw_values(self):
+        try:
+            v=[float(x.get()) for x in self.dw_vars]
+            if not all(0<=x<=lim for x,lim in zip(v,(3000,1000,100,3500,8000,15,10,20))) or v[4]<357 or v[5]<1 or v[6]<1 or any(x!=int(x) for x in v[3:7]):return None
+            return tuple(round(x*100) for x in v[:3])+tuple(int(x) for x in v[3:7])+(round(v[7]*100), 1 if self.dw_front_align.get() else 0)
+        except (ValueError,OverflowError):return None
+    def apply_dw(self):
+        v=self.dw_values()
+        if v is None or self.dw_pending or self.test_stream_running or self.onebox_start_pending or not self.menu_ready or self.active_test_name not in ("Double Wall Forward","Double Wall Calibration"):return
+        if self.reader._enqueue(("w"+"".join(f"{x:06d}" for x in v)+";").encode("ascii")):
+            self.dw_pending=True;self.dw_ack=None;self.dw_note.set("Waiting for ACK");self._update_test_controls()
+            self.root.after(1600,self.dw_timeout)
+    def dw_timeout(self):
+        if self.dw_pending:self.dw_pending=False;self.dw_ack=None;self.dw_note.set("ACK timeout; Apply again");self._update_test_controls()
+    def fa_values(self):
+        try:
+            v=[float(x.get()) for x in self.fa_vars]
+            if not all(0<=x<=lim for x,lim in zip(v,(9500,4000,500,9500,500,30,6000,850))):return None
+            if v[6]<200 or v[7]<150 or any(x!=int(x) for x in v[6:8]):return None
+            return tuple(round(x*100) for x in v[:6])+(int(v[6]),int(v[7]),1 if self.fa_hold.get() else 0)
+        except (ValueError,OverflowError):return None
+    def apply_fa(self):
+        v=self.fa_values()
+        if v is None or self.fa_pending or self.test_stream_running or self.onebox_start_pending or not self.menu_ready or self.active_test_name not in ("Front Align Calibrate","Front Align Saved"):return
+        if self.reader._enqueue(("f"+"".join(f"{x:06d}" for x in v)+";").encode("ascii")):
+            self.fa_pending=True;self.fa_ack=None;self.fa_note.set("Waiting for ACK");self._update_test_controls()
+            self.root.after(1600,self.fa_timeout)
+    def fa_timeout(self):
+        if self.fa_pending:self.fa_pending=False;self.fa_ack=None;self.fa_note.set("ACK timeout; Apply again");self._update_test_controls()
+    def _toggle_turn_drawer(self):
+        self.turn_drawer_open = not self.turn_drawer_open
+        if self.turn_drawer_open:
+            self.turn_drawer.pack(fill="x", pady=(2, 0))
+            self.turn_drawer_btn.configure(text="Motion Turn ▴")
+        else:
+            self.turn_drawer.pack_forget()
+            self.turn_drawer_btn.configure(text="Motion Turn ▾")
+    def _sync_ta_dir_labels(self):
+        self.ta_dir_btn.configure(text="Chiều: Trái (+1)" if self.ta_dir_left.get() else "Chiều: Phải (-1)")
+    def _toggle_ta_dir(self):
+        self.ta_dir_left.set(not self.ta_dir_left.get())
+        self._on_ta_dir_changed()
+    def _on_ta_dir_changed(self):
+        self._sync_ta_dir_labels()
+        if hasattr(self, "status_text") and not self.ta_updating:
+            self._update_test_controls()
+    def quick_select_turn_arc(self, kind_idx: int, name: str):
+        self.ta_kind_idx = kind_idx
+        self._ta_pending_dir_sync = 1 if self.ta_dir_left.get() else 0
+        self.quick_select_mode("TURN_" + name)
+    def ta_values(self):
+        try:
+            v=[float(x.get()) for x in self.ta_vars]
+            lo=(80,60,200,0,0,1,0,0.5,200); hi=(650,720,6000,120,120,20,5,20,1000)
+            if any(not a<=x<=b for x,a,b in zip(v,lo,hi)) or v[8]!=int(v[8]):return None
+            return (
+                self.ta_kind_idx,
+                1 if self.ta_dir_left.get() else 0,
+                round(v[0]*10), round(v[1]*10), round(v[2]),
+                round(v[3]*10), round(v[4]*10),
+                round(v[5]*100), round(v[6]*100), round(v[7]*100),
+                int(v[8]),
+            )
+        except (ValueError,OverflowError):return None
+    def apply_ta(self):
+        v=self.ta_values()
+        if v is None or self.ta_pending or self.test_stream_running or self.onebox_start_pending or not self.menu_ready or not (self.active_test_name or "").startswith("Motion Turn "):return
+        if self.reader._enqueue(("a"+"".join(f"{x:06d}" for x in v)+";").encode("ascii")):
+            self.ta_pending=True;self.ta_ack=None;self.ta_note.set("Waiting for ACK");self._update_test_controls()
+            self.root.after(1600,self.ta_timeout)
+    def ta_timeout(self):
+        if self.ta_pending:self.ta_pending=False;self.ta_ack=None;self.ta_note.set("ACK timeout; Apply again");self._update_test_controls()
     def _update_test_controls(self):
-        can_control = self.menu_ready and self.active_test_name is not None
-        if self.active_test_name == "1 Box Forward":
+        self._sync_cal_panel()
+        self._sync_wheel_panel()
+        self._sync_angle_panel()
+        self._sync_sensor_panels()
+        pid_visible = self.menu_ready and self.active_test_name == "PID"
+        if pid_visible:
+            if not self.pid_panel.winfo_manager():
+                self.pid_panel.pack(fill="x", before=self.pid_status_bar, pady=(0, 6))
+        else:
+            self.pid_panel.pack_forget()
+            self.pid_ready = self.pid_pending = False
+        motion_visible=self.menu_ready and self.active_test_name in ("PID","MPU PID")
+        if not motion_visible: self.motion_ready=self.motion_pending=False
+        motion_editable=motion_visible and self.motion_ready and not self.motion_pending
+        self.motion_apply.configure(state="normal" if motion_editable else "disabled")
+        for entry in self.motion_entries: entry.configure(state="normal" if motion_editable else "disabled")
+        pid_editable = pid_visible and self.pid_ready and not self.pid_pending
+        self.pid_apply_btn.configure(state="normal" if pid_editable else "disabled")
+        for entry in self.pid_entries:
+            entry.configure(state="normal" if pid_editable else "disabled")
+        can_control = self.menu_ready and self.active_test_name not in (None, "PID", "MPU PID", "Calibration")
+        if (self.active_test_name in ("1 Box Forward","1 Box Forward + MPU","MPU Heading Hold","Multi Box Forward + MPU","Multi Box Forward - Encoder Only") or (self.active_test_name or "").startswith("Pivot ")):
             # This is an encoder + motor test, not an MPU test.
             can_control = can_control and self.onebox_capable
+        multi_visible=self.menu_ready and self.active_test_name in ("Multi Box Forward + MPU","Multi Box Forward - Encoder Only")
+        if multi_visible:
+            if not self.multi_panel.winfo_manager(): self.multi_panel.pack(fill="x",before=self.pid_status_bar,pady=4)
+            idle=not self.test_stream_running and not self.onebox_start_pending and not self.multi_pending
+            self.multi_entry.configure(state="normal" if idle else "disabled")
+            self.multi_speed_entry.configure(state="normal" if idle else "disabled")
+            self.multi_mode_note.set("ENC only | MPU OFF | IR OFF" if self.active_test_name.endswith("Only") else "ENC + MPU | IR OFF | final Heading Hold")
+            self.multi_apply.configure(state="normal" if idle else "disabled")
+            try: confirmed=int(self.multi_cells.get())==self.multi_ack and int(self.multi_speed.get())==self.multi_speed_ack
+            except ValueError: confirmed=False
+        else:
+            self.multi_panel.pack_forget();self.multi_ack=None;self.multi_pending=False
+            confirmed=True
+        dw_visible=self.menu_ready and self.active_test_name in ("Double Wall Forward","Double Wall Calibration")
+        if dw_visible:
+            if not self.dw_panel.winfo_manager():self.dw_panel.pack(fill="x",before=self.pid_status_bar,pady=4)
+            editable=not self.dw_pending and not self.test_stream_running and not self.onebox_start_pending
+            for e in self.dw_entries:e.configure(state="normal" if editable else "disabled")
+            self.dw_fa_chk.configure(state="normal" if editable else "disabled")
+            self.dw_apply.configure(state="normal" if editable else "disabled")
+            confirmed=self.dw_ack is not None and self.dw_values()==self.dw_ack and not self.dw_pending
+        else:
+            self.dw_panel.pack_forget();self.dw_ack=None;self.dw_pending=False
+        fa_visible=self.menu_ready and self.active_test_name in ("Front Align Calibrate","Front Align Saved")
+        if fa_visible:
+            if not self.fa_panel.winfo_manager():self.fa_panel.pack(fill="x",before=self.pid_status_bar,pady=4)
+            editable=not self.fa_pending and not self.test_stream_running and not self.onebox_start_pending
+            for e in self.fa_entries:e.configure(state="normal" if editable else "disabled")
+            self.fa_hold_chk.configure(state="normal" if editable else "disabled")
+            self.fa_apply.configure(state="normal" if editable else "disabled")
+            confirmed=(self.fa_ack is not None and self.fa_values()==self.fa_ack and not self.fa_pending and
+                       (self.active_test_name!="Front Align Saved" or self.fa_saved))
+        else:
+            self.fa_panel.pack_forget();self.fa_ack=None;self.fa_pending=False;self.fa_saved=False
+        ta_visible=self.menu_ready and (self.active_test_name or "").startswith("Motion Turn ")
+        if ta_visible:
+            if not self.ta_panel.winfo_manager():self.ta_panel.pack(fill="x",before=self.pid_status_bar,pady=4)
+            editable=not self.ta_pending and not self.test_stream_running and not self.onebox_start_pending
+            for e in self.ta_entries:e.configure(state="normal" if editable else "disabled")
+            self.ta_dir_chk.configure(state="normal" if editable else "disabled")
+            self.ta_apply.configure(state="normal" if editable else "disabled")
+            confirmed=self.ta_ack is not None and self.ta_values()==self.ta_ack and not self.ta_pending
+        else:
+            self.ta_panel.pack_forget();self.ta_ack=None;self.ta_pending=False
         self.start_test_btn.configure(
-            state="normal" if can_control and not self.test_stream_running
+            state="normal" if can_control and confirmed and not self.multi_pending and (not self.test_stream_running or (self.active_test_name=="1 Box Forward + MPU" and self.wheel_data.rows and self.wheel_data.rows[-1].get("phase")==6 and abs(self.wheel_data.rows[-1].get("angle",999))<=1))
                   and not self.onebox_start_pending else "disabled")
         self.stop_test_btn.configure(
             state="normal" if can_control and (self.test_stream_running or
@@ -486,8 +902,86 @@ class Dashboard:
         self.reset_yaw_btn.configure(
             state="normal" if can_control and self.active_test_name == "MPU Test"
                   and self.mpu_boot_ok else "disabled")
+        self.calib_mpu_btn.configure(
+            state="normal" if (self.menu_ready and self.mpu_boot_ok
+                               and not self.test_stream_running
+                               and not self.onebox_start_pending
+                               and self.active_test_name != "Calibration") else "disabled")
         self.restart_ir_btn.configure(
             state="normal" if can_control and self.active_test_name == "IR Test" else "disabled")
+        q_state = "normal" if (self.menu_ready and not self.test_stream_running and not self.onebox_start_pending) else "disabled"
+        for b in self.quick_buttons:
+            b.configure(state=q_state)
+
+    _MENU_OPTIONS = {
+        "Main": ("Calibration", "Run Slow", "Run Faster", "A* Run", "Speedrun", "Reset Map", "System Test"),
+        "System Test": ("IR Test", "Encoder Test", "MPU Test", "All Sensors Test", "Motion Turn", "Back"),
+        "IR Test": ("IR Log", "Double Wall", "Front Align", "Back"),
+        "Double Wall": ("Calibrate + Run", "Back"),
+        "Front Align": ("Calibrate + Run", "Run Saved", "Back"),
+        "Motion Turn": ("SS90E", "SS90F", "SS180", "SD45", "DS45", "SD135", "DS135", "DD90", "Back"),
+        "Encoder Test": ("Log Receive", "1 Box Forward", "Multi Box Forward", "Pivot 90 Left", "Pivot 90 Right", "Pivot 180 Left", "Pivot 180 Right", "PID", "Back"),
+        "1 Box Forward": ("Encoder Only", "Encoder + MPU", "Back"),
+        "Multi Box Forward": ("Encoder Only", "Encoder + MPU", "Back"),
+        "MPU Test": ("MPU Log", "Pivot 90 Left", "Pivot 90 Right", "Pivot 180 Left", "Pivot 180 Right", "MPU PID Tuning", "MPU Heading Hold", "Back"),
+    }
+    _QUICK_PATHS = {
+        "CAL": [("Main", "Calibration")],
+        "IR_LOG": [("Main", "System Test"), ("System Test", "IR Test"), ("IR Test", "IR Log")],
+        "DW": [("Main", "System Test"), ("System Test", "IR Test"), ("IR Test", "Double Wall")],
+        "FA": [("Main", "System Test"), ("System Test", "IR Test"), ("IR Test", "Front Align")],
+        "ENC_LOG": [("Main", "System Test"), ("System Test", "Encoder Test"), ("Encoder Test", "Log Receive")],
+        "1BOX_ENC": [("Main", "System Test"), ("System Test", "Encoder Test"), ("Encoder Test", "1 Box Forward"), ("1 Box Forward", "Encoder Only")],
+        "1BOX_MPU": [("Main", "System Test"), ("System Test", "Encoder Test"), ("Encoder Test", "1 Box Forward"), ("1 Box Forward", "Encoder + MPU")],
+        "MULTI_ENC": [("Main", "System Test"), ("System Test", "Encoder Test"), ("Encoder Test", "Multi Box Forward"), ("Multi Box Forward", "Encoder Only")],
+        "MULTI_MPU": [("Main", "System Test"), ("System Test", "Encoder Test"), ("Encoder Test", "Multi Box Forward"), ("Multi Box Forward", "Encoder + MPU")],
+        "MPU_LOG": [("Main", "System Test"), ("System Test", "MPU Test"), ("MPU Test", "MPU Log")],
+        "PIVOT_90L": [("Main", "System Test"), ("System Test", "MPU Test"), ("MPU Test", "Pivot 90 Left")],
+        "PIVOT_90R": [("Main", "System Test"), ("System Test", "MPU Test"), ("MPU Test", "Pivot 90 Right")],
+        "PIVOT_180L": [("Main", "System Test"), ("System Test", "MPU Test"), ("MPU Test", "Pivot 180 Left")],
+        "ALL_SENSORS": [("Main", "System Test"), ("System Test", "All Sensors Test")],
+        **{f"TURN_{n}": [("Main", "System Test"), ("System Test", "Motion Turn"), ("Motion Turn", n)]
+           for n in ("SS90E", "SS90F", "SS180", "SD45", "DS45", "SD135", "DS135", "DD90")},
+    }
+
+    def quick_select_mode(self, target_id: str):
+        if not self.menu_ready or self.test_stream_running or self.onebox_start_pending:
+            return
+        self.quick_target = target_id
+        self.status.set(f"Đang chuyển nhanh tới {target_id} ...")
+        self.reader._enqueue(b"?")
+
+    def _step_quick_nav(self, page: str, focus: str, selected: str):
+        target = self.quick_target
+        if not target or target not in self._QUICK_PATHS:
+            self.quick_target = None
+            return
+        path = self._QUICK_PATHS[target]
+        final_page, final_opt = path[-1]
+        if (target == "DW" and page == "Double Wall" and selected == "Calibrate + Run") or (
+            target == "FA" and page == "Front Align" and selected == "Calibrate + Run"
+        ) or (
+            page == final_page and selected == final_opt
+        ):
+            self.quick_target = None
+            return
+        if page == "Main" and selected == "Calibration" and target != "CAL":
+            self.reader._enqueue(b"K")
+            self.root.after(100, lambda: self.reader._enqueue(b"?") if self.quick_target else None)
+            return
+        desired = next((opt for p, opt in path if p == page), None)
+        if desired is None:
+            desired = "Back"
+        opts = self._MENU_OPTIONS.get(page)
+        if not opts or desired not in opts:
+            self.quick_target = None
+            return
+        idx_target = opts.index(desired)
+        idx_cur = opts.index(focus) if focus in opts else -1
+        steps = (idx_target + 1) if idx_cur < 0 else (idx_target - idx_cur) % len(opts)
+        cmd = (b"N" * steps) + b"K"
+        self.reader._enqueue(cmd)
+        self.root.after(120, lambda: self.reader._enqueue(b"?") if self.quick_target else None)
 
     def _set_menu_ready(self, ready: bool):
         self.menu_ready = ready
@@ -495,12 +989,29 @@ class Dashboard:
         self.next_btn.configure(state=state)
         self.select_btn.configure(state=state)
         if not ready:
+            self.sensor_mask = dict.fromkeys(self.sensor_mask, False)
+            self.sensor_live.clear()
+            self.wheel_preview = False
+            self.angle_preview = False
+            self.angle_sample.clear()
+            self.angle_last_rx = None
+            self.angle_ready = False
+            self.mpu_cal_state = 0
+            self._last_mpu_cal_key = None
+            self.wheel_data.clear()
             self.active_test_name = None
             self.test_stream_running = False
             self.onebox_start_pending = False
             self.reader.motion_lease.clear()
             self.onebox_capable = False
             self.mpu_boot_ok = True
+            self.cal_review = self.cal_visible = False
+            self.cal_phase = self.cal_stage = "IDLE"
+            self.cal_rows.clear()
+            self.cal_thresholds.clear()
+            self.data_filter_combo.configure(state="readonly")
+            self.data_filter.set("All")
+            self.left_log_frame.configure(text="Continuous data — sensor samples")
         self._update_test_controls()
 
     def send_menu(self, command: bytes):
@@ -508,17 +1019,55 @@ class Dashboard:
             self.reader.motion_lease.clear()
         if not self.menu_ready or not self.reader.send_menu(command):
             self.status.set("SPP menu unavailable: wait for SPP CONNECTED")
+            return False
+        return True
 
     def send_test_control(self, command: bytes):
         # MCU acknowledgement is authoritative. For one-box, an in-flight
         # Start disables repeat Start clicks and still permits Stop.
-        if not self.menu_ready or not self.active_test_name:
+        if not self.menu_ready or self.active_test_name in (None, "PID", "MPU PID", "Calibration"):
             self.status.set("Select Log Receive, IR/MPU or 1 Box Forward before Start/Stop.")
             return
-        if self.active_test_name == "1 Box Forward" and not self.onebox_capable:
+        if self.active_test_name in ("Double Wall Forward","Double Wall Calibration"):
+            if command==b"G":
+                if self.dw_ack is None or self.dw_values()!=self.dw_ack or self.dw_pending or self.test_stream_running or self.onebox_start_pending:return
+                self.reader.motion_lease.set()
+            if self.reader.send_menu(command):
+                if command==b"G":self.onebox_start_pending=True
+                self._update_test_controls()
+            else:self.reader.motion_lease.clear()
+            return
+        if self.active_test_name in ("Front Align Calibrate","Front Align Saved"):
+            if command==b"G":
+                if self.fa_ack is None or self.fa_values()!=self.fa_ack or self.fa_pending or self.test_stream_running or self.onebox_start_pending:return
+                if self.active_test_name=="Front Align Saved" and not self.fa_saved:return
+                self.reader.motion_lease.set()
+            elif command==b"P":
+                self.reader.motion_lease.clear()
+            if self.reader.send_menu(command):
+                if command==b"G":self.onebox_start_pending=True
+                self._update_test_controls()
+            else:self.reader.motion_lease.clear()
+            return
+        if (self.active_test_name or "").startswith("Motion Turn "):
+            if command == b"G":
+                if self.ta_ack is None or self.ta_values() != self.ta_ack or self.ta_pending or self.test_stream_running or self.onebox_start_pending:
+                    return
+                self.reader.motion_lease.set()
+            elif command == b"P":
+                self.reader.motion_lease.clear()
+            if self.reader.send_menu(command):
+                if command == b"G": self.onebox_start_pending = True
+                self._update_test_controls()
+            else:
+                self.reader.motion_lease.clear()
+            return
+        if command==b"G" and self.active_test_name in ("Multi Box Forward + MPU","Multi Box Forward - Encoder Only"):
+            if self.multi_pending or self.multi_ack is None or self.multi_cells.get()!=str(self.multi_ack) or self.multi_speed.get()!=str(self.multi_speed_ack) or self.test_stream_running: return
+        if (self.active_test_name in ("1 Box Forward","1 Box Forward + MPU","MPU Heading Hold","Multi Box Forward + MPU","Multi Box Forward - Encoder Only") or (self.active_test_name or "").startswith("Pivot ")) and not self.onebox_capable:
             self.status.set("1 Box Forward requires updated unified mode_menu_96m.")
             return
-        if self.active_test_name == "1 Box Forward":
+        if (self.active_test_name in ("1 Box Forward","1 Box Forward + MPU","MPU Heading Hold","Multi Box Forward + MPU","Multi Box Forward - Encoder Only") or (self.active_test_name or "").startswith("Pivot ")):
             if command == b"G":
                 self.reader.motion_lease.set()
             elif command == b"P":
@@ -527,7 +1076,7 @@ class Dashboard:
             self.reader.motion_lease.clear()
             self.onebox_start_pending = False
             self.status.set("Could not send test Start/Stop; check the SPP connection.")
-        elif self.active_test_name == "1 Box Forward":
+        elif (self.active_test_name in ("1 Box Forward","1 Box Forward + MPU","MPU Heading Hold","Multi Box Forward + MPU","Multi Box Forward - Encoder Only") or (self.active_test_name or "").startswith("Pivot ")):
             self.onebox_start_pending = command == b"G"
             self._update_test_controls()
 
@@ -540,6 +1089,23 @@ class Dashboard:
             return
         if not self.reader.send_menu(command):
             self.status.set("Could not send sensor reset over SPP.")
+
+    def send_mpu_calib(self):
+        if (not self.menu_ready or not self.mpu_boot_ok or
+                self.test_stream_running or self.onebox_start_pending or
+                self.active_test_name == "Calibration"):
+            self.status.set("Stop current test before recalibrating MPU.")
+            return
+        if not self.reader.send_menu(b"C"):
+            self.status.set("Could not send MPU recalibrate command over SPP.")
+            return
+        self.angle_ready = False
+        self.mpu_cal_state = 1
+        self._last_mpu_cal_key = None
+        self.angle_sample.clear()
+        self.angle_last_rx = None
+        self.status.set("MPU recalibration started — keep robot completely still (~9 s)...")
+        self._draw_angle_panel()
 
     def reconnect(self):
         # User-initiated RF/COM cycling. Do not flap COM automatically when
@@ -635,7 +1201,9 @@ class Dashboard:
                 self.active_data_stream = stream
                 self._data_header(stream)
         else:
-            if self.filter_text.get().lower() not in line.lower():
+            # Menu navigation and discrete CAL events only; sensor samples
+            # stay in the left terminal. Snapshots are display-only.
+            if line.startswith("DW,MENU,") or not is_menu_navigation_line(line):
                 return
             widget = self.status_text
         tag = "error" if "FAIL" in line or "ERROR" in line else "normal"
@@ -643,6 +1211,13 @@ class Dashboard:
         display = (",".join(sensor_record[2]) if sensor_record
                    else csv_row_text(data_to_csv_row(line)) if category == "data"
                    else "[%s] %s" % (ts, line))
+        if category != "data" and line.startswith("DW,CAL_STAGE,COMPLETE,"):
+            display = f"[{ts}] L0/R0 calibration complete. Motors locked; clear hands."
+        elif category != "data" and line.startswith("DW,COUNTDOWN,"):
+            try:
+                sec=int(dict(x.split("=",1) for x in line.split(",")[2:])["seconds"])
+                display=f"[{ts}] Automatic start in {sec} s..."
+            except (ValueError,KeyError):pass
         widget.insert("end", display + "\n", tag)
         if int(widget.index("end-1c").split(".")[0]) > MAX_TERMINAL_LINES:
             widget.delete("1.0", "251.0")
@@ -650,6 +1225,163 @@ class Dashboard:
         widget.configure(state="disabled")
 
     def handle_line(self, line: str):
+        if line.startswith("Menu snapshot: ") and self.quick_target:
+            try:
+                parts = [p.strip() for p in line[len("Menu snapshot: "):].split("|")]
+                snap_page = parts[0]
+                kv = dict(p.split("=", 1) for p in parts[1:] if "=" in p)
+                self._step_quick_nav(snap_page, kv.get("focus", "None"), kv.get("selected", "None"))
+            except (ValueError, KeyError, IndexError):
+                self.quick_target = None
+        if line.startswith("DW,MENU,"):
+            try:
+                fields = dict(x.split("=", 1) for x in line.split(",")[2:])
+                page, focus, active = (int(fields[k]) for k in ("page", "focus", "active"))
+                stream = fields.get("stream", "0") == "1"
+                choices = {5: ("IR Log", "Double Wall", "Front Align", "Back"),
+                           6: ("Calibrate + Run", "Back"),
+                           8: ("Calibrate + Run", "Run Saved", "Back")}
+                names = choices.get(page, ())
+                label = names[focus] if 0 <= focus < len(names) else "choose option"
+                self.reader.motion_lease.clear()
+                self.onebox_start_pending = False
+                self.test_stream_running = page == 5 and active == 0 and stream
+                self.dw_ack=None;self.dw_pending=False;self.dw_valid=False
+                self.fa_ack=None;self.fa_pending=False;self.fa_saved=False
+                self.active_test_name = (
+                    "IR Test" if page==5 and active==0 else
+                    "Double Wall Forward" if page==6 and active==0 else
+                    "Front Align Calibrate" if page==8 and active==0 else
+                    "Front Align Saved" if page==8 and active==1 else None
+                )
+                self._update_test_controls()
+                self.status.set(("IR Test" if page == 5 else "Double Wall" if page == 6 else "Front Align" if page == 8 else "System Test") + ": " + label)
+            except (ValueError, KeyError):
+                self.status.set("Invalid DW menu reply")
+        if line.startswith("DW,VALUES,") and self.active_test_name in ("Double Wall Forward","Double Wall Calibration"):
+            try:
+                d=dict(x.split("=",1) for x in line.split(",")[2:])
+                v=tuple(int(d[k]) for k in ("kp100","ki100","kd100","cap","speed_pps","cells"))+(int(d.get("rounds","1")),int(d.get("kg100","150")),int(d.get("front_align","1")))
+                self.dw_ack=v;self.dw_valid=d["valid"]=="1";self.dw_pending=False;self.dw_updating=True
+                for i,x in enumerate(v[:8]):self.dw_vars[i].set(str(x/100 if (i<3 or i==7) else x))
+                self.dw_front_align.set(v[8]==1)
+                self.dw_updating=False;self.dw_note.set("Start: centered WALL calibration, then automatic drive. Clear hands.");self._update_test_controls()
+            except (ValueError,KeyError):self.dw_updating=False;self.dw_ack=None;self.dw_note.set("Firmware requires matching Speed PPS protocol");self._update_test_controls()
+        elif line.startswith("DW,CAL_STAGE,COMPLETE,"):
+            self.dw_note.set("L0/R0 calibration complete — clear hands; automatic start")
+        elif line.startswith("DW,COUNTDOWN,"):
+            try:
+                seconds=int(dict(x.split("=",1) for x in line.split(",")[2:])["seconds"])
+                self.dw_note.set(f"Calibration complete — starting in {seconds} s")
+            except (ValueError,KeyError):pass
+        elif line.startswith("DW,GUARD_WAIT,"):
+            self.dw_note.set("Waiting for fresh IR / at least one stable wall; motors locked")
+        elif line.startswith(("DW,GUARD,","DW,CAL_STAGE,","DW,FA_BEGIN,","DW,FA_END,")):
+            self.dw_note.set(line)
+        elif line.startswith(("DW,START,","DW,CAL_START,")):
+            self.onebox_start_pending=False;self.test_stream_running=True;self.wheel_data.clear();self.clear_data();self.dw_note.set("Running Double Wall corridor + front align" if line.startswith("DW,START,") else "Calibrating L0/R0 — keep centered and clear hands");self._update_test_controls()
+        elif line.startswith("DW,CAL_RESULT,") and "valid=1" in line and "auto_run=1" in line:
+            self.dw_valid=True;self.dw_note.set("L0/R0 calibration complete — waiting for countdown; clear hands")
+            self.test_stream_running=True;self.onebox_start_pending=False;self._update_test_controls()
+        elif line.startswith(("DW,RESULT,","DW,CAL_RESULT,","DW,REJECT,")):
+            self.reader.motion_lease.clear();self.onebox_start_pending=False;self.test_stream_running=False;self.dw_pending=False
+            if line.startswith("DW,CAL_RESULT,"):self.dw_valid="valid=1" in line
+            self.dw_note.set(line);self._update_test_controls()
+        elif line.startswith("FA,VALUES,") and self.active_test_name in ("Front Align Calibrate","Front Align Saved"):
+            try:
+                d=dict(x.split("=",1) for x in line.split(",")[2:])
+                v=tuple(int(d[k]) for k in ("kp_d100","ki_d100","kd_d100","kp_y100","kd_y100","kg100","max_pps","max_pwm","hold"))
+                self.fa_ack=v;self.fa_saved=d.get("saved")=="1";self.fa_pending=False;self.fa_updating=True
+                for i,x in enumerate(v[:8]):self.fa_vars[i].set(str(x/100 if i<6 else x))
+                self.fa_hold.set(v[8]==1)
+                self.fa_updating=False
+                ref_msg=f"Flash ref L90={d.get('l90_ref','0')}, R90={d.get('r90_ref','0')}" if self.fa_saved else "Chưa calib Flash — hãy chạy Calibrate + Run ở tâm ô"
+                self.fa_note.set(ref_msg);self._update_test_controls()
+            except (ValueError,KeyError):
+                self.fa_updating=False;self.fa_ack=None;self.fa_note.set("FA protocol mismatch");self._update_test_controls()
+        elif line.startswith("FA,CAL_STAGE,COMPLETE,"):
+            self.fa_saved=True;self.fa_note.set("L90/R90 đã lưu Flash — thả tay, tự đếm ngược chạy...")
+        elif line.startswith("FA,COUNTDOWN,"):
+            try:
+                seconds=int(dict(x.split("=",1) for x in line.split(",")[2:])["seconds"])
+                self.fa_note.set(f"Chuẩn bị căn tường trước sau {seconds} s (mô-tơ khóa)")
+            except (ValueError,KeyError):pass
+        elif line.startswith(("FA,GUARD_WAIT,","FA,GUARD,","FA,CAL_SAVED,","FA,LOAD_FLASH,")):
+            if line.startswith("FA,CAL_SAVED,"):self.fa_saved=True
+            self.fa_note.set(line)
+        elif line.startswith(("FA,START,","FA,CAL_START,")):
+            self.onebox_start_pending=False;self.test_stream_running=True;self.wheel_data.clear();self.clear_data()
+            self.fa_note.set("Đang căn tường trước L90/R90..." if line.startswith("FA,START,") else "Đang calib L90/R90 tại tâm ô (150 mẫu)...")
+            self._update_test_controls()
+        elif line.startswith("FA,CAL_RESULT,") and "valid=1" in line:
+            self.fa_note.set("Calib L90/R90 hợp lệ — đang lưu Flash & đếm ngược")
+            self.test_stream_running=True;self.onebox_start_pending=False;self._update_test_controls()
+        elif line.startswith(("FA,RESULT,","FA,CAL_RESULT,","FA,CAL_SAVE_FAIL,","FA,REJECT,")):
+            self.reader.motion_lease.clear();self.onebox_start_pending=False;self.test_stream_running=False;self.fa_pending=False
+            self.fa_note.set(line);self._update_test_controls()
+        elif line.startswith("TURN,MENU,"):
+            try:
+                fields=dict(x.split("=",1) for x in line.split(",")[2:])
+                page,focus,active=(int(fields[k]) for k in ("page","focus","active"))
+                names=("SS90E","SS90F","SS180","SD45","DS45","SD135","DS135","DD90","Back")
+                label=names[focus] if 0<=focus<len(names) else "choose arc"
+                self.reader.motion_lease.clear();self.onebox_start_pending=False;self.test_stream_running=False
+                self.ta_ack=None;self.ta_pending=False
+                self.active_test_name=(f"Motion Turn {names[active]}" if page==9 and 0<=active<8 else None)
+                if 0<=active<8:self.ta_kind_idx=active
+                self._update_test_controls()
+                self.status.set(("Motion Turn" if page==9 else "System Test")+": "+label)
+            except (ValueError,KeyError):
+                self.status.set("Invalid TURN menu reply")
+        elif line.startswith("TURN,VALUES,") and (self.active_test_name or "").startswith("Motion Turn "):
+            try:
+                d=dict(x.split("=",1) for x in line.split(",")[2:])
+                kind=int(d["kind"]);dir_bit=1 if int(d["dir"])>0 else 0
+                v=(kind,dir_bit,int(d["speed10"]),int(d["max_w10"]),int(d["alpha"]),int(d["entry10"]),int(d["exit10"]),
+                   int(d["akp100"]),int(d["gkp100"]),int(d["hkp100"]),int(d["max_pwm"]))
+                self.ta_kind_idx=kind;self.ta_ack=v;self.ta_pending=False;self.ta_updating=True
+                disp=(f"{v[2]/10:.1f}",f"{v[3]/10:.1f}",str(v[4]),f"{v[5]/10:.1f}",f"{v[6]/10:.1f}",
+                      f"{v[7]/100:.2f}",f"{v[8]/100:.2f}",f"{v[9]/100:.2f}",str(v[10]))
+                for var,val in zip(self.ta_vars,disp):var.set(val)
+                want_dir=self._ta_pending_dir_sync
+                self._ta_pending_dir_sync=None
+                if want_dir is not None and want_dir!=dir_bit:
+                    self.ta_dir_left.set(want_dir==1);self._sync_ta_dir_labels();self.ta_updating=False
+                    self.apply_ta()
+                else:
+                    self.ta_dir_left.set(dir_bit==1);self._sync_ta_dir_labels();self.ta_updating=False
+                    dir_txt="Left (+1)" if dir_bit else "Right (-1)"
+                    self.ta_note.set(f"{d.get('name','Arc')} | {dir_txt} — nhấn Start để chạy")
+                    self._update_test_controls()
+            except (ValueError,KeyError):
+                self.ta_updating=False;self.ta_ack=None;self.ta_note.set("TURN protocol mismatch");self._update_test_controls()
+        elif line.startswith("TURN,START,"):
+            self.onebox_start_pending=False;self.test_stream_running=True;self.wheel_data.clear();self.wheel_dirty=True;self.clear_data()
+            self.ta_note.set("Đang chạy "+line.partition("TURN,START,")[2]);self._update_test_controls()
+        elif line.startswith(("TURN,RESULT,","TURN,REJECT,")):
+            self.reader.motion_lease.clear();self.onebox_start_pending=False;self.test_stream_running=False;self.ta_pending=False
+            self.ta_note.set(line)
+            saved=self.dual_log.last_saved_path
+            self.status.set(line+(f" | CSV: {saved}" if saved else ""))
+            self._update_test_controls()
+        self._sensor_receive(line)
+        if line.startswith(("DW_IR,","FA_IR,")): return
+        if line.startswith("ENC_LIVE,"):
+            return  # dashboard only, never terminal or CSV
+        # Unlogged post-calibration dashboard frame. Ignore when another
+        # mode owns the screen; never append to a finished calibration CSV.
+        if line.startswith("CAL_LIVE,"):
+            if self.active_test_name == "Calibration" and self.cal_visible:
+                try:
+                    fields=dict(part.split("=",1) for part in line.split(",")[1:] if "=" in part)
+                    values=tuple(int(fields[k]) for k in ("L0","L45","L90","R0","R45","R90"))
+                    if all(0<=v<=4095 for v in values):
+                        self.cal_live=values
+                        self.cal_live_valid=fields.get("valid")=="1"
+                        self.cal_monitoring=True
+                except (KeyError,ValueError):
+                    self.cal_live_valid=False
+            return
         # Retried '?' probes can produce multiple acknowledgements if the
         # firmware was briefly busy. Keep only the first status log entry.
         if line.strip() == "SPP CONNECTED" and self.menu_ready:
@@ -661,12 +1393,28 @@ class Dashboard:
         category = classify_spp_line(line)
         # An Encoder frame is displayable only while Log Receive was
         # explicitly selected. Ignore any queued frames from old tests.
+        if category == "data" and line.startswith("CAL_IR,"):
+            # Reject old three-placement CAL_IR,valid=... packets rather than
+            # silently displaying them as a 360-degree capture.
+            if sensor_test_csv(line,host_time=host_time) is None:
+                self.cal_protocol_error=True
+                self.cal_note.set("PROTOCOL ERROR: expected CAL_IR,stage=0|1,ms=...,L0=...,...")
+                self.status.set("CAL_IR protocol mismatch: check stationary wall-open firmware.")
+                self.reader.motion_lease.clear()
+                return
+            if self.active_test_name != "Calibration" or self.cal_phase not in ("WALL", "OPEN"):
+                return
+        if category == "data" and line.startswith("PIVOT_CSV,") and (not (self.active_test_name or "").startswith("Pivot ") or not self.test_stream_running):
+            return
+        if category == "data" and line.startswith("MPU,") and (
+                self.active_test_name != "MPU Test" or not self.test_stream_running):
+            return
         if category == "data" and line.startswith("ENC,") and (
                 self.active_test_name != "Encoder Test" or
                 not self.test_stream_running):
             return
         if category == "data" and line.startswith("ONEBOX_CSV,") and (
-                self.active_test_name != "1 Box Forward" or
+                self.active_test_name not in ("1 Box Forward","1 Box Forward + MPU","MPU Heading Hold","Multi Box Forward + MPU","Multi Box Forward - Encoder Only") or
                 not self.test_stream_running):
             return
         if not self._replaying and not self._logging_disabled:
@@ -681,17 +1429,247 @@ class Dashboard:
                 self._logging_disabled = True
                 self.status.set("Auto-save failed: %s (reconnect to retry)" % exc)
         # Encoder parent is navigation only; never turn on logging here.
+        if line == "Selected mode 1: Calibration":
+            self.active_test_name="Calibration"
+            self.cal_visible=True
+            self.cal_review=False
+            self.cal_rows.clear()
+            self.cal_thresholds.clear()
+            self.cal_wall_state=[False]*6
+            self.cal_monitoring=False
+            self.cal_live_valid=False
+            self.cal_phase="SELECTED"
+            self.cal_protocol_error=False
+            self.cal_note.set("MODE 1 SELECTED — chờ CAL,START từ STM32")
+            self.left_log_frame.configure(text="Mode 1 — CAL_IR / t_ms + 6 IR channels")
+            self.data_filter.set("CAL_IR")
+            self.data_filter_combo.configure(state="disabled")
+            self.test_stream_running=False
+            self._clear_log(self.data_text)
+            self.active_data_stream=None
+            self._update_test_controls()
+        elif line.startswith("CAL,START,mode=1,stages=2"):
+            self.cal_phase="WALL"
+            self.cal_stage="WALL"
+            self.cal_protocol_error=False
+            self.active_test_name="Calibration"
+            self.cal_visible=True
+            self.cal_review=False
+            self.cal_rows.clear()
+            self.cal_thresholds.clear()
+            self.cal_wall_state=[False]*6
+            self.cal_monitoring=False
+            self.cal_live=(0,)*6
+            self.cal_live_valid=False
+            self.data_filter.set("CAL_IR")
+            self.data_filter_combo.configure(state="disabled")
+            self._clear_log(self.data_text)
+            self.active_data_stream=None
+            self.left_log_frame.configure(text="Mode 1 — wall/open CAL_IR / t_ms, stage + 6 IR channels")
+            self.cal_note.set("WALL CAPTURE — đặt xe đứng yên, tường trước + trái + phải, không có tường phía sau.")
+            self.test_stream_running=True
+            self.reader.motion_lease.clear()
+            self._update_test_controls()
+        elif line.startswith("CAL,START,"):
+            self.cal_protocol_error=True
+            self.cal_phase="MISMATCH"
+            self.cal_note.set("PROTOCOL MISMATCH — cần firmware stationary wall/open calibration")
+            self.status.set("CAL START protocol mismatch: expected mode=1,stages=2.")
+            self.reader.motion_lease.clear()
+        elif line.startswith("CAL,STAGE,WALL,"):
+            self.cal_phase=self.cal_stage="WALL"
+            self.cal_note.set("WALL CAPTURE — giữ xe đứng yên trong bố trí 3 mặt tường (trước/trái/phải), phía sau mở.")
+        elif line.startswith("CAL,STAGE,OPEN,"):
+            self.cal_phase=self.cal_stage="OPEN"
+            self.cal_note.set("OPEN CAPTURE — đặt xe ở vùng trống, không có tường xung quanh; giữ xe đứng yên.")
+        elif line.startswith("CAL,STAGE_DONE,stage=WALL"):
+            self.cal_note.set("Đã thu đủ mẫu WALL. Di chuyển xe sang vùng trống ngay.")
+        elif line.startswith("CAL,WAIT,stage=OPEN"):
+            self.cal_phase="WAIT_OPEN"
+            self.cal_stage="WAIT_OPEN"
+            self.cal_note.set("WALL DONE — di chuyển xe ra vùng trống trong 4 giây. OPEN tự bắt đầu.")
+            self._update_test_controls()
+        elif line.startswith("CAL,COUNTDOWN,seconds="):
+            if self.cal_phase == "WAIT_OPEN":
+                self.cal_note.set("Di chuyển xe ra vùng trống — còn " + line.rsplit("=", 1)[1] + " giây.")
+        elif line.startswith("CAL,STAGE_DONE,stage=OPEN"):
+            self.cal_note.set("Đã thu đủ mẫu OPEN. STM32 đang tính ngưỡng WALL_ON / WALL_OFF cho 6 mắt.")
+        elif line.startswith("CAL,STAGE,"):
+            self.cal_protocol_error=True
+            self.cal_phase="MISMATCH"
+            self.cal_note.set("UNKNOWN CALIBRATION STAGE — kiểm tra firmware.")
+            self.reader.motion_lease.clear()
+        elif line.startswith("CAL,THRESH,"):
+            try:
+                f=dict(item.split("=",1) for item in line.split(",")[2:] if "=" in item)
+                i=int(f["index"])
+                if 0<=i<6:
+                    self.cal_thresholds[i]=(int(f["off"]),int(f["on"]))
+                if len(self.cal_thresholds)==6 and self.dual_log.last_saved_path:
+                    from ir_calibration_report import write_ir_report
+                    report=write_ir_report(self.dual_log.last_saved_path,self.cal_thresholds)
+                    self.status.set("Calibration plots and summary: "+str(report))
+            except (KeyError,ValueError,OSError) as exc:
+                self.status.set("Calibration report error: "+str(exc))
+        elif line.startswith("CAL,REVIEW,"):
+            self.reader.motion_lease.clear()
+            self.test_stream_running=False
+            self.cal_monitoring=True
+            self.cal_review="quality=CANDIDATE_ONLY" in line
+            self.cal_phase="REVIEW"
+            self.cal_stage="REVIEW"
+            self.cal_note.set("REVIEW — STM32 tự lưu nếu đạt. " + line)
+            # Firmware emits all six CAL,THRESH frames before REVIEW. The
+            # logger closes the completed two-stage CSV on REVIEW, so write
+            # the report here when last_saved_path becomes available.
+            if len(self.cal_thresholds)==6 and self.dual_log.last_saved_path:
+                try:
+                    from ir_calibration_report import write_ir_report
+                    report=write_ir_report(self.dual_log.last_saved_path,self.cal_thresholds)
+                    self.status.set("Wall/open calibration report: "+str(report))
+                except (ValueError,OSError) as exc:
+                    self.status.set("Calibration report error: "+str(exc))
+            self._update_test_controls()
+        elif line.startswith("CAL,WAIT_SAVE,"):
+            self.cal_note.set("Firmware cũ: cần cập nhật firmware tự động lưu.")
+        elif line == "CAL,EXIT":
+            self.cal_visible=False
+            self.cal_review=False
+            self.cal_monitoring=False
+            self.cal_phase=self.cal_stage="IDLE"
+            self.active_test_name=None
+            self.data_filter_combo.configure(state="readonly")
+            self.data_filter.set("All")
+            self.left_log_frame.configure(text="Continuous data — sensor samples")
+            self._update_test_controls()
+        elif line.startswith("CAL,RESTART_ACCEPTED"):
+            self.cal_note.set("RESTART ACCEPTED — chuẩn bị phiên Calibration mới")
+            self.cal_again_btn.configure(state="disabled")
+        elif line.startswith("CAL,RESTART_REJECTED"):
+            self.cal_note.set("RESTART REJECTED — " + line.partition(",")[2])
+            self._update_test_controls()
+        elif line.startswith("CAL,END,"):
+            self.reader.motion_lease.clear()
+            self.test_stream_running=False
+            self.cal_phase="END"
+            self.cal_stage="END"
+            self.cal_monitoring=True
+            self.cal_review=False
+            self.cal_note.set("END — "+line.partition("CAL,END,")[2]+" · IR LIVE")
+            self._update_test_controls()
+        elif line.startswith(("CAL,FAULT,","CAL,SAVED,","CAL,SAVE_REJECT,")):
+            self.reader.motion_lease.clear()
+            self.test_stream_running=False
+            self.cal_monitoring=True
+            if line.startswith(("CAL,FAULT,","CAL,SAVED,")):self.cal_review=False
+            self.cal_note.set(line)
+            self._update_test_controls()
+        if line.startswith("CAL_IR,") and self.active_test_name=="Calibration":
+            rec=sensor_test_csv(line,host_time=host_time)
+            if rec:
+                self.cal_rows.append(tuple(map(int,rec[2])))
+                self.cal_live=tuple(map(int,rec[2][2:]))
+                self.cal_live_valid=True
+        if line.startswith("Selected mode ") and not line.startswith("Selected mode 1:"):
+            self.left_log_frame.configure(text="Continuous data — sensor samples")
+            self.data_filter_combo.configure(state="readonly")
+            self.data_filter.set("All")
+            self.cal_visible=False
+            self.cal_review=False
+            self.cal_monitoring=False
+            self.cal_phase="IDLE"
+            if self.active_test_name=="Calibration":
+                self.active_test_name=None
+                self._update_test_controls()
         is_encoder_log = line == "Selected encoder option 1: Log Receive"
-        is_onebox = line.startswith("Selected encoder option 2: 1 Box Forward")
+        is_heading = line.startswith("Selected encoder option 9: 1 Box Forward + MPU")
+        is_multi=line.startswith("Selected encoder option 3: Multi Box Forward")
+        is_onebox = is_multi or is_heading or line.startswith("Selected encoder option 2: 1 Box Forward")
         is_ir_or_mpu = (line.startswith("Selected test ") and
                          line.split(": ", 1)[-1].strip() in
                          ("IR Test", "MPU Test", "All Sensors Test"))
-        if is_encoder_log or is_onebox or is_ir_or_mpu:
+        is_pivot = line.startswith("Selected mpu option ") and (line.partition(": ")[2].startswith("Pivot ") or line.partition(": ")[2]=="MPU Heading Hold")
+        if is_pivot:
+            self.angle_preview=False
+            self.wheel_preview=False
+            self.active_test_name=line.partition(": ")[2]
+            self.test_stream_running=False
+            self.onebox_start_pending=False
+            self.reader.motion_lease.clear()
+            self.angle_ready=False
+            self.data_filter.set("All")
+            self.clear_data()
+            self._update_test_controls()
+        elif line in ("Selected encoder option 8: PID","Selected mpu option 6: MPU PID Tuning"):
+            self.angle_preview = False
+            self.wheel_preview = False
+            self.active_test_name = "MPU PID" if line.startswith("Selected mpu") else "PID"
+            self.test_stream_running = False
+            self.onebox_start_pending = False
+            self.reader.motion_lease.clear()
+            self.pid_ready = self.pid_pending = False
+            self.pid_note.set("Chờ đọc hệ số đang lưu trong RAM...")
+            self._update_test_controls()
+        elif line.startswith("MULTI,VALUES,") and self.active_test_name in ("Multi Box Forward + MPU","Multi Box Forward - Encoder Only"):
+            try:
+                f=dict(x.split("=",1) for x in line.split(",")[2:]);n=int(f["cells"]);cruise=int(f["cruise"])
+                if not 1<=n<=15 or int(f["target"])!=n*2414: raise ValueError
+                self.multi_ack=n;self.multi_speed_ack=int(f.get("speed",100));self.multi_pending=False;self.multi_cruise=cruise;self.multi_cells.set(str(n));self.multi_speed.set(str(self.multi_speed_ack))
+                self.multi_info.set(f"ACK: {n*165} mm | {n*2414} counts | {cruise} PPS")
+                self.multi_progress.set(f"0 / {n} cells");self.multi_progress_value.set(0)
+            except (ValueError,KeyError): self.multi_ack=None;self.multi_pending=False
+            self._update_test_controls()
+        elif line.startswith("MULTI,REJECT,"):
+            self.multi_pending=False;self.multi_ack=None;self.multi_info.set(line);self._update_test_controls()
+        elif line.startswith(("MOTION,VALUES,","MOTION,APPLIED,")) and self.active_test_name in ("PID","MPU PID"):
+            try:
+                vals=list(map(int,line.split(",")[2:]))
+                if len(vals) not in (8,10): raise ValueError
+                for i,(var,v) in enumerate(zip(self.motion_values,vals)):
+                    var.set(str(v/100 if i in (4,6,7,8,9) else v))
+                self.motion_ready=True
+                self.motion_pending=False
+                self.motion_note.set("RAM values acknowledged by STM32")
+                self._update_test_controls()
+            except ValueError:
+                self.motion_note.set("Invalid MOTION reply")
+        elif line.startswith("MOTION,REJECT,"):
+            self.motion_pending=False
+            self.motion_note.set("STM32 rejected motion tuning")
+            self._update_test_controls()
+        elif line.startswith(("PID,VALUES,", "PID,APPLIED,")) and self.active_test_name == "PID":
+            try:
+                fields = line.split(",")
+                vals = [int(x) for x in fields[2:]]
+                if len(vals) != 6 or any(not 0 <= v <= m for v, m in zip(vals, (10000,20000,1000)*2)):
+                    raise ValueError
+                for var, value in zip(self.pid_values, vals):
+                    var.set(f"{value / 10000:.4f}")
+                self.pid_ready = True
+                self.pid_pending = False
+                self.pid_note.set("Đã áp dụng vào RAM STM32" if fields[1] == "APPLIED" else "Đã đọc PID từ RAM STM32")
+                self._update_test_controls()
+            except ValueError:
+                self.pid_note.set("Bản tin PID không hợp lệ.")
+        elif line.startswith("PID,REJECT,") and self.active_test_name == "PID":
+            self.pid_pending = False
+            self.pid_note.set("STM32 từ chối PID: kiểm tra mode, giới hạn hoặc trạng thái motor.")
+            self._update_test_controls()
+        elif is_encoder_log or is_onebox or is_ir_or_mpu:
+            if is_multi: self.multi_ack=None;self.multi_pending=False;self.multi_info.set("Waiting for STM32 settings")
+            self.angle_preview = False
+            self.angle_sample.clear()
+            self.angle_last_rx = None
+            self.angle_ready = False
+            self.mpu_cal_state = 0
+            self.wheel_preview = False
+            self.wheel_data.clear()
+            self.wheel_dirty = True
             self.active_test_name = ("Encoder Test" if is_encoder_log else
-                                     "1 Box Forward" if is_onebox else
+                                     (("Multi Box Forward - Encoder Only" if "Encoder Only" in line else "Multi Box Forward + MPU") if is_multi else "1 Box Forward + MPU" if is_heading else "1 Box Forward") if is_onebox else
                                      line.split(": ", 1)[-1].strip())
             # Log Receive and 1 Box Forward arm IDLE: no data/motion yet.
-            self.test_stream_running = not (is_encoder_log or is_onebox)
+            self.test_stream_running = not (is_encoder_log or is_onebox or self.active_test_name == "MPU Test")
             self.onebox_start_pending = False
             self.reader.motion_lease.clear()
             self.data_filter.set("All")
@@ -701,7 +1679,9 @@ class Dashboard:
             self.series.clear()
             self.plot_dirty = True
             self._update_test_controls()
-        elif (line.startswith("Encoder Test") or
+        elif (line.startswith("MPU Test:") or line.startswith("MPU Test option ") or
+              line.startswith("Motion Turn:") or line.startswith("Motion Turn option ") or
+              line.startswith("Encoder Test") or
               line.startswith("Selected encoder option ") or
               line.startswith("Selected test 2: Encoder Test") or
               line.startswith("System Test ") or
@@ -709,6 +1689,8 @@ class Dashboard:
             # Browsing or selecting a movement placeholder stops Encoder
             # streaming. Neither status messages nor motion placeholders
             # send any motor commands or create a CSV.
+            self.angle_preview = False
+            self.wheel_preview = False
             self.active_test_name = None
             self.test_stream_running = False
             self.onebox_start_pending = False
@@ -727,32 +1709,53 @@ class Dashboard:
             self.reader.motion_lease.clear()
             self._update_test_controls()
             self.status.set("Legacy motor-locked firmware detected; update unified mode_menu_96m.")
-        elif line.startswith("ONEBOX,START,"):
-            if self.active_test_name == "1 Box Forward":
+        elif line.startswith(("ONEBOX,START,","PIVOT,START,")):
+            if (self.active_test_name in ("1 Box Forward","1 Box Forward + MPU","MPU Heading Hold","Multi Box Forward + MPU","Multi Box Forward - Encoder Only") or (self.active_test_name or "").startswith("Pivot ")):
+                self.wheel_data.clear()
+                self.wheel_dirty = True
+                self.clear_data()
                 self.onebox_start_pending = False
                 self.test_stream_running = True
                 self.reader.motion_lease.set()
                 self._update_test_controls()
-                self.status.set("1 Box Forward running (one-shot, max 20% PWM).")
-        elif line.startswith(("ONEBOX,RESULT,", "ONEBOX,REJECT,")):
+                self.status.set(self.active_test_name + " running (profile + synchronization, max 20% PWM).")
+        elif line.startswith(("ONEBOX,BUSY,","PIVOT,BUSY,")):
+            self.onebox_start_pending=False
+            self._update_test_controls()
+            self.status.set(line)
+        elif line.startswith(("ONEBOX,RESULT,", "ONEBOX,REJECT,", "PIVOT,RESULT,", "PIVOT,REJECT,")) and not (self.active_test_name == "Calibration" and line.startswith(("PIVOT,RESULT,", "PIVOT,REJECT,"))):
             self.reader.motion_lease.clear()
             self.onebox_start_pending = False
-            # Driver is fail-locked on severe faults until STM32 reset.
-            if line.startswith("ONEBOX,RESULT,") and not (
-                    "reason=DONE" in line or "reason=STOP" in line):
-                self.onebox_capable = False
-            if self.active_test_name == "1 Box Forward":
+            # A result ends the run, not the firmware's motion capability.
+            # Explicit Start is always checked by STM32, including driver watchdog.
+            if (self.active_test_name in ("1 Box Forward","1 Box Forward + MPU","MPU Heading Hold","Multi Box Forward + MPU","Multi Box Forward - Encoder Only") or (self.active_test_name or "").startswith("Pivot ")):
                 self.test_stream_running = False
                 self._update_test_controls()
             saved = self.dual_log.last_saved_path
+            if line.startswith("ONEBOX,RESULT,") and (self.active_test_name in ("1 Box Forward","1 Box Forward + MPU","MPU Heading Hold","Multi Box Forward + MPU","Multi Box Forward - Encoder Only") or (self.active_test_name or "").startswith("Pivot ")):
+                metrics = summarize_wheels(self.wheel_data.rows, 200)
+                self._append("WHEEL METRICS (applied PWM, sampled): " + str(metrics), ts, "status")
+                if saved and saved.parent.name.startswith("mode 7 - encoder test - 1 box forward"):
+                    try:
+                        save_wheel_summary(saved, metrics, line)
+                    except OSError as exc:
+                        self._append("METRICS SAVE ERROR: " + str(exc), ts, "status")
             note = (" | CSV: " + str(saved)
                     if line.startswith("ONEBOX,RESULT,") and saved and
-                    saved.parent.name == "mode 7 - encoder test - 1 box forward"
+                    saved.parent.name.startswith("mode 7 - encoder test - 1 box forward")
                     else "")
-            self.status.set(
-                line + note + (" — reset STM32 before another motor test"
-                               if line.startswith("ONEBOX,RESULT,") and
-                               not self.onebox_capable else ""))
+            if line.startswith(("ONEBOX,RESULT,","PIVOT,RESULT,")) and saved and any("x_mm" in r for r in self.wheel_data.rows):
+                try:
+                    from motion_analysis_view import save_odometry
+                    save_odometry(saved,self.wheel_data.rows)
+                except OSError as exc:
+                    self._append("ODOMETRY SAVE ERROR: "+str(exc),ts,"status")
+            if line.startswith("PIVOT,RESULT,") and saved:
+                note = " | CSV: " + str(saved)
+                if self.angle_sample.valid:
+                    note += f" | Relative yaw: {self.angle_sample.yaw:+.2f} deg"
+            self.status.set(line + note + (" — check motor/clock watchdog before retry"
+                                if "reason=MOTOR_UNLOCK_FAILED" in line or "reason=CLOCK_FAULT" in line else ""))
         elif line.startswith("TEST STREAM STOPPED: "):
             if line.partition(": ")[2].strip() == self.active_test_name:
                 self.test_stream_running = False
@@ -766,6 +1769,9 @@ class Dashboard:
         elif line.startswith("TEST STREAM STARTED: "):
             if line.partition(": ")[2].strip() == self.active_test_name:
                 self.test_stream_running = True
+                if self.active_test_name == "MPU Test":
+                    self.angle_preview = False
+                    self.clear_data()
                 self._update_test_controls()
                 if self.active_test_name == "Encoder Test":
                     # A Start creates a new take, never appends to the last CSV.
@@ -783,12 +1789,82 @@ class Dashboard:
         elif line.startswith("BOOT,READY,"):
             self.mpu_boot_ok = True
             self._update_test_controls()
+        elif line.startswith("TEST,MPU,READY,"):
+            self.angle_ready = True
+            self.mpu_cal_state = 3
+            cal = parse_mpu_cal_line(line)
+            if cal and cal.get("bias_dps") is not None:
+                cal_ms = cal.get("cal_ms") or 0
+                prev_dps = cal.get("prev_bias_dps") or 0.0
+                std_dps = cal.get("max_std_dps") or 0.0
+                mspan_dps = cal.get("mean_span_dps") or 0.0
+                retries = cal.get("retries") or 0
+                cal_key = (cal_ms, round(cal["bias_dps"], 3), round(prev_dps, 3), retries)
+                if not self._replaying and not self._logging_disabled and cal_key != self._last_mpu_cal_key:
+                    self._last_mpu_cal_key = cal_key
+                    try:
+                        record_mpu_cal_event(self.dual_log.root, line, port=self.dual_log.port, host_time=host_time)
+                    except OSError:
+                        pass
+                self.status.set(
+                    f"MPU READY ({cal_ms / 1000.0:.2f}s): bias={cal['bias_dps']:+.3f} dps "
+                    f"(prev {prev_dps:+.3f}), std={std_dps:.3f}, mean_span={mspan_dps:.3f}, retries={retries}"
+                )
+        elif line.startswith("TEST,MPU,CALIB_RESTART"):
+            self.angle_ready = False
+            self.mpu_cal_state = 1
+            self.status.set("MPU recalibrating — keep robot completely still (~9 s)...")
+        elif line.startswith("TEST,MPU,CALIB_REJECTED"):
+            self.status.set(line)
+        elif line.startswith("TEST,MPU,CAL,"):
+            self.angle_ready = False
+            cal = parse_mpu_cal_line(line)
+            if cal:
+                state = cal.get("state") or 0
+                self.mpu_cal_state = state
+                samples = cal.get("samples") or 0
+                retries = cal.get("retries") or 0
+                reason = cal.get("reason") or 0
+                if state == 1:
+                    self.status.set(f"MPU calibrating: warm-up (keep still, retries={retries})...")
+                elif state == 2:
+                    self.status.set(f"MPU calibrating: {samples}/4000 samples (retries={retries})...")
+                elif state == 4:
+                    if not self._replaying and not self._logging_disabled and ("FAILED", retries, reason) != self._last_mpu_cal_key:
+                        self._last_mpu_cal_key = ("FAILED", retries, reason)
+                        try:
+                            record_mpu_cal_event(self.dual_log.root, line, port=self.dual_log.port, host_time=host_time)
+                        except OSError:
+                            pass
+                    self.status.set(f"MPU calibration FAILED (reason={reason}, retries={retries}) — keep still & click Calib MPU")
+        elif line == "MPU YAW RESET OK":
+            self.angle_sample.clear()  # wait for the next measured sample
+            self.angle_last_rx = None
+            self.status.set(line)
         elif (line.startswith("ENCODER RESET OK") or
               line.startswith("MPU YAW RESET") or
               line.startswith("IR SCAN RESTARTED")):
             self.status.set(line)
+        if category == "data" and (self.active_test_name in ("MPU Test","1 Box Forward + MPU","MPU Heading Hold","Multi Box Forward + MPU") or (self.active_test_name or "").startswith("Pivot ")):
+            # A final invalid frame must not overwrite the last measured pivot angle.
+            previous = self.angle_sample.yaw, self.angle_sample.valid, self.angle_sample.age
+            if self.angle_sample.consume(line):
+                if line.startswith(("PIVOT_CSV,","ONEBOX_CSV,")) and not self.angle_sample.valid and previous[1]:
+                    self.angle_sample.yaw, self.angle_sample.valid, self.angle_sample.age = previous
+                else:
+                    self.angle_last_rx = time.monotonic()
+        if category == "data" and not (line.startswith("ENC,") and self.wheel_data.kind == "LIVE") and self.wheel_data.add(line, host_time):
+            self.wheel_dirty = True
+            if self.active_test_name in ("Multi Box Forward + MPU","Multi Box Forward - Encoder Only"):
+                r=self.wheel_data.rows[-1];n=r.get("cells",self.multi_ack or 1);p=max(0,min(n,r.get("cell_progress",0)))
+                self.multi_progress.set(f"{p:.2f} / {n} cells | phase {r.get('phase',0):.0f}");self.multi_progress_value.set(100*p/n)
+            if self.active_test_name=="1 Box Forward + MPU":
+                phase=self.wheel_data.rows[-1].get("phase")
+                hold_ready=phase==6 and abs(self.wheel_data.rows[-1].get("angle",999))<=1
+                if hold_ready!=getattr(self,"_hold_ready",False):
+                    self._hold_ready=hold_ready
+                    self._update_test_controls()
         self._append(line, ts, category, host_time=host_time)
-        self.motion_tab.on_spp_line(line)
         changed = self.maze.apply(line)
         if changed:
             self.map_status.set(changed)
@@ -851,7 +1927,365 @@ class Dashboard:
             self.draw_plot()
             self.last_plot = now
             self.plot_dirty = False
+        if self.wheel_dirty:
+            self.draw_wheels()
+            self.wheel_dirty = False
+        if self.tabs.select()==str(self.analysis_tab):
+            self.analysis_view.draw("1 Box Forward + MPU" if self.active_test_name=="Multi Box Forward + MPU" else "1 Box Forward" if self.active_test_name=="Multi Box Forward - Encoder Only" else self.active_test_name, replay=self.wheel_preview)
+        self._draw_sensor_dashboard(now)
+        self._draw_angle_panel()
+        if self.cal_visible and self.ir_panel.winfo_ismapped():self._draw_calibration_panel()
         self.root.after(150, self.redraw)
+
+    def _sync_cal_panel(self):
+        show=self.cal_visible and self.menu_ready and self.active_test_name=="Calibration"
+        if show:
+            self.ir_canvas.pack_forget()
+            if not self.cal_pane.winfo_manager():
+                self.cal_pane.pack(fill="both", expand=True)
+        else:
+            self.cal_pane.pack_forget()
+            if not self.ir_canvas.winfo_manager():
+                self.ir_canvas.pack(fill="both", expand=True)
+        self.cal_again_btn.configure(state="normal" if show else "disabled")
+
+    def request_calibration_again(self):
+        if (not self.menu_ready or self.active_test_name != "Calibration"):
+            return
+        self.cal_again_btn.configure(state="disabled")
+        self.cal_note.set("RESTART REQUESTED — chờ STM32 xác nhận")
+        if not self.send_menu(b"R"):
+            self.cal_note.set("Không gửi được lệnh Calibration lại qua SPP")
+            self._update_test_controls()
+
+    def _draw_calibration_panel(self):
+        c=self.cal_canvas
+        c.delete("all")
+        w=max(c.winfo_width(),340)
+        h=max(c.winfo_height(),170)
+        names=("L0","L45","L90","R0","R45","R90")
+        current=self.cal_live
+        if not self.cal_monitoring and self.cal_rows:
+            current=self.cal_rows[-1][2:]
+        invalid=self.cal_monitoring and not self.cal_live_valid
+        top=47
+        bottom=max(top+80,h-48)
+        span=bottom-top
+        step=(w-38)/6
+        status=("END · LIVE ADC" if self.cal_phase=="END" else
+                "REVIEW · AUTO SAVE" if self.cal_phase=="REVIEW" else
+                "WALL · CAPTURING" if self.cal_phase=="WALL" else
+                "OPEN · CAPTURING" if self.cal_phase=="OPEN" else
+                "WAIT · MOVE TO OPEN SPACE" if self.cal_phase=="WAIT_OPEN" else "WAITING")
+        c.create_text(12,8,anchor="nw",text="6 IR CHANNELS · LIVE ADC (0–4095)",
+                      fill="#d9e9f6",font=("Segoe UI",10,"bold"))
+        c.create_text(w-12,9,anchor="ne",text=status,
+                      fill="#4ee2ad" if self.cal_monitoring else "#f2c66d",
+                      font=("Segoe UI",9,"bold"))
+        c.create_text(12,26,anchor="nw",
+                      text="BLUE = WALL  |  GREY = NO WALL  |  YELLOW = ON threshold; GREY also means uncalibrated",
+                      fill="#9babc1",font=("Segoe UI",8))
+        for value in (0,1024,2048,3072,4095):
+            y=bottom-(value/4095)*span
+            c.create_line(30,y,w-8,y,fill="#29384b",dash=(2,5))
+            c.create_text(27,y,anchor="e",text=str(value),fill="#8397aa",
+                          font=("Consolas",7))
+        for i,name in enumerate(names):
+            x=34+i*step
+            value=int(current[i])
+            threshold=self.cal_thresholds.get(i)
+            # A failed channel (0,0) is not a valid wall detector.
+            if threshold and not (0 <= threshold[0] < threshold[1] <= 4095):
+                threshold=None
+                self.cal_wall_state[i]=False
+            # Thresholds are calculated by firmware only after both labelled
+            # placements have completed. Never infer a threshold from one stage.
+            if threshold and not invalid:
+                off,on=threshold
+                if value>=on:self.cal_wall_state[i]=True
+                elif value<=off:self.cal_wall_state[i]=False
+            if invalid:self.cal_wall_state[i]=False
+            detected=bool(threshold and self.cal_wall_state[i] and not invalid)
+            color="#2196F3" if detected else "#788696"
+            if invalid:
+                color="#465364"
+            bar_width=max(13,step-14)
+            bar_height=value/4095*span
+            c.create_rectangle(x+5,bottom-bar_height,x+5+bar_width,bottom,
+                               fill=color,outline="")
+            if threshold:
+                off,on=threshold
+                y=bottom-(on/4095)*span
+                c.create_line(x+3,y,x+7+bar_width,y,fill="#f6c847",width=2)
+            c.create_text(x+5+bar_width/2,bottom+11,text=name,fill="#e9f2ff",
+                          font=("Consolas",9,"bold"))
+            c.create_text(x+5+bar_width/2,bottom+29,text=str(value),fill=color,
+                          font=("Consolas",9))
+        if invalid:
+            c.create_text(w/2,round((top+bottom)/2),text="IR INVALID · CHECK SCAN",
+                          fill="#ffb86c",font=("Segoe UI",12,"bold"))
+
+    def _mark_wheels(self):
+        self.wheel_dirty = True
+
+    def _sync_wheel_panel(self):
+        self.wheel_dirty = True
+
+    def _sync_angle_panel(self):
+        self._sync_sensor_panels()
+
+    def _sync_sensor_panels(self):
+        # Firmware resources are authoritative; selected mode additionally
+        # prevents stale resource frames from exposing unrelated panels.
+        name=self.active_test_name or ""
+        expected=({"Calibration":("IR",), "IR Test":("IR",), "Double Wall Forward":("IR",), "Double Wall Calibration":("IR",),
+                   "Front Align Calibrate":("IR","ENC"), "Front Align Saved":("IR","ENC"),
+                   "Encoder Test":("ENC",), "1 Box Forward":("ENC",), "1 Box Forward + MPU":("MPU","ENC"), "Multi Box Forward + MPU":("MPU","ENC"), "Multi Box Forward - Encoder Only":("ENC",),
+                   "MPU Test":("MPU",), "MPU Heading Hold":("MPU","ENC"), "All Sensors Test":("IR","MPU","ENC")}
+                  .get(name, ("MPU","ENC") if (name.startswith("Pivot ") or name.startswith("Motion Turn ")) else ()))
+        visible=[k for k in expected if self.menu_ready and self.sensor_mask.get(k)]
+        if self.angle_preview and "MPU" not in visible: visible.append("MPU")
+        if self.wheel_preview and "ENC" not in visible: visible.append("ENC")
+        panels={"IR":self.ir_panel,"MPU":self.angle_pane,"ENC":self.encoder_panel}
+        for panel in panels.values(): panel.grid_remove()
+        for col in range(3): self.sensor_dashboard.columnconfigure(col,weight=0,uniform="")
+        for col,k in enumerate(visible):
+            self.sensor_dashboard.columnconfigure(col,weight=2 if k=="ENC" else 1,uniform="")
+            panels[k].grid(row=0,column=col,sticky="nsew",padx=3)
+        mounted=bool(self.sensor_dashboard.winfo_manager())
+        if visible and not mounted:
+            self.sensor_dashboard.pack(fill="x", side="bottom", before=self.data_split)
+        elif mounted and not visible:
+            self.sensor_dashboard.pack_forget()
+        self.wheel_dirty=True
+
+    def _sensor_receive(self, line):
+        fields = numeric_fields(line)
+        tag = line.split(",", 1)[0]
+        if line.startswith("TEST,RESOURCES,"):
+            new = {k: fields.get(k) == 1 for k in self.sensor_mask}
+            for key in ("IR", "MPU", "ENC"):
+                if new[key] != self.sensor_mask[key]:
+                    self.sensor_live.pop(key, None)
+                    if key == "ENC":
+                        self.wheel_data.clear()
+                    elif key == "MPU":
+                        self.angle_sample.clear()
+            self.sensor_mask = new
+            self._sync_sensor_panels()
+            self.wheel_dirty = True
+            return
+        if line.startswith(("Mode ", "Selected mode ", "Selected test ", "Selected encoder option ",
+                            "Selected mpu option ", "Selected Motion Turn option ", "System Test ", "CAL,EXIT",
+                            "TEST STREAM STARTED:", "PIVOT,START,", "ONEBOX,START,", "TURN,START,")):
+            self.sensor_live.clear()
+            self.wheel_data.clear()
+            self.angle_sample.clear()
+            self.wheel_dirty = True
+        now = time.monotonic()
+        def put(key, values, valid=True):
+            if self.sensor_mask[key]:
+                self.sensor_live[key] = (now, valid, values)
+        if tag=="DW_IR":
+            if all(k in fields for k in ("L0","L45","L90","R0","R45","R90")):put("IR",fields,fields.get("valid")==1)
+        if tag=="FA_IR":
+            if all(k in fields for k in ("L0","L45","L90","R0","R45","R90")):
+                ir_fields=dict(fields)
+                if fields.get("on_l",0)>0:
+                    ir_fields["on_L90"]=fields["on_l"]
+                    ir_fields["wall_L90"]=1 if fields["L90"]>=fields["on_l"] else 0
+                if fields.get("on_r",0)>0:
+                    ir_fields["on_R90"]=fields["on_r"]
+                    ir_fields["wall_R90"]=1 if fields["R90"]>=fields["on_r"] else 0
+                put("IR",ir_fields,fields.get("valid")==1)
+        if tag in ("IR", "ALL", "CAL_IR", "CAL_LIVE"):
+            names = ("L0","L45","L90","R0","R45","R90")
+            if all(k in fields for k in names):
+                put("IR", fields, tag == "CAL_IR" or fields.get("ir_valid" if tag == "ALL" else "valid") == 1)
+        if tag in ("MPU", "ALL", "PIVOT_CSV") or (tag=="ONEBOX_CSV" and fields.get("heading")==1):
+            valid = fields.get("mpu_valid" if tag == "ALL" else "valid") == 1
+            put("MPU", fields, valid and ("yaw_cd" in fields or "angle_cd" in fields))
+            if tag == "ALL" and self.sensor_mask["MPU"]:
+                self.angle_sample.valid = valid and "yaw_cd" in fields
+                self.angle_sample.yaw = fields.get("yaw_cd", 0)/100 if self.angle_sample.valid else None
+                self.angle_sample.age = None
+                self.angle_last_rx = now
+        if tag == "TURN_CSV":
+            valid = fields.get("imu") == 1
+            put("MPU", fields, valid and "yaw_cd" in fields)
+            self.angle_sample.valid = valid and "yaw_cd" in fields
+            self.angle_sample.yaw = fields.get("yaw_cd", 0) / 100.0 if self.angle_sample.valid else None
+            self.angle_sample.age = None
+            if self.angle_sample.valid:
+                self.angle_last_rx = now
+            enc_fields = dict(fields)
+            if "dl" in enc_fields: enc_fields["left"] = enc_fields["dl"]
+            if "dr" in enc_fields: enc_fields["right"] = enc_fields["dr"]
+            put("ENC", enc_fields, "sp_l" in fields and "sp_r" in fields)
+        if tag in ("ENC_LIVE", "ONEBOX_CSV", "PIVOT_CSV"):
+            put("ENC", fields, "left" in fields and "right" in fields)
+            if tag == "ENC_LIVE" and self.sensor_mask["ENC"] and self.active_test_name not in ("Double Wall Forward","Double Wall Calibration","Front Align Calibrate","Front Align Saved","1 Box Forward","1 Box Forward + MPU","MPU Heading Hold","Multi Box Forward + MPU","Multi Box Forward - Encoder Only") and not (self.active_test_name or "").startswith(("Pivot ", "Motion Turn ")):
+                if self.wheel_data.add_live(fields, now):
+                    self.wheel_dirty = True
+        elif tag == "FA_CSV":
+            previous = self.sensor_live.get("ENC")
+            extra = dict(previous[2]) if previous and now-previous[0]<.3 else {}
+            for k in ("ref_l","ref_r","pwm_l","pwm_r"):
+                if k in fields: extra[k] = fields[k]
+            if "sp_l" in fields: extra["speed_l"] = fields["sp_l"]
+            if "sp_r" in fields: extra["speed_r"] = fields["sp_r"]
+            put("ENC", extra, "sp_l" in fields and "sp_r" in fields)
+        elif tag == "ENC":
+            record = sensor_test_csv(line)
+            if record:
+                previous = self.sensor_live.get("ENC")
+                extra = dict(previous[2]) if previous and now-previous[0]<.3 else {}
+                extra.update(left=int(record[2][1]), right=int(record[2][2]))
+                put("ENC", extra)
+        elif tag == "ALL":
+            previous = self.sensor_live.get("ENC")
+            extra = dict(previous[2]) if previous and now-previous[0]<.3 else {}
+            extra.update(left=fields.get("enc_l"), right=fields.get("enc_r"))
+            put("ENC", extra, "enc_l" in fields and "enc_r" in fields)
+
+    def _sensor_state(self, key, now):
+        if not self.sensor_mask[key]:
+            return "DISABLED", {}
+        item = self.sensor_live.get(key)
+        if item is None:
+            return "WAITING", {}
+        when, valid, fields = item
+        if now-when > 1.5:
+            return "STALE", fields
+        return ("ACTIVE" if valid else "INVALID"), fields
+
+    def _draw_sensor_dashboard(self, now):
+        state, fields = self._sensor_state("IR", now)
+        if not self.cal_visible and self.ir_panel.winfo_ismapped():
+            c=self.ir_canvas
+            c.delete("all")
+            w,h=c.winfo_width(),c.winfo_height()
+            if w>=100 and h>=90:
+                c.create_text(8,8,anchor="nw",text="IR "+state,fill="#a5c5df")
+                if state != "ACTIVE":
+                    c.create_text(w/2,h/2,text=state,fill="#91a3b5")
+                else:
+                    bottom=h-35
+                    for v in (0,1024,2048,3072,4095):
+                        y=bottom-v/4095*(bottom-30)
+                        c.create_line(30,y,w-5,y,fill="#405063")
+                        c.create_text(27,y,text=str(v),anchor="e",fill="#abc0d0",font=("Consolas",7))
+                    step=(w-35)/6
+                    for i,k in enumerate(("L0","L45","L90","R0","R45","R90")):
+                        v=int(fields[k]); x=30+(i+.5)*step
+                        y=bottom-max(0,min(4095,v))/4095*(bottom-30)
+                        threshold=fields.get("on_"+k)
+                        color=("#2196F3" if fields.get("wall_"+k)==1 else "#788696") if threshold is not None else "#58c9ff"
+                        c.create_rectangle(x-step*.32,y,x+step*.32,bottom,fill=color,outline="")
+                        if threshold is not None and 0<threshold<=4095:
+                            ty=bottom-threshold/4095*(bottom-30);c.create_line(x-step*.36,ty,x+step*.36,ty,fill="#f6c847",width=2)
+                        c.create_text(x,bottom+9,text=k,fill="#d5e2ef",font=("Consolas",8))
+                        c.create_text(x,bottom+23,text=str(v),fill="#d5e2ef",font=("Consolas",8))
+        state,f=self._sensor_state("ENC",now)
+        def val(k):
+            return str(int(f[k])) if f.get(k) is not None else "--"
+        phase={1:"ACC",2:"CRUISE",3:"DEC",4:"SETTLE",5:"END"}.get(f.get("phase"),"--")
+        self.encoder_summary.configure(text=(
+            f"ENC {state} | L {val('left')} / R {val('right')}\n"
+            f"PPS {val('speed_l')}/{val('speed_r')} | PWM {val('pwm_l')}/{val('pwm_r')}\n"
+            f"Sync {val('sync')} | Rem {val('remain')} | {phase}"))
+        if state=="DISABLED" and not self.wheel_preview:
+            for c in self.wheel_canvases:
+                c.delete("all")
+                c.create_text(c.winfo_width()/2,c.winfo_height()/2,text="DISABLED",fill="#91a3b5")
+
+    def _draw_angle_panel(self):
+        if not self.angle_pane.winfo_ismapped():
+            return
+        now = time.monotonic()
+        if self.angle_preview:
+            state="REPLAY"
+        elif not self.sensor_mask["MPU"]:
+            self.angle_sample.clear()
+            state="DISABLED"
+        elif not self.test_stream_running:
+            if self.angle_sample.valid:
+                state = "PAUSED"
+            elif self.angle_ready:
+                state = "READY — START"
+            elif self.mpu_cal_state == 4:
+                state = "CAL FAILED — RETRY"
+            elif self.mpu_cal_state in (1, 2):
+                state = "CALIBRATING..."
+            else:
+                state = "WAIT FOR MPU"
+        elif self.angle_last_rx is None or now-self.angle_last_rx>.5:
+            state="NO FRESH TELEMETRY"
+        else:
+            state="LIVE" if self.angle_sample.valid else "INVALID SAMPLE"
+        draw_angle(self.angle_canvas, self.angle_sample, state)
+
+    def draw_wheels(self):
+        rows = list(self.wheel_data.rows)
+        colors = {"ref":"#ffcf65", "speed":"#58c9ff", "error":"#ff8181",
+                  "pwm":"#71dfa1", "count":"#c5a1ff"}
+        keys = [k for k, var in self.wheel_checks.items() if var.get()]
+        for c, side in zip(self.wheel_canvases, ("L", "R")):
+            c.delete("all")
+            w, h = c.winfo_width(), c.winfo_height()
+            if w < 100 or h < 90:
+                continue
+            if not rows:
+                c.create_text(w/2,h/2,text="Waiting for encoder data",fill="#91a3b5")
+                continue
+            labels = {"ref": "REF_"+side+"_PPS", "speed":"SPEED_"+side+"_PPS",
+                      "error":"ERR_"+side+"_PPS", "pwm":"PWM_"+side,
+                      "count":"ENC_"+side}
+            groups = [(unit, [k for k in ks if k in keys and
+                        any(row.get(k+"_"+side) is not None for row in rows)])
+                      for unit, ks in (("PPS", ("ref","speed","error")),
+                                       ("PWM ‰", ("pwm",)), ("count", ("count",)))]
+            groups = [(unit,ks) for unit,ks in groups if ks]
+            if not groups:
+                c.create_text(w/2,h/2,text="No selected signals available",fill="#91a3b5")
+                continue
+            t0, t1 = rows[0]["t"], rows[-1]["t"]
+            span = max(0.05, t1-t0)
+            x0, x1 = 46, w-8
+            band = (h-24)/len(groups)
+            for index,(unit,ks) in enumerate(groups):
+                top, bottom = index*band+24, (index+1)*band-4
+                vals = [row[k+"_"+s] for row in rows for k in ks for s in ("L","R")
+                        if row.get(k+"_"+s) is not None]
+                lo, hi = min(0,min(vals)), max(0,max(vals))
+                if hi==lo: hi=lo+1
+                if unit=="PWM ‰": hi=max(200,hi)
+                if unit=="PPS": hi=max(1100,hi)
+                c.create_text(3,top-15,text=unit,anchor="nw",fill="#abc0d0",font=("Consolas",8))
+                c.create_rectangle(x0,top,x1,bottom,outline="#405063")
+                for frac in (0,0.5,1):
+                    y=bottom-frac*(bottom-top)
+                    c.create_line(x0,y,x1,y,fill="#273747",dash=(2,4))
+                    c.create_text(x0-3,y,text="%.0f"%(lo+frac*(hi-lo)),anchor="e",fill="#abc0d0",font=("Consolas",8))
+                for k in ks:
+                    coords=[]
+                    last=None
+                    for row in rows:
+                        v=row.get(k+"_"+side)
+                        if v is None:
+                            if len(coords)>=4: c.create_line(*coords,fill=colors[k],width=2)
+                            coords=[]
+                            continue
+                        x=x0+(row["t"]-t0)/span*(x1-x0)
+                        y=bottom-(v-lo)/(hi-lo)*(bottom-top)
+                        coords.extend((x,y))
+                        last=v
+                    if len(coords)>=4: c.create_line(*coords,fill=colors[k],width=2,dash=(4,3) if k=="ref" else ())
+                    elif len(coords)==2: c.create_oval(coords[0]-2,coords[1]-2,coords[0]+2,coords[1]+2,fill=colors[k],outline="")
+                # Compact color legend, with full signal names available in the CSV.
+                c.create_text(x0,top-3,text=" / ".join(k.upper() for k in ks),anchor="sw",fill="#c6d6e4",font=("Consolas",8))
+            c.create_text(x0,h-8,text=f"{t0:.2f}s",anchor="w",fill="#abc0d0",font=("Consolas",8))
+            c.create_text(x1,h-8,text=f"{t1:.2f}s",anchor="e",fill="#abc0d0",font=("Consolas",8))
 
     def _mark_maze(self):
         self.maze_dirty = True
@@ -961,6 +2395,11 @@ class Dashboard:
         widget.configure(state="disabled")
 
     def clear_data(self):
+        self.angle_sample.clear()
+        self.angle_last_rx = None
+        self.wheel_data.clear()
+        if hasattr(self,"analysis_view"): self.analysis_view.reset()
+        self.wheel_dirty = True
         self._clear_log(self.data_text)
         self.active_data_stream = None
 
@@ -994,13 +2433,21 @@ class Dashboard:
                        ("All files", "*.*")])
         if not path:
             return
+        if self.test_stream_running or self.onebox_start_pending:
+            messagebox.showwarning("Replay", "Stop the live test before replaying CSV.")
+            return
+        self.wheel_preview = False
+        self.angle_preview = False
+        self.clear_data()
         count = 0
         try:
             if Path(path).suffix.lower() == ".csv":
                 with open(path, "r", encoding="utf-8-sig", newline="") as file:
                     reader = csv.DictReader(file)
                     columns = set(reader.fieldnames or [])
-                    if {"timestamp", "t_ms", "ENC_L", "ENC_R",
+                    if {"angle_deg","target_deg","yaw_deg","ENC_L","ENC_R"} <= columns:
+                        mode = "PIVOT"
+                    elif {"timestamp", "t_ms", "ENC_L", "ENC_R",
                             "PWM_L", "PWM_R"} <= columns:
                         mode = "ONEBOX"
                     elif {"timestamp", "ENC_L", "ENC_R", "ir_valid",
@@ -1010,7 +2457,7 @@ class Dashboard:
                         mode = "ENC"
                     elif {"valid", "L0", "L45", "L90", "R0", "R45", "R90"} <= columns:
                         mode = "IR"
-                    elif {"valid", "yaw_cd", "gz_cd"} <= columns:
+                    elif {"valid", "yaw_deg"} <= columns or {"valid", "yaw_cd", "gz_cd"} <= columns:
                         mode = "MPU"
                     else:
                         messagebox.showerror(
@@ -1020,12 +2467,23 @@ class Dashboard:
                     self.clear_data()
                     for row in reader:
                         try:
-                            if mode == "ONEBOX":
+                            if mode == "PIVOT":
+                                keys=("mcu_ms","valid","age_us","target_deg","ENC_L","ENC_R","PWM_L","PWM_R","REF_L_PPS","REF_R_PPS","SPEED_L_PPS","SPEED_R_PPS")
+                                names=("ms","valid","age_us","target","left","right","pwm_l","pwm_r","ref_l","ref_r","speed_l","speed_r")
+                                line="PIVOT_CSV,"+",".join(f"{k}={int(row[col])}" for k,col in zip(names,keys))
+                                for k,col in (("yaw_cd","yaw_deg"),("angle_cd","angle_deg"),("gz_cd","gz_dps")):
+                                    line+=f",{k}={round(float(row[col])*100) if row.get(col) else 0}"
+                            elif mode == "ONEBOX":
                                 line = ("ONEBOX_CSV,ms=%d,left=%d,right=%d,"
                                         "pwm_l=%d,pwm_r=%d" %
                                         (int(row["t_ms"]), int(row["ENC_L"]),
                                          int(row["ENC_R"]), int(row["PWM_L"]),
                                          int(row["PWM_R"])))
+                                if "angle_deg" in columns and "valid" in columns:
+                                    line+=f",heading=1,valid={int(row['valid'])},age_us={int(row['age_us'])},angle_cd={round(float(row.get('angle_deg') or 0)*100)},gz_cd={round(float(row.get('gz_dps') or 0)*100)}"
+                                speed_cols = ("REF_L_PPS", "REF_R_PPS", "SPEED_L_PPS", "SPEED_R_PPS")
+                                if all(row.get(key) not in (None, "") for key in speed_cols):
+                                    line += "," + ",".join(f"{key}={int(row[col])}" for key, col in zip(("ref_l", "ref_r", "speed_l", "speed_r"), speed_cols))
                             elif mode == "ALL":
                                 keys = ("ir_valid", "L0", "L45", "L90",
                                         "R0", "R45", "R90", "mpu_valid",
@@ -1040,11 +2498,33 @@ class Dashboard:
                                 line = "IR," + ",".join(f"{key}={int(row[key])}" for key in keys)
                             else:
                                 line = f"MPU,valid={int(row['valid'])}"
+                                for key, col in (("ms", "mcu_ms"), ("age_us", "age_us")):
+                                    if row.get(col):
+                                        line += f",{key}={int(row[col])}"
                                 if row["valid"] == "1":
-                                    line += (f",yaw_cd={int(row['yaw_cd'])},"
-                                             f"gz_cd={int(row['gz_cd'])}")
+                                    if "yaw_deg" in row:
+                                        line += f",yaw_cd={round(float(row['yaw_deg'])*100)}"
+                                    else:
+                                        line += (f",yaw_cd={int(row['yaw_cd'])},"
+                                                 f"gz_cd={int(row['gz_cd'])}")
+                            if mode in ("ONEBOX","PIVOT"):
+                                extra=("DELTA_L","DELTA_R","SYNC_ERROR","ANGLE_ERROR_CD" if mode=="PIVOT" else "REMAIN_COUNTS","PHASE")
+                                if all(row.get(k) not in (None,"") for k in extra):
+                                    line+=","+",".join(f"{key}={int(row[k])}" for key,k in zip(("dl","dr","sync","remain","phase"),extra))
+                            if mode=="ONEBOX" and row.get("TARGET_CELLS"):
+                                line+=f",cells={int(row['TARGET_CELLS'])},base={int(row['BASE_REF_PPS'])},yaw_ref_cd={round(float(row['YAW_REF'])*100)},yaw_cd={round(float(row.get('YAW_ACTUAL') or 0)*100)}"
+                            if mode in ("ONEBOX","PIVOT"):
+                                for k,col in (("p","PD_P"),("d","PD_D"),("u","PD_OUT"),("hold","hold_only")):
+                                    if row.get(col) not in (None,""): line+=f",{k}={int(row[col])}"
+                            if mode=="MPU" and row.get("gz_dps") not in (None,""):
+                                line+=f",gz_cd={round(float(row['gz_dps'])*100)}"
                             timestamp = row.get("timestamp") or datetime.now().isoformat(
                                 timespec="milliseconds")
+                            if (mode in ("MPU","PIVOT") or "heading=1" in line) and self.angle_sample.consume(line):
+                                self.angle_preview = True
+                            if self.wheel_data.add(line, timestamp):
+                                self.wheel_preview = True
+                                self.wheel_dirty = True
                             self._append(line, timestamp[11:23], "data", host_time=timestamp)
                             count += 1
                         except (ValueError, TypeError, KeyError):
@@ -1061,6 +2541,9 @@ class Dashboard:
         except OSError as exc:
             messagebox.showerror("Replay", str(exc))
             return
+        self._sync_wheel_panel()
+        self._sync_angle_panel()
+        if self.wheel_preview: self.tabs.select(self.analysis_tab)
         self.status.set("Replayed %d rows from %s (not saved)" %
                         (count, Path(path).name))
 

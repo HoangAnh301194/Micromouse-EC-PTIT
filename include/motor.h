@@ -45,6 +45,10 @@ typedef enum {
 
 void Motor_Init(void);
 void Motor_LockOutputs(void);
+#if defined(MODE_MENU_ONLY)
+/* Dedicated, one-box-only guarded unlock. No other menu item may actuate. */
+uint8_t Motor_OneBoxUnlockOutputs(void);
+#endif
 #if defined(WALL_PID_TEST_MODE)
 /* Dedicated PA0-start, single-shot 4-cell wall test only; never production. */
 uint8_t Motor_WallPidTestUnlockOutputs(void);

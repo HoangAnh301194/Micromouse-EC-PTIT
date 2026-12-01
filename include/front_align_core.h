@@ -1,0 +1,56 @@
+#ifndef FRONT_ALIGN_CORE_H
+#define FRONT_ALIGN_CORE_H
+
+#include <stdint.h>
+#include "encoder_onebox_core.h"
+
+#define FA_DT               0.002f
+#define FA_CAL_SAMPLES      150U
+#define FA_CENTER_MIN_ADC   96U
+#define FA_LOSS_TICKS       150U    /* 300 ms at 500 Hz */
+#define FA_SETTLE_TICKS     35U     /* 70 ms at 500 Hz */
+#define FA_TOL_DIST         0.020f
+#define FA_TOL_DIST_EXIT    0.030f
+#define FA_TOL_YAW          0.018f
+#define FA_TOL_YAW_EXIT     0.028f
+#define FA_TOL_GYRO_DPS     9.0f
+#define FA_TOL_GYRO_EXIT_DPS 16.0f
+#define FA_FF_KS            115.0f
+#define FA_FF_KV            0.095f
+#define FA_FF_KNEE_PPS      140.0f
+
+typedef struct {
+    float kp_dist;
+    float ki_dist;
+    float kd_dist;
+    float kp_yaw;
+    float kd_yaw;
+    float kg;
+    uint16_t max_pps;
+    uint16_t max_pwm;
+    uint8_t hold;
+} FA_Config;
+
+typedef struct {
+    float err_l, err_r;
+    float err_dist, err_yaw;
+    float i_dist, d_dist, prev_dist;
+    float d_yaw, prev_yaw;
+    float v_ref, w_ref;
+    float left_ref, right_ref;
+    uint16_t settle_ticks;
+    uint8_t initialized;
+    uint8_t aligned;
+} FA_Core;
+
+extern const FA_Config FA_Default;
+
+uint8_t FA_ConfigValid(const FA_Config *c);
+void FA_Reset(FA_Core *s);
+uint8_t FA_Step(FA_Core *s, const FA_Config *c,
+                uint16_t l90, uint16_t r90,
+                uint16_t ref_l90, uint16_t ref_r90,
+                float gz_dps, float dt);
+int16_t FA_StepWheelPid(OneBoxSpeedPid *s, float reference, float measured, float max_pwm);
+
+#endif

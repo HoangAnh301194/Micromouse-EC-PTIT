@@ -9,6 +9,13 @@
 #include "wall_pid_test.h"
 #endif
 #include "motor.h"
+#if defined(MODE_MENU_ONLY)
+#include "encoder_onebox.h"
+#include "double_wall.h"
+#include "front_align.h"
+#include "turn_arc.h"
+#include "mode_test_resources.h"
+#endif
 #include "stm32f4xx.h"
 #include "system_timer.h"
 #if defined(INTEGRATION_DIAG) || defined(OLED_MPU_DIAG)
@@ -17,13 +24,24 @@
 
 static MPU6050_Handle_t *control_mpu = 0;
 static volatile uint8_t control_running = 0;
+#if defined(MODE_MENU_ONLY)
+static volatile uint8_t test_resource_mask = 0U;
+void Control_SetTestResources(uint8_t mask)
+{
+    uint32_t irq = __get_PRIMASK();
+    __disable_irq();
+    if ((test_resource_mask & TEST_RES_IR) != (mask & TEST_RES_IR)) {
+        /* ADC/TIM10/DMA and IR emitters run only in IR/All Test. */
+        if (mask & TEST_RES_IR) IR_StartScan();
+        else IR_Stop();
+    }
+    test_resource_mask = mask;
+    if (!irq) __enable_irq();
+}
+#endif
 static volatile IR_Data_t ir_latest;
 /* Updated by TIM11 only; read from main with a short IRQ-safe copy. */
 static IR_WallSignal wall_ir_ema10;
-#if defined(INTEGRATION_DIAG) || defined(OLED_MPU_DIAG)
-static volatile Control_DebugStats_t di_stats;
-static volatile uint32_t di_prev_irq_us;
-static volatile uint8_t di_seen_valid;
 void Control_GetIRSnapshot(IR_Data_t *out)
 {
     uint32_t primask;
@@ -35,6 +53,10 @@ void Control_GetIRSnapshot(IR_Data_t *out)
     out->completed_us=ir_latest.completed_us;
     if (!primask) __enable_irq();
 }
+#if defined(INTEGRATION_DIAG) || defined(OLED_MPU_DIAG)
+static volatile Control_DebugStats_t di_stats;
+static volatile uint32_t di_prev_irq_us;
+static volatile uint8_t di_seen_valid;
 void Control_GetDebugStats(Control_DebugStats_t *out)
 {
     uint32_t primask;
@@ -80,6 +102,9 @@ void Control_Init(MPU6050_Handle_t *mpu_handle)
 
     control_mpu = mpu_handle;
     control_running = 0;
+#if defined(MODE_MENU_ONLY)
+    test_resource_mask = 0U;
+#endif
     IR_WallSignal_Init(&wall_ir_ema10);
 #if defined(INTEGRATION_DIAG) || defined(OLED_MPU_DIAG)
     di_stats = (Control_DebugStats_t){0};
@@ -204,6 +229,11 @@ void TIM1_TRG_COM_TIM11_IRQHandler(void)
      * The fresh Motion_SetPair on valid feedback renews the 300-tick lease.
      * Do NOT use Motor_KeepAlive here; a stalled Motion must time out. */
     Motor_Update1ms();
+#if defined(MODE_MENU_ONLY)
+    /* Dedicated one-shot stop/encoder/lease watchdog at TIM11 1kHz.
+     * No I2C, USART, or sensor calibration in this ISR. */
+    EncoderOneBox_ControlTick();
+#endif
 #if defined(INTEGRATION_DIAG) || defined(OLED_MPU_DIAG)
     {
         uint32_t cycles = DWT->CYCCNT - section_cycles;
@@ -217,6 +247,9 @@ void TIM1_TRG_COM_TIM11_IRQHandler(void)
     MPU6050_NotifyControlTick(control_mpu, micros());
 #endif
 
+#if defined(MODE_MENU_ONLY)
+    if (test_resource_mask & TEST_RES_IR) {
+#endif
     if (IR_GetLatest(&sample)) {
         uint8_t i;
 #if defined(INTEGRATION_DIAG) || defined(OLED_MPU_DIAG)
@@ -253,7 +286,18 @@ void TIM1_TRG_COM_TIM11_IRQHandler(void)
     /* A failed scan returns to IDLE; retry here without waiting for a
      * successful snapshot that will never arrive after the failure. */
     IR_StartScan();
+#if defined(MODE_MENU_ONLY)
+    }
+#endif
 
+#if defined(MODE_MENU_ONLY)
+    DW_Tick();
+    FA_Tick();
+    TA_Tick();
+#endif
+#if !defined(MODE_MENU_ONLY)
+    /* In sensor-only mode, only encoder/IR/MPU acquisition runs in TIM11.
+     * Never dispatch motor motion or gyro-fault motion handlers. */
     {
         MPU6050_Snapshot_t gyro;
         if (MPU6050_GetSnapshot(control_mpu, &gyro) &&
@@ -287,6 +331,7 @@ void TIM1_TRG_COM_TIM11_IRQHandler(void)
 #endif
         }
     }
+#endif /* !MODE_MENU_ONLY */
 #if defined(INTEGRATION_DIAG) || defined(OLED_MPU_DIAG)
     {
         uint32_t cycles = DWT->CYCCNT - start_cycles;

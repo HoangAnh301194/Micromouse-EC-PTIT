@@ -55,6 +55,17 @@ Flash_Status_t Flash_LoadMapData(void *data, uint16_t capacity,
  * when no new-format record exists for that type. */
 Flash_Status_t Flash_SaveMazeChecked(const Maze_Persistent_t *pm);
 Flash_Status_t Flash_LoadMazeChecked(Maze_Persistent_t *pm);
+typedef struct { uint32_t ir_sequence; uint16_t left, right; } Flash_DWCenter;
+Flash_Status_t Flash_SaveDWCenter(const Flash_DWCenter *center);
+Flash_Status_t Flash_LoadDWCenter(Flash_DWCenter *center);
+Flash_Status_t Flash_IRSequence(uint32_t *sequence);
+typedef struct {
+    uint16_t l90, r90;
+    uint16_t wall_on_l90, wall_off_l90;
+    uint16_t wall_on_r90, wall_off_r90;
+} Flash_FACenter;
+Flash_Status_t Flash_SaveFrontCenter(const Flash_FACenter *center);
+Flash_Status_t Flash_LoadFrontCenter(Flash_FACenter *center);
 Flash_Status_t Flash_SaveIRCalibChecked(const IR_Simple_Calib_t *calib);
 Flash_Status_t Flash_LoadIRCalibChecked(IR_Simple_Calib_t *calib);
 Flash_Status_t Flash_SaveMPUCalibChecked(const MPU_Calib_Flash_t *mcalib);

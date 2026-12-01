@@ -18,6 +18,8 @@
 #define REC_MAP 1U
 #define REC_IR 2U
 #define REC_MPU 3U
+#define REC_DW 4U
+#define REC_FA 5U
 #define REC_COMMIT FLASH_REC_COMMIT
 #define REC_HEADER_BYTES 20U
 #define REC_COMMIT_OFFSET (FLASH_RECORD_SLOT_BYTES - 4U)
@@ -67,7 +69,7 @@ static uint8_t Flash_Valid(uint32_t address, uint32_t expected_type)
   if (h->magic != REC_MAGIC || (h->version_type >> 16U) != REC_VERSION ||
       h->sequence == 0U || h->length == 0U ||
       h->length > FLASH_RECORD_PAYLOAD_MAX) return 0U;
-  if (type != REC_MAP && type != REC_IR && type != REC_MPU) return 0U;
+  if (type != REC_MAP && type != REC_IR && type != REC_MPU && type != REC_DW && type != REC_FA) return 0U;
   if (expected_type != 0U && type != expected_type) return 0U;
   return h->crc == Flash_RecordCrc32(h, (const void *)(address + REC_HEADER_BYTES));
 }
@@ -275,6 +277,57 @@ Flash_Status_t Flash_LoadMazeChecked(Maze_Persistent_t *pm)
   if (copy.is_valid != MAZE_PERSISTENT_MAGIC) return FLASH_ERR_NOT_FOUND;
   *pm = copy;
   return FLASH_OK; /* Legacy: magic only; no integrity guarantee. */
+}
+
+Flash_Status_t Flash_IRSequence(uint32_t *sequence) {
+  if (!sequence) return FLASH_ERR_ARG;
+  return Flash_FindLatest(REC_IR, 0, sequence);
+}
+
+Flash_Status_t Flash_SaveDWCenter(const Flash_DWCenter *center) {
+  uint32_t sequence;
+  if (!center || !center->left || !center->right || center->left >= 4095 || center->right >= 4095 ||
+      Flash_IRSequence(&sequence) != FLASH_OK || sequence != center->ir_sequence) return FLASH_ERR_ARG;
+  return Flash_Append(REC_DW, center, sizeof(*center));
+}
+
+Flash_Status_t Flash_LoadDWCenter(Flash_DWCenter *center) {
+  uint32_t actual = 0, sequence;
+  Flash_Status_t st;
+  if (!center) return FLASH_ERR_ARG;
+  st = Flash_Load(REC_DW, center, sizeof(*center), &actual);
+  if (st != FLASH_OK) return st;
+  if (actual != sizeof(*center) || Flash_IRSequence(&sequence) != FLASH_OK || sequence != center->ir_sequence ||
+      !center->left || !center->right || center->left >= 4095 || center->right >= 4095) return FLASH_ERR_FORMAT;
+  return FLASH_OK;
+}
+
+static uint8_t Flash_FACenterValid(const Flash_FACenter *center)
+{
+  return center &&
+         center->l90 >= 96U && center->l90 < 4095U &&
+         center->r90 >= 96U && center->r90 < 4095U &&
+         center->wall_off_l90 < center->wall_on_l90 &&
+         center->wall_on_l90 <= center->l90 &&
+         center->wall_off_r90 < center->wall_on_r90 &&
+         center->wall_on_r90 <= center->r90;
+}
+
+Flash_Status_t Flash_SaveFrontCenter(const Flash_FACenter *center)
+{
+  if (!Flash_FACenterValid(center)) return FLASH_ERR_ARG;
+  return Flash_Append(REC_FA, center, sizeof(*center));
+}
+
+Flash_Status_t Flash_LoadFrontCenter(Flash_FACenter *center)
+{
+  uint32_t actual = 0U;
+  Flash_Status_t st;
+  if (!center) return FLASH_ERR_ARG;
+  st = Flash_Load(REC_FA, center, sizeof(*center), &actual);
+  if (st != FLASH_OK) return st;
+  if (actual != sizeof(*center) || !Flash_FACenterValid(center)) return FLASH_ERR_FORMAT;
+  return FLASH_OK;
 }
 
 Flash_Status_t Flash_SaveIRCalibChecked(const IR_Simple_Calib_t *calib)

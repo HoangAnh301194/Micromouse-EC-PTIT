@@ -1,0 +1,264 @@
+#include "turn_arc_core.h"
+#include <math.h>
+#include <string.h>
+
+#define TURN_ARC_PI_F         3.14159265f
+#define TURN_ARC_DEG_TO_RAD_F (TURN_ARC_PI_F / 180.0f)
+
+static float clamp_f(float v, float lo, float hi)
+{
+    return (v < lo) ? lo : ((v > hi) ? hi : v);
+}
+
+static float wrap_angle(float deg)
+{
+    if (!isfinite(deg)) return 0.0f;
+    deg = fmodf(deg + 180.0f, 360.0f);
+    if (deg < 0.0f) deg += 360.0f;
+    return deg - 180.0f;
+}
+
+const char *TurnArc_KindName(uint8_t kind)
+{
+    static const char *const names[TURN_ARC_KIND_COUNT] = {
+        "SS90E", "SS90F", "SS180", "SD45", "DS45", "SD135", "DS135", "DD90"
+    };
+    return (kind < TURN_ARC_KIND_COUNT) ? names[kind] : "INVALID";
+}
+
+float TurnArc_TargetAngleDeg(uint8_t kind, int8_t dir)
+{
+    float s = (dir < 0) ? -1.0f : 1.0f;
+    switch (kind) {
+    case TURN_ARC_SS180: return s * 180.0f;
+    case TURN_ARC_SD45:
+    case TURN_ARC_DS45:  return s * 45.0f;
+    case TURN_ARC_SD135:
+    case TURN_ARC_DS135: return s * 135.0f;
+    default:             return s * 90.0f;
+    }
+}
+
+void TurnArc_GetPreset(uint8_t kind, int8_t dir, TurnArc_Config *out)
+{
+    if (!out) return;
+    if (kind >= TURN_ARC_KIND_COUNT) kind = TURN_ARC_SS90E;
+    out->kind = kind;
+    out->dir = (dir < 0) ? -1 : 1;
+    out->angle_kp = 4.0f;
+    out->gyro_rate_kp = 0.35f;
+    out->heading_kp = 6.0f;
+    out->max_pwm = 1000U;
+
+    switch (kind) {
+    case TURN_ARC_SS90F:
+        out->speed_mm_s = 280.0f;
+        out->max_w_dps = 340.0f;
+        out->alpha_dps2 = 1800.0f;
+        out->entry_mm = 15.0f;
+        out->exit_mm = 15.0f;
+        break;
+    case TURN_ARC_SS180:
+        out->speed_mm_s = 200.0f;
+        out->max_w_dps = 280.0f;
+        out->alpha_dps2 = 1500.0f;
+        out->entry_mm = 20.0f;
+        out->exit_mm = 20.0f;
+        break;
+    case TURN_ARC_SD45:
+    case TURN_ARC_DS45:
+        out->speed_mm_s = 220.0f;
+        out->max_w_dps = 240.0f;
+        out->alpha_dps2 = 1400.0f;
+        out->entry_mm = 15.0f;
+        out->exit_mm = 15.0f;
+        break;
+    case TURN_ARC_SD135:
+    case TURN_ARC_DS135:
+        out->speed_mm_s = 200.0f;
+        out->max_w_dps = 280.0f;
+        out->alpha_dps2 = 1500.0f;
+        out->entry_mm = 15.0f;
+        out->exit_mm = 15.0f;
+        break;
+    case TURN_ARC_DD90:
+        out->speed_mm_s = 220.0f;
+        out->max_w_dps = 280.0f;
+        out->alpha_dps2 = 1400.0f;
+        out->entry_mm = 10.0f;
+        out->exit_mm = 10.0f;
+        break;
+    case TURN_ARC_SS90E:
+    default:
+        out->speed_mm_s = 180.0f;
+        out->max_w_dps = 240.0f;
+        out->alpha_dps2 = 1200.0f;
+        out->entry_mm = 20.0f;
+        out->exit_mm = 20.0f;
+        break;
+    }
+}
+
+uint8_t TurnArc_ConfigValid(const TurnArc_Config *c)
+{
+    return c &&
+           c->kind < TURN_ARC_KIND_COUNT &&
+           (c->dir == 1 || c->dir == -1) &&
+           isfinite(c->speed_mm_s) && c->speed_mm_s >= 80.0f && c->speed_mm_s <= 650.0f &&
+           isfinite(c->max_w_dps) && c->max_w_dps >= 60.0f && c->max_w_dps <= 720.0f &&
+           isfinite(c->alpha_dps2) && c->alpha_dps2 >= 200.0f && c->alpha_dps2 <= 6000.0f &&
+           isfinite(c->entry_mm) && c->entry_mm >= 0.0f && c->entry_mm <= 120.0f &&
+           isfinite(c->exit_mm) && c->exit_mm >= 0.0f && c->exit_mm <= 120.0f &&
+           isfinite(c->angle_kp) && c->angle_kp >= 1.0f && c->angle_kp <= 20.0f &&
+           isfinite(c->gyro_rate_kp) && c->gyro_rate_kp >= 0.0f && c->gyro_rate_kp <= 5.0f &&
+           isfinite(c->heading_kp) && c->heading_kp >= 0.5f && c->heading_kp <= 20.0f &&
+           c->max_pwm >= 200U && c->max_pwm <= 1000U;
+}
+
+void TurnArc_Reset(TurnArc_State *s)
+{
+    if (s) memset(s, 0, sizeof(*s));
+}
+
+void TurnArc_Start(TurnArc_State *s, const TurnArc_Config *c, float initial_yaw_deg)
+{
+    if (!s) return;
+    TurnArc_Reset(s);
+    if (!TurnArc_ConfigValid(c) || !isfinite(initial_yaw_deg)) return;
+
+    s->target_angle_deg = TurnArc_TargetAngleDeg(c->kind, c->dir);
+    s->prev_yaw_deg = initial_yaw_deg;
+    s->angle_error_deg = s->target_angle_deg;
+    s->timeout_s = (fabsf(s->target_angle_deg) > 100.0f) ? 3.5f : 2.8f;
+    if (c->speed_mm_s < 140.0f) s->timeout_s += 1.0f;
+    s->phase = (c->entry_mm > 0.5f) ? TURN_ARC_PHASE_ENTRY : TURN_ARC_PHASE_ACCEL;
+    s->initialized = 1U;
+}
+
+static void cmd_vel_to_wheels(float v_mm_s,
+                              float w_dps,
+                              float *left_pps,
+                              float *right_pps)
+{
+    float v_pps = v_mm_s * TURN_ARC_COUNTS_PER_MM;
+    float diff_pps = 0.5f * TURN_ARC_WHEEL_BASE_MM * (w_dps * TURN_ARC_DEG_TO_RAD_F) *
+                     TURN_ARC_COUNTS_PER_MM;
+    /* Preserve steering differential within +/-TURN_ARC_WHEEL_MAX_PPS; allow inner
+     * wheel reversal only if needed on tight high-w arcs without exceeding bounds. */
+    float raw_l = v_pps - diff_pps;
+    float raw_r = v_pps + diff_pps;
+    if (raw_l > TURN_ARC_WHEEL_MAX_PPS) {
+        raw_r -= (raw_l - TURN_ARC_WHEEL_MAX_PPS);
+        raw_l = TURN_ARC_WHEEL_MAX_PPS;
+    } else if (raw_r > TURN_ARC_WHEEL_MAX_PPS) {
+        raw_l -= (raw_r - TURN_ARC_WHEEL_MAX_PPS);
+        raw_r = TURN_ARC_WHEEL_MAX_PPS;
+    }
+    *left_pps = clamp_f(raw_l, -TURN_ARC_WHEEL_MAX_PPS, TURN_ARC_WHEEL_MAX_PPS);
+    *right_pps = clamp_f(raw_r, -TURN_ARC_WHEEL_MAX_PPS, TURN_ARC_WHEEL_MAX_PPS);
+}
+
+uint8_t TurnArc_Step(TurnArc_State *s,
+                     const TurnArc_Config *c,
+                     float dist_mm,
+                     float yaw_deg,
+                     float gz_dps,
+                     float dt_s)
+{
+    if (!s || !s->initialized || !TurnArc_ConfigValid(c) ||
+        !isfinite(dist_mm) || !isfinite(yaw_deg) || !isfinite(gz_dps) ||
+        !(dt_s >= 0.0005f && dt_s <= 0.02f)) {
+        if (s) TurnArc_Reset(s);
+        return 0U;
+    }
+    if (s->done || s->timed_out || s->phase == TURN_ARC_PHASE_IDLE) return 1U;
+
+    s->rel_yaw_deg += wrap_angle(yaw_deg - s->prev_yaw_deg);
+    s->prev_yaw_deg = yaw_deg;
+    s->elapsed_s += dt_s;
+
+    if (s->elapsed_s >= s->timeout_s) {
+        s->timed_out = 1U;
+        s->phase = TURN_ARC_PHASE_IDLE;
+        s->v_ref_mm_s = s->w_target_dps = s->w_cmd_dps = 0.0f;
+        s->left_ref_pps = s->right_ref_pps = 0.0f;
+        return 1U;
+    }
+
+    float dir = (float)c->dir;
+    float err_deg = s->target_angle_deg - s->rel_yaw_deg;
+    float rem_mag = dir * err_deg;
+    s->angle_error_deg = err_deg;
+
+    if (s->phase == TURN_ARC_PHASE_ENTRY) {
+        if (dist_mm >= c->entry_mm) {
+            s->phase = TURN_ARC_PHASE_ACCEL;
+        } else {
+            float heading_err = s->rel_yaw_deg;
+            s->v_ref_mm_s = c->speed_mm_s;
+            s->w_target_dps = 0.0f;
+            s->w_cmd_dps = clamp_f(-c->heading_kp * heading_err - c->gyro_rate_kp * gz_dps,
+                                   -c->max_w_dps, c->max_w_dps);
+            cmd_vel_to_wheels(s->v_ref_mm_s, s->w_cmd_dps, &s->left_ref_pps, &s->right_ref_pps);
+            return 1U;
+        }
+    }
+
+    if (s->phase == TURN_ARC_PHASE_ACCEL ||
+        s->phase == TURN_ARC_PHASE_CRUISE ||
+        s->phase == TURN_ARC_PHASE_DECEL) {
+        if (rem_mag <= 2.0f) {
+            s->phase = TURN_ARC_PHASE_EXIT;
+            s->exit_start_mm = dist_mm;
+            s->w_target_dps = 0.0f;
+        } else {
+            float w_mag = fabsf(s->w_target_dps);
+            float theta_decel = (w_mag * w_mag) / (2.0f * c->alpha_dps2);
+            if (s->phase == TURN_ARC_PHASE_ACCEL) {
+                w_mag += c->alpha_dps2 * dt_s;
+                if (w_mag >= c->max_w_dps) {
+                    w_mag = c->max_w_dps;
+                    s->phase = TURN_ARC_PHASE_CRUISE;
+                }
+                theta_decel = (w_mag * w_mag) / (2.0f * c->alpha_dps2);
+                if (rem_mag <= theta_decel) s->phase = TURN_ARC_PHASE_DECEL;
+            } else if (s->phase == TURN_ARC_PHASE_CRUISE) {
+                w_mag = c->max_w_dps;
+                if (rem_mag <= theta_decel) s->phase = TURN_ARC_PHASE_DECEL;
+            }
+
+            if (s->phase == TURN_ARC_PHASE_DECEL) {
+                float w_env = sqrtf(2.0f * c->alpha_dps2 * rem_mag);
+                float w_prop = rem_mag * c->angle_kp;
+                w_mag = clamp_f((w_env < w_prop) ? w_env : w_prop, 25.0f, c->max_w_dps);
+            }
+
+            s->v_ref_mm_s = c->speed_mm_s;
+            s->w_target_dps = dir * w_mag;
+            s->w_cmd_dps = clamp_f(s->w_target_dps + c->gyro_rate_kp * (s->w_target_dps - gz_dps),
+                                   -900.0f, 900.0f);
+            cmd_vel_to_wheels(s->v_ref_mm_s, s->w_cmd_dps, &s->left_ref_pps, &s->right_ref_pps);
+            return 1U;
+        }
+    }
+
+    if (s->phase == TURN_ARC_PHASE_EXIT) {
+        float exit_traveled = dist_mm - s->exit_start_mm;
+        float exit_err = s->rel_yaw_deg - s->target_angle_deg;
+        s->angle_error_deg = -exit_err;
+        if (exit_traveled >= c->exit_mm) {
+            s->done = 1U;
+            s->phase = TURN_ARC_PHASE_IDLE;
+            s->v_ref_mm_s = s->w_target_dps = s->w_cmd_dps = 0.0f;
+            s->left_ref_pps = s->right_ref_pps = 0.0f;
+            return 1U;
+        }
+        s->v_ref_mm_s = c->speed_mm_s;
+        s->w_target_dps = 0.0f;
+        s->w_cmd_dps = clamp_f(-c->heading_kp * exit_err - c->gyro_rate_kp * gz_dps,
+                               -c->max_w_dps, c->max_w_dps);
+        cmd_vel_to_wheels(s->v_ref_mm_s, s->w_cmd_dps, &s->left_ref_pps, &s->right_ref_pps);
+    }
+
+    return 1U;
+}

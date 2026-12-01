@@ -1,0 +1,290 @@
+[
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -mthumb -mcpu=cortex-m4 -x assembler-with-cpp -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include -c -o .pio\\build\\mode_menu_96m\\FrameworkCMSIS\\gcc\\startup_stm32f411xe.o C:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Source\\Templates\\gcc\\startup_stm32f411xe.S",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "C:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Source\\Templates\\gcc\\startup_stm32f411xe.S",
+        "output": ".pio\\build\\mode_menu_96m\\FrameworkCMSIS\\gcc\\startup_stm32f411xe.o"
+    },
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -o .pio\\build\\mode_menu_96m\\FrameworkCMSIS\\system_stm32f4xx.o -c -Os -ffunction-sections -fdata-sections -Wall -mthumb -mcpu=cortex-m4 -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include C:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Source\\Templates\\system_stm32f4xx.c",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "C:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Source\\Templates\\system_stm32f4xx.c",
+        "output": ".pio\\build\\mode_menu_96m\\FrameworkCMSIS\\system_stm32f4xx.o"
+    },
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -o .pio\\build\\mode_menu_96m\\src\\ble_benchmark.o -c -Os -ffunction-sections -fdata-sections -Wall -mthumb -mcpu=cortex-m4 -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -Iinclude -Isrc -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include src\\ble_benchmark.c",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "src\\ble_benchmark.c",
+        "output": ".pio\\build\\mode_menu_96m\\src\\ble_benchmark.o"
+    },
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -o .pio\\build\\mode_menu_96m\\src\\ble_rx_diag.o -c -Os -ffunction-sections -fdata-sections -Wall -mthumb -mcpu=cortex-m4 -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -Iinclude -Isrc -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include src\\ble_rx_diag.c",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "src\\ble_rx_diag.c",
+        "output": ".pio\\build\\mode_menu_96m\\src\\ble_rx_diag.o"
+    },
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -o .pio\\build\\mode_menu_96m\\src\\board.o -c -Os -ffunction-sections -fdata-sections -Wall -mthumb -mcpu=cortex-m4 -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -Iinclude -Isrc -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include src\\board.c",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "src\\board.c",
+        "output": ".pio\\build\\mode_menu_96m\\src\\board.o"
+    },
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -o .pio\\build\\mode_menu_96m\\src\\bt_debug.o -c -Os -ffunction-sections -fdata-sections -Wall -mthumb -mcpu=cortex-m4 -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -Iinclude -Isrc -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include src\\bt_debug.c",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "src\\bt_debug.c",
+        "output": ".pio\\build\\mode_menu_96m\\src\\bt_debug.o"
+    },
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -o .pio\\build\\mode_menu_96m\\src\\control.o -c -Os -ffunction-sections -fdata-sections -Wall -mthumb -mcpu=cortex-m4 -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -Iinclude -Isrc -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include src\\control.c",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "src\\control.c",
+        "output": ".pio\\build\\mode_menu_96m\\src\\control.o"
+    },
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -o .pio\\build\\mode_menu_96m\\src\\double_wall.o -c -Os -ffunction-sections -fdata-sections -Wall -mthumb -mcpu=cortex-m4 -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -Iinclude -Isrc -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include src\\double_wall.c",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "src\\double_wall.c",
+        "output": ".pio\\build\\mode_menu_96m\\src\\double_wall.o"
+    },
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -o .pio\\build\\mode_menu_96m\\src\\double_wall_core.o -c -Os -ffunction-sections -fdata-sections -Wall -mthumb -mcpu=cortex-m4 -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -Iinclude -Isrc -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include src\\double_wall_core.c",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "src\\double_wall_core.c",
+        "output": ".pio\\build\\mode_menu_96m\\src\\double_wall_core.o"
+    },
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -o .pio\\build\\mode_menu_96m\\src\\encoder.o -c -Os -ffunction-sections -fdata-sections -Wall -mthumb -mcpu=cortex-m4 -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -Iinclude -Isrc -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include src\\encoder.c",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "src\\encoder.c",
+        "output": ".pio\\build\\mode_menu_96m\\src\\encoder.o"
+    },
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -o .pio\\build\\mode_menu_96m\\src\\encoder_onebox.o -c -Os -ffunction-sections -fdata-sections -Wall -mthumb -mcpu=cortex-m4 -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -Iinclude -Isrc -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include src\\encoder_onebox.c",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "src\\encoder_onebox.c",
+        "output": ".pio\\build\\mode_menu_96m\\src\\encoder_onebox.o"
+    },
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -o .pio\\build\\mode_menu_96m\\src\\encoder_onebox_core.o -c -Os -ffunction-sections -fdata-sections -Wall -mthumb -mcpu=cortex-m4 -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -Iinclude -Isrc -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include src\\encoder_onebox_core.c",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "src\\encoder_onebox_core.c",
+        "output": ".pio\\build\\mode_menu_96m\\src\\encoder_onebox_core.o"
+    },
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -o .pio\\build\\mode_menu_96m\\src\\flash_map_diag.o -c -Os -ffunction-sections -fdata-sections -Wall -mthumb -mcpu=cortex-m4 -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -Iinclude -Isrc -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include src\\flash_map_diag.c",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "src\\flash_map_diag.c",
+        "output": ".pio\\build\\mode_menu_96m\\src\\flash_map_diag.o"
+    },
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -o .pio\\build\\mode_menu_96m\\src\\flash_map_protocol.o -c -Os -ffunction-sections -fdata-sections -Wall -mthumb -mcpu=cortex-m4 -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -Iinclude -Isrc -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include src\\flash_map_protocol.c",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "src\\flash_map_protocol.c",
+        "output": ".pio\\build\\mode_menu_96m\\src\\flash_map_protocol.o"
+    },
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -o .pio\\build\\mode_menu_96m\\src\\flash_record_format.o -c -Os -ffunction-sections -fdata-sections -Wall -mthumb -mcpu=cortex-m4 -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -Iinclude -Isrc -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include src\\flash_record_format.c",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "src\\flash_record_format.c",
+        "output": ".pio\\build\\mode_menu_96m\\src\\flash_record_format.o"
+    },
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -o .pio\\build\\mode_menu_96m\\src\\flash_storage.o -c -Os -ffunction-sections -fdata-sections -Wall -mthumb -mcpu=cortex-m4 -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -Iinclude -Isrc -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include src\\flash_storage.c",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "src\\flash_storage.c",
+        "output": ".pio\\build\\mode_menu_96m\\src\\flash_storage.o"
+    },
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -o .pio\\build\\mode_menu_96m\\src\\fonts.o -c -Os -ffunction-sections -fdata-sections -Wall -mthumb -mcpu=cortex-m4 -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -Iinclude -Isrc -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include src\\fonts.c",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "src\\fonts.c",
+        "output": ".pio\\build\\mode_menu_96m\\src\\fonts.o"
+    },
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -o .pio\\build\\mode_menu_96m\\src\\i2c.o -c -Os -ffunction-sections -fdata-sections -Wall -mthumb -mcpu=cortex-m4 -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -Iinclude -Isrc -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include src\\i2c.c",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "src\\i2c.c",
+        "output": ".pio\\build\\mode_menu_96m\\src\\i2c.o"
+    },
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -o .pio\\build\\mode_menu_96m\\src\\integration_serial.o -c -Os -ffunction-sections -fdata-sections -Wall -mthumb -mcpu=cortex-m4 -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -Iinclude -Isrc -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include src\\integration_serial.c",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "src\\integration_serial.c",
+        "output": ".pio\\build\\mode_menu_96m\\src\\integration_serial.o"
+    },
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -o .pio\\build\\mode_menu_96m\\src\\integration_sweep.o -c -Os -ffunction-sections -fdata-sections -Wall -mthumb -mcpu=cortex-m4 -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -Iinclude -Isrc -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include src\\integration_sweep.c",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "src\\integration_sweep.c",
+        "output": ".pio\\build\\mode_menu_96m\\src\\integration_sweep.o"
+    },
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -o .pio\\build\\mode_menu_96m\\src\\ir_calibration_360.o -c -Os -ffunction-sections -fdata-sections -Wall -mthumb -mcpu=cortex-m4 -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -Iinclude -Isrc -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include src\\ir_calibration_360.c",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "src\\ir_calibration_360.c",
+        "output": ".pio\\build\\mode_menu_96m\\src\\ir_calibration_360.o"
+    },
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -o .pio\\build\\mode_menu_96m\\src\\ir_filter.o -c -Os -ffunction-sections -fdata-sections -Wall -mthumb -mcpu=cortex-m4 -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -Iinclude -Isrc -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include src\\ir_filter.c",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "src\\ir_filter.c",
+        "output": ".pio\\build\\mode_menu_96m\\src\\ir_filter.o"
+    },
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -o .pio\\build\\mode_menu_96m\\src\\ir_filter_burst_diag.o -c -Os -ffunction-sections -fdata-sections -Wall -mthumb -mcpu=cortex-m4 -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -Iinclude -Isrc -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include src\\ir_filter_burst_diag.c",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "src\\ir_filter_burst_diag.c",
+        "output": ".pio\\build\\mode_menu_96m\\src\\ir_filter_burst_diag.o"
+    },
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -o .pio\\build\\mode_menu_96m\\src\\ir_filter_diag.o -c -Os -ffunction-sections -fdata-sections -Wall -mthumb -mcpu=cortex-m4 -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -Iinclude -Isrc -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include src\\ir_filter_diag.c",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "src\\ir_filter_diag.c",
+        "output": ".pio\\build\\mode_menu_96m\\src\\ir_filter_diag.o"
+    },
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -o .pio\\build\\mode_menu_96m\\src\\ir_oled_test.o -c -Os -ffunction-sections -fdata-sections -Wall -mthumb -mcpu=cortex-m4 -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -Iinclude -Isrc -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include src\\ir_oled_test.c",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "src\\ir_oled_test.c",
+        "output": ".pio\\build\\mode_menu_96m\\src\\ir_oled_test.o"
+    },
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -o .pio\\build\\mode_menu_96m\\src\\ir_sensor.o -c -Os -ffunction-sections -fdata-sections -Wall -mthumb -mcpu=cortex-m4 -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -Iinclude -Isrc -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include src\\ir_sensor.c",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "src\\ir_sensor.c",
+        "output": ".pio\\build\\mode_menu_96m\\src\\ir_sensor.o"
+    },
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -o .pio\\build\\mode_menu_96m\\src\\ir_wall_signal.o -c -Os -ffunction-sections -fdata-sections -Wall -mthumb -mcpu=cortex-m4 -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -Iinclude -Isrc -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include src\\ir_wall_signal.c",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "src\\ir_wall_signal.c",
+        "output": ".pio\\build\\mode_menu_96m\\src\\ir_wall_signal.o"
+    },
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -o .pio\\build\\mode_menu_96m\\src\\main.o -c -Os -ffunction-sections -fdata-sections -Wall -mthumb -mcpu=cortex-m4 -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -Iinclude -Isrc -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include src\\main.c",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "src\\main.c",
+        "output": ".pio\\build\\mode_menu_96m\\src\\main.o"
+    },
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -o .pio\\build\\mode_menu_96m\\src\\main_runtime.o -c -Os -ffunction-sections -fdata-sections -Wall -mthumb -mcpu=cortex-m4 -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -Iinclude -Isrc -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include src\\main_runtime.c",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "src\\main_runtime.c",
+        "output": ".pio\\build\\mode_menu_96m\\src\\main_runtime.o"
+    },
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -o .pio\\build\\mode_menu_96m\\src\\maze_sensor_capture.o -c -Os -ffunction-sections -fdata-sections -Wall -mthumb -mcpu=cortex-m4 -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -Iinclude -Isrc -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include src\\maze_sensor_capture.c",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "src\\maze_sensor_capture.c",
+        "output": ".pio\\build\\mode_menu_96m\\src\\maze_sensor_capture.o"
+    },
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -o .pio\\build\\mode_menu_96m\\src\\mode_menu.o -c -Os -ffunction-sections -fdata-sections -Wall -mthumb -mcpu=cortex-m4 -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -Iinclude -Isrc -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include src\\mode_menu.c",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "src\\mode_menu.c",
+        "output": ".pio\\build\\mode_menu_96m\\src\\mode_menu.o"
+    },
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -o .pio\\build\\mode_menu_96m\\src\\mode_test_resources.o -c -Os -ffunction-sections -fdata-sections -Wall -mthumb -mcpu=cortex-m4 -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -Iinclude -Isrc -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include src\\mode_test_resources.c",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "src\\mode_test_resources.c",
+        "output": ".pio\\build\\mode_menu_96m\\src\\mode_test_resources.o"
+    },
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -o .pio\\build\\mode_menu_96m\\src\\motion.o -c -Os -ffunction-sections -fdata-sections -Wall -mthumb -mcpu=cortex-m4 -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -Iinclude -Isrc -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include src\\motion.c",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "src\\motion.c",
+        "output": ".pio\\build\\mode_menu_96m\\src\\motion.o"
+    },
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -o .pio\\build\\mode_menu_96m\\src\\motor.o -c -Os -ffunction-sections -fdata-sections -Wall -mthumb -mcpu=cortex-m4 -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -Iinclude -Isrc -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include src\\motor.c",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "src\\motor.c",
+        "output": ".pio\\build\\mode_menu_96m\\src\\motor.o"
+    },
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -o .pio\\build\\mode_menu_96m\\src\\motor_startup.o -c -Os -ffunction-sections -fdata-sections -Wall -mthumb -mcpu=cortex-m4 -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -Iinclude -Isrc -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include src\\motor_startup.c",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "src\\motor_startup.c",
+        "output": ".pio\\build\\mode_menu_96m\\src\\motor_startup.o"
+    },
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -o .pio\\build\\mode_menu_96m\\src\\motor_test.o -c -Os -ffunction-sections -fdata-sections -Wall -mthumb -mcpu=cortex-m4 -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -Iinclude -Isrc -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include src\\motor_test.c",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "src\\motor_test.c",
+        "output": ".pio\\build\\mode_menu_96m\\src\\motor_test.o"
+    },
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -o .pio\\build\\mode_menu_96m\\src\\mpu6050.o -c -Os -ffunction-sections -fdata-sections -Wall -mthumb -mcpu=cortex-m4 -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -Iinclude -Isrc -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include src\\mpu6050.c",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "src\\mpu6050.c",
+        "output": ".pio\\build\\mode_menu_96m\\src\\mpu6050.o"
+    },
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -o .pio\\build\\mode_menu_96m\\src\\oled_mpu_diag.o -c -Os -ffunction-sections -fdata-sections -Wall -mthumb -mcpu=cortex-m4 -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -Iinclude -Isrc -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include src\\oled_mpu_diag.c",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "src\\oled_mpu_diag.c",
+        "output": ".pio\\build\\mode_menu_96m\\src\\oled_mpu_diag.o"
+    },
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -o .pio\\build\\mode_menu_96m\\src\\oled_shared.o -c -Os -ffunction-sections -fdata-sections -Wall -mthumb -mcpu=cortex-m4 -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -Iinclude -Isrc -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include src\\oled_shared.c",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "src\\oled_shared.c",
+        "output": ".pio\\build\\mode_menu_96m\\src\\oled_shared.o"
+    },
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -o .pio\\build\\mode_menu_96m\\src\\pid.o -c -Os -ffunction-sections -fdata-sections -Wall -mthumb -mcpu=cortex-m4 -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -Iinclude -Isrc -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include src\\pid.c",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "src\\pid.c",
+        "output": ".pio\\build\\mode_menu_96m\\src\\pid.o"
+    },
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -o .pio\\build\\mode_menu_96m\\src\\ssd1306.o -c -Os -ffunction-sections -fdata-sections -Wall -mthumb -mcpu=cortex-m4 -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -Iinclude -Isrc -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include src\\ssd1306.c",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "src\\ssd1306.c",
+        "output": ".pio\\build\\mode_menu_96m\\src\\ssd1306.o"
+    },
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -o .pio\\build\\mode_menu_96m\\src\\system_timer.o -c -Os -ffunction-sections -fdata-sections -Wall -mthumb -mcpu=cortex-m4 -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -Iinclude -Isrc -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include src\\system_timer.c",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "src\\system_timer.c",
+        "output": ".pio\\build\\mode_menu_96m\\src\\system_timer.o"
+    },
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -o .pio\\build\\mode_menu_96m\\src\\uart.o -c -Os -ffunction-sections -fdata-sections -Wall -mthumb -mcpu=cortex-m4 -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -Iinclude -Isrc -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include src\\uart.c",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "src\\uart.c",
+        "output": ".pio\\build\\mode_menu_96m\\src\\uart.o"
+    },
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -o .pio\\build\\mode_menu_96m\\src\\uart_bench.o -c -Os -ffunction-sections -fdata-sections -Wall -mthumb -mcpu=cortex-m4 -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -Iinclude -Isrc -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include src\\uart_bench.c",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "src\\uart_bench.c",
+        "output": ".pio\\build\\mode_menu_96m\\src\\uart_bench.o"
+    },
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -o .pio\\build\\mode_menu_96m\\src\\wall_pid_test.o -c -Os -ffunction-sections -fdata-sections -Wall -mthumb -mcpu=cortex-m4 -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -Iinclude -Isrc -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include src\\wall_pid_test.c",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "src\\wall_pid_test.c",
+        "output": ".pio\\build\\mode_menu_96m\\src\\wall_pid_test.o"
+    },
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -o .pio\\build\\mode_menu_96m\\src\\wall_pid_test_core.o -c -Os -ffunction-sections -fdata-sections -Wall -mthumb -mcpu=cortex-m4 -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -Iinclude -Isrc -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include src\\wall_pid_test_core.c",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "src\\wall_pid_test_core.c",
+        "output": ".pio\\build\\mode_menu_96m\\src\\wall_pid_test_core.o"
+    },
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -o .pio\\build\\mode_menu_96m\\src\\wall_pid_trace.o -c -Os -ffunction-sections -fdata-sections -Wall -mthumb -mcpu=cortex-m4 -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -Iinclude -Isrc -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include src\\wall_pid_trace.c",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "src\\wall_pid_trace.c",
+        "output": ".pio\\build\\mode_menu_96m\\src\\wall_pid_trace.o"
+    },
+    {
+        "command": "C:\\Users\\HoangAnh\\.platformio\\packages\\toolchain-gccarmnoneeabi\\bin\\arm-none-eabi-gcc.exe -o .pio\\build\\mode_menu_96m\\src\\wheel_speed_pid.o -c -Os -ffunction-sections -fdata-sections -Wall -mthumb -mcpu=cortex-m4 -DPLATFORMIO=60200 -DSTM32F4 -DSTM32F411xE -DSTM32F4xx -DCLOCK_VALIDATE_96M=1 -DCLOCK_HSI_TRIM=25 -DMPU_SAMPLING_POLICY_B=1 -DMPU_TIM11_TICK_SCHED=1 -DMPU_TEMP_MONITOR=1 -DOLED_SHARED_I2C=1 -DMODE_MENU_ONLY=1 -DF_CPU=100000000L -Iinclude -Isrc -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis\\CMSIS\\Include -IC:\\Users\\HoangAnh\\.platformio\\packages\\framework-cmsis-stm32f4\\Include src\\wheel_speed_pid.c",
+        "directory": "D:\\Micromouse-EC-PTIT",
+        "file": "src\\wheel_speed_pid.c",
+        "output": ".pio\\build\\mode_menu_96m\\src\\wheel_speed_pid.o"
+    }
+]

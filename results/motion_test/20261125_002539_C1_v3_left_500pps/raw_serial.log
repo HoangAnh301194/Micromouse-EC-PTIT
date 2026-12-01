@@ -1,0 +1,129 @@
+2026-11-25T00:25:39.311 | t=698633 state=0 ph=0 encL=0 encR=0 vL=0 vR=0 vRefL=0 vRefR=0 pL=0 pR=0 aL=0 aR=0 yaw=-0.01 gz=0.00 d=165.0 e=0.00 sat=0
+2026-11-25T00:25:39.311 | EXT,t=698633,vR=0.0,wR=0.0,vM=0.0,wM=0.0,iL=0.0,iR=0.0,res=1
+2026-11-25T00:25:39.320 | t=698653 state=0 ph=0 encL=0 encR=0 vL=0 vR=0 vRefL=0 vRefR=0 pL=0 pR=0 aL=0 aR=0 yaw=-0.01 gz=0.00 d=165.0 e=0.00 sat=0
+2026-11-25T00:25:39.339 | ACK,4,HB,OK
+2026-11-25T00:25:39.339 | ACK,5,WTEST,STARTED
+2026-11-25T00:25:39.368 | t=698673 state=4 ph=0 encL=0 encR=0 vL=0 vR=0 vRefL=500 vRefR=0 pL=346 pR=0 aL=20 aR=0 yaw=-0.01 gz=0.00 d=0.0 e=0.00 sat=0
+2026-11-25T00:25:39.371 | t=698693 state=4 ph=0 encL=2 encR=0 vL=143 vR=0 vRefL=500 vRefR=0 pL=339 pR=0 aL=347 aR=0 yaw=-0.01 gz=0.00 d=0.1 e=0.00 sat=0
+2026-11-25T00:25:39.395 | t=698713 state=4 ph=0 encL=5 encR=0 vL=160 vR=0 vRefL=500 vRefR=0 pL=342 pR=0 aL=340 aR=0 yaw=-0.01 gz=0.00 d=0.2 e=0.00 sat=0
+2026-11-25T00:25:39.417 | t=698733 state=4 ph=0 encL=11 encR=0 vL=307 vR=0 vRefL=500 vRefR=0 pL=332 pR=0 aL=329 aR=0 yaw=-0.01 gz=0.00 d=0.4 e=0.00 sat=0
+2026-11-25T00:25:39.421 | EXT,t=698733,vR=18.7,wR=-25.5,vM=11.5,wM=-15.7,iL=22.8,iR=0.0,res=0
+2026-11-25T00:25:39.440 | t=698753 state=4 ph=0 encL=20 encR=0 vL=456 vR=0 vRefL=500 vRefR=0 pL=320 pR=0 aL=326 aR=0 yaw=-0.01 gz=0.00 d=0.7 e=0.00 sat=0
+2026-11-25T00:25:39.459 | t=698773 state=4 ph=0 encL=29 encR=0 vL=472 vR=0 vRefL=500 vRefR=0 pL=320 pR=0 aL=325 aR=0 yaw=-0.01 gz=0.00 d=1.1 e=0.00 sat=0
+2026-11-25T00:25:39.477 | t=698793 state=4 ph=0 encL=39 encR=0 vL=514 vR=0 vRefL=500 vRefR=0 pL=316 pR=0 aL=321 aR=0 yaw=-0.01 gz=0.00 d=1.5 e=0.00 sat=0
+2026-11-25T00:25:39.500 | t=698813 state=4 ph=0 encL=49 encR=0 vL=524 vR=0 vRefL=500 vRefR=0 pL=315 pR=0 aL=320 aR=0 yaw=-0.01 gz=0.00 d=1.8 e=0.00 sat=0
+2026-11-25T00:25:39.506 | t=698833 state=4 ph=0 encL=59 encR=0 vL=508 vR=0 vRefL=500 vRefR=0 pL=317 pR=0 aL=311 aR=0 yaw=-0.01 gz=0.00 d=2.2 e=0.00 sat=0
+2026-11-25T00:25:39.555 | EXT,t=698833,vR=18.7,wR=-25.5,vM=19.0,wM=-25.9,iL=26.6,iR=0.0,res=0
+2026-11-25T00:25:39.559 | t=698853 state=4 ph=0 encL=69 encR=0 vL=493 vR=0 vRefL=500 vRefR=0 pL=318 pR=0 aL=313 aR=0 yaw=-0.01 gz=0.00 d=2.6 e=0.00 sat=0
+2026-11-25T00:25:39.562 | t=698873 state=4 ph=0 encL=79 encR=0 vL=476 vR=0 vRefL=500 vRefR=0 pL=319 pR=0 aL=314 aR=0 yaw=-0.01 gz=0.00 d=3.0 e=0.00 sat=0
+2026-11-25T00:25:39.585 | t=698893 state=4 ph=0 encL=90 encR=0 vL=555 vR=0 vRefL=500 vRefR=0 pL=312 pR=0 aL=316 aR=0 yaw=-0.01 gz=0.00 d=3.4 e=0.00 sat=0
+2026-11-25T00:25:39.590 | t=698913 state=4 ph=0 encL=100 encR=0 vL=538 vR=0 vRefL=500 vRefR=0 pL=313 pR=0 aL=318 aR=0 yaw=-0.01 gz=0.00 d=3.7 e=0.00 sat=0
+2026-11-25T00:25:39.609 | t=698933 state=4 ph=0 encL=110 encR=0 vL=527 vR=0 vRefL=500 vRefR=0 pL=314 pR=0 aL=319 aR=0 yaw=-0.01 gz=0.00 d=4.1 e=0.00 sat=0
+2026-11-25T00:25:39.612 | EXT,t=698933,vR=18.7,wR=-25.5,vM=19.7,wM=-26.9,iL=25.7,iR=0.0,res=0
+2026-11-25T00:25:39.631 | t=698953 state=4 ph=0 encL=120 encR=0 vL=512 vR=0 vRefL=500 vRefR=0 pL=315 pR=0 aL=320 aR=0 yaw=-0.01 gz=0.00 d=4.5 e=0.00 sat=0
+2026-11-25T00:25:39.631 | ACK,6,HB,OK
+2026-11-25T00:25:39.655 | t=698973 state=4 ph=0 encL=130 encR=0 vL=484 vR=0 vRefL=500 vRefR=0 pL=318 pR=0 aL=313 aR=0 yaw=-0.01 gz=0.00 d=4.9 e=0.00 sat=0
+2026-11-25T00:25:39.676 | t=698993 state=4 ph=0 encL=140 encR=0 vL=478 vR=0 vRefL=500 vRefR=0 pL=318 pR=0 aL=314 aR=0 yaw=-0.01 gz=0.00 d=5.2 e=0.00 sat=0
+2026-11-25T00:25:39.701 | t=699013 state=4 ph=0 encL=150 encR=0 vL=474 vR=0 vRefL=500 vRefR=0 pL=319 pR=0 aL=314 aR=0 yaw=-0.01 gz=0.00 d=5.6 e=0.00 sat=0
+2026-11-25T00:25:39.705 | t=699033 state=4 ph=0 encL=160 encR=0 vL=460 vR=0 vRefL=500 vRefR=0 pL=320 pR=0 aL=315 aR=0 yaw=-0.01 gz=0.00 d=6.0 e=0.00 sat=0
+2026-11-25T00:25:39.709 | EXT,t=699033,vR=18.7,wR=-25.5,vM=17.2,wM=-23.5,iL=25.1,iR=0.0,res=0
+2026-11-25T00:25:39.736 | t=699053 state=4 ph=0 encL=171 encR=0 vL=541 vR=0 vRefL=500 vRefR=0 pL=312 pR=0 aL=317 aR=0 yaw=-0.01 gz=0.00 d=6.4 e=0.00 sat=0
+2026-11-25T00:25:39.751 | t=699073 state=4 ph=0 encL=181 encR=0 vL=528 vR=0 vRefL=500 vRefR=0 pL=314 pR=0 aL=318 aR=0 yaw=-0.01 gz=0.00 d=6.8 e=0.00 sat=0
+2026-11-25T00:25:39.771 | t=699093 state=4 ph=0 encL=191 encR=0 vL=518 vR=0 vRefL=500 vRefR=0 pL=314 pR=0 aL=319 aR=0 yaw=-0.01 gz=0.00 d=7.1 e=0.00 sat=0
+2026-11-25T00:25:39.792 | t=699113 state=4 ph=0 encL=201 encR=0 vL=490 vR=0 vRefL=500 vRefR=0 pL=317 pR=0 aL=312 aR=0 yaw=-0.01 gz=0.00 d=7.5 e=0.00 sat=0
+2026-11-25T00:25:39.815 | t=699133 state=4 ph=0 encL=211 encR=0 vL=480 vR=0 vRefL=500 vRefR=0 pL=318 pR=0 aL=313 aR=0 yaw=-0.01 gz=0.00 d=7.9 e=0.00 sat=0
+2026-11-25T00:25:39.815 | EXT,t=699133,vR=18.7,wR=-25.5,vM=17.9,wM=-24.5,iL=24.3,iR=0.0,res=0
+2026-11-25T00:25:39.841 | t=699153 state=4 ph=0 encL=221 encR=0 vL=474 vR=0 vRefL=500 vRefR=0 pL=318 pR=0 aL=313 aR=0 yaw=-0.01 gz=0.00 d=8.3 e=0.00 sat=0
+2026-11-25T00:25:39.860 | t=699173 state=4 ph=0 encL=231 encR=0 vL=458 vR=0 vRefL=500 vRefR=0 pL=319 pR=0 aL=315 aR=0 yaw=-0.01 gz=0.00 d=8.6 e=0.00 sat=0
+2026-11-25T00:25:39.879 | t=699193 state=4 ph=0 encL=242 encR=0 vL=537 vR=0 vRefL=500 vRefR=0 pL=312 pR=0 aL=317 aR=0 yaw=-0.01 gz=0.00 d=9.0 e=0.00 sat=0
+2026-11-25T00:25:39.903 | t=699213 state=4 ph=0 encL=252 encR=0 vL=529 vR=0 vRefL=500 vRefR=0 pL=313 pR=0 aL=318 aR=0 yaw=-0.01 gz=0.00 d=9.4 e=0.00 sat=0
+2026-11-25T00:25:39.906 | t=699233 state=4 ph=0 encL=262 encR=0 vL=523 vR=0 vRefL=500 vRefR=0 pL=313 pR=0 aL=318 aR=0 yaw=-0.01 gz=0.00 d=9.8 e=0.00 sat=0
+2026-11-25T00:25:39.912 | EXT,t=699233,vR=18.7,wR=-25.5,vM=19.6,wM=-26.7,iL=23.7,iR=0.0,res=0
+2026-11-25T00:25:39.932 | t=699253 state=4 ph=0 encL=272 encR=0 vL=502 vR=0 vRefL=500 vRefR=0 pL=315 pR=0 aL=310 aR=0 yaw=-0.01 gz=0.00 d=10.2 e=0.00 sat=0
+2026-11-25T00:25:39.933 | ACK,7,HB,OK
+2026-11-25T00:25:39.951 | t=699273 state=4 ph=0 encL=282 encR=0 vL=489 vR=0 vRefL=500 vRefR=0 pL=316 pR=0 aL=311 aR=0 yaw=-0.01 gz=0.00 d=10.5 e=0.00 sat=0
+2026-11-25T00:25:39.976 | t=699293 state=4 ph=0 encL=292 encR=0 vL=475 vR=0 vRefL=500 vRefR=0 pL=317 pR=0 aL=313 aR=0 yaw=-0.01 gz=0.00 d=10.9 e=0.00 sat=0
+2026-11-25T00:25:39.995 | t=699313 state=4 ph=0 encL=302 encR=0 vL=473 vR=0 vRefL=500 vRefR=0 pL=317 pR=0 aL=313 aR=0 yaw=-0.01 gz=0.00 d=11.3 e=0.00 sat=0
+2026-11-25T00:25:39.999 | t=699333 state=4 ph=0 encL=313 encR=0 vL=545 vR=0 vRefL=500 vRefR=0 pL=311 pR=0 aL=315 aR=0 yaw=-0.01 gz=0.00 d=11.7 e=0.00 sat=0
+2026-11-25T00:25:40.020 | EXT,t=699333,vR=18.7,wR=-25.5,vM=20.4,wM=-27.8,iL=22.9,iR=0.0,res=0
+2026-11-25T00:25:40.039 | t=699353 state=4 ph=0 encL=323 encR=0 vL=538 vR=0 vRefL=500 vRefR=0 pL=311 pR=0 aL=316 aR=0 yaw=-0.01 gz=0.00 d=12.1 e=0.00 sat=0
+2026-11-25T00:25:40.042 | t=699373 state=4 ph=0 encL=333 encR=0 vL=527 vR=0 vRefL=500 vRefR=0 pL=312 pR=0 aL=317 aR=0 yaw=-0.01 gz=0.00 d=12.4 e=0.00 sat=0
+2026-11-25T00:25:40.104 | t=699393 state=4 ph=0 encL=343 encR=0 vL=521 vR=0 vRefL=500 vRefR=0 pL=313 pR=0 aL=318 aR=0 yaw=-0.01 gz=0.00 d=12.8 e=0.00 sat=0
+2026-11-25T00:25:40.107 | t=699413 state=4 ph=0 encL=353 encR=0 vL=512 vR=0 vRefL=500 vRefR=0 pL=314 pR=0 aL=318 aR=0 yaw=-0.01 gz=0.00 d=13.2 e=0.00 sat=0
+2026-11-25T00:25:40.111 | t=699433 state=4 ph=0 encL=363 encR=0 vL=505 vR=0 vRefL=500 vRefR=0 pL=314 pR=0 aL=319 aR=0 yaw=-0.01 gz=0.00 d=13.6 e=0.00 sat=0
+2026-11-25T00:25:40.117 | EXT,t=699433,vR=18.7,wR=-25.5,vM=18.9,wM=-25.8,iL=22.5,iR=0.0,res=0
+2026-11-25T00:25:40.139 | t=699453 state=4 ph=0 encL=373 encR=0 vL=494 vR=0 vRefL=500 vRefR=0 pL=315 pR=0 aL=320 aR=0 yaw=-0.01 gz=0.00 d=13.9 e=0.00 sat=0
+2026-11-25T00:25:40.176 | t=699473 state=4 ph=0 encL=383 encR=0 vL=478 vR=0 vRefL=500 vRefR=0 pL=316 pR=0 aL=312 aR=0 yaw=-0.01 gz=0.00 d=14.3 e=0.00 sat=0
+2026-11-25T00:25:40.180 | t=699493 state=4 ph=0 encL=393 encR=0 vL=474 vR=0 vRefL=500 vRefR=0 pL=317 pR=0 aL=312 aR=0 yaw=-0.01 gz=0.00 d=14.7 e=0.00 sat=0
+2026-11-25T00:25:40.186 | t=699513 state=4 ph=0 encL=403 encR=0 vL=471 vR=0 vRefL=500 vRefR=0 pL=317 pR=0 aL=312 aR=0 yaw=-0.01 gz=0.00 d=15.1 e=0.00 sat=0
+2026-11-25T00:25:40.209 | t=699533 state=4 ph=0 encL=414 encR=0 vL=570 vR=0 vRefL=500 vRefR=0 pL=308 pR=0 aL=312 aR=0 yaw=-0.01 gz=0.00 d=15.5 e=0.00 sat=0
+2026-11-25T00:25:40.209 | EXT,t=699533,vR=18.7,wR=-25.5,vM=21.3,wM=-29.1,iL=22.1,iR=0.0,res=0
+2026-11-25T00:25:40.234 | t=699553 state=4 ph=0 encL=424 encR=0 vL=545 vR=0 vRefL=500 vRefR=0 pL=310 pR=0 aL=315 aR=0 yaw=-0.01 gz=0.00 d=15.8 e=0.00 sat=0
+2026-11-25T00:25:40.234 | ACK,8,HB,OK
+2026-11-25T00:25:40.252 | t=699573 state=4 ph=0 encL=434 encR=0 vL=540 vR=0 vRefL=500 vRefR=0 pL=311 pR=0 aL=315 aR=0 yaw=-0.01 gz=0.00 d=16.2 e=0.00 sat=0
+2026-11-25T00:25:40.274 | t=699593 state=4 ph=0 encL=444 encR=0 vL=531 vR=0 vRefL=500 vRefR=0 pL=311 pR=0 aL=316 aR=0 yaw=-0.01 gz=0.00 d=16.6 e=0.00 sat=0
+2026-11-25T00:25:40.296 | t=699613 state=4 ph=0 encL=454 encR=0 vL=528 vR=0 vRefL=500 vRefR=0 pL=312 pR=0 aL=316 aR=0 yaw=-0.01 gz=0.00 d=17.0 e=0.00 sat=0
+2026-11-25T00:25:40.300 | t=699633 state=4 ph=0 encL=464 encR=0 vL=526 vR=0 vRefL=500 vRefR=0 pL=312 pR=0 aL=316 aR=0 yaw=-0.01 gz=0.00 d=17.3 e=0.00 sat=0
+2026-11-25T00:25:40.320 | EXT,t=699633,vR=18.7,wR=-25.5,vM=19.7,wM=-26.8,iL=21.7,iR=0.0,res=0
+2026-11-25T00:25:40.339 | t=699653 state=4 ph=0 encL=474 encR=0 vL=526 vR=0 vRefL=500 vRefR=0 pL=312 pR=0 aL=317 aR=0 yaw=-0.01 gz=0.00 d=17.7 e=0.00 sat=0
+2026-11-25T00:25:40.357 | t=699673 state=4 ph=0 encL=484 encR=0 vL=499 vR=0 vRefL=500 vRefR=0 pL=314 pR=0 aL=309 aR=0 yaw=-0.01 gz=0.00 d=18.1 e=0.00 sat=0
+2026-11-25T00:25:40.382 | t=699693 state=4 ph=0 encL=494 encR=0 vL=482 vR=0 vRefL=500 vRefR=0 pL=315 pR=0 aL=311 aR=0 yaw=-0.01 gz=0.00 d=18.4 e=0.00 sat=0
+2026-11-25T00:25:40.401 | t=699713 state=4 ph=0 encL=504 encR=0 vL=478 vR=0 vRefL=500 vRefR=0 pL=316 pR=0 aL=311 aR=0 yaw=-0.01 gz=0.00 d=18.8 e=0.00 sat=0
+2026-11-25T00:25:40.405 | t=699733 state=4 ph=0 encL=514 encR=0 vL=474 vR=0 vRefL=500 vRefR=0 pL=316 pR=0 aL=311 aR=0 yaw=-0.01 gz=0.00 d=19.2 e=0.00 sat=0
+2026-11-25T00:25:40.439 | EXT,t=699733,vR=18.7,wR=-25.5,vM=17.7,wM=-24.2,iL=21.3,iR=0.0,res=0
+2026-11-25T00:25:40.443 | t=699753 state=4 ph=0 encL=524 encR=0 vL=473 vR=0 vRefL=500 vRefR=0 pL=316 pR=0 aL=311 aR=0 yaw=-0.01 gz=0.00 d=19.6 e=0.00 sat=0
+2026-11-25T00:25:40.473 | t=699773 state=4 ph=0 encL=534 encR=0 vL=464 vR=0 vRefL=500 vRefR=0 pL=317 pR=0 aL=312 aR=0 yaw=-0.01 gz=0.00 d=19.9 e=0.00 sat=0
+2026-11-25T00:25:40.477 | t=699793 state=4 ph=0 encL=544 encR=0 vL=470 vR=0 vRefL=500 vRefR=0 pL=316 pR=0 aL=312 aR=0 yaw=-0.01 gz=0.00 d=20.3 e=0.00 sat=0
+2026-11-25T00:25:40.498 | t=699813 state=4 ph=0 encL=554 encR=0 vL=460 vR=0 vRefL=500 vRefR=0 pL=317 pR=0 aL=313 aR=0 yaw=-0.01 gz=0.00 d=20.7 e=0.00 sat=0
+2026-11-25T00:25:40.536 | t=699833 state=4 ph=0 encL=564 encR=0 vL=444 vR=0 vRefL=500 vRefR=0 pL=319 pR=0 aL=314 aR=0 yaw=-0.01 gz=0.00 d=21.1 e=0.00 sat=0
+2026-11-25T00:25:40.536 | EXT,t=699833,vR=18.7,wR=-25.5,vM=16.6,wM=-22.6,iL=21.0,iR=0.0,res=0
+2026-11-25T00:25:40.555 | t=699853 state=4 ph=0 encL=575 encR=0 vL=543 vR=0 vRefL=500 vRefR=0 pL=310 pR=0 aL=314 aR=0 yaw=-0.01 gz=0.00 d=21.5 e=0.00 sat=0
+2026-11-25T00:25:40.555 | ACK,9,HB,OK
+2026-11-25T00:25:40.559 | t=699873 state=4 ph=0 encL=584 encR=0 vL=445 vR=0 vRefL=500 vRefR=0 pL=319 pR=0 aL=314 aR=0 yaw=-0.01 gz=0.00 d=21.8 e=0.00 sat=0
+2026-11-25T00:25:40.579 | t=699893 state=4 ph=0 encL=594 encR=0 vL=435 vR=0 vRefL=500 vRefR=0 pL=319 pR=0 aL=315 aR=0 yaw=-0.01 gz=0.00 d=22.2 e=0.00 sat=0
+2026-11-25T00:25:40.606 | t=699913 state=4 ph=0 encL=605 encR=0 vL=533 vR=0 vRefL=500 vRefR=0 pL=310 pR=0 aL=315 aR=0 yaw=-0.01 gz=0.00 d=22.6 e=0.00 sat=0
+2026-11-25T00:25:40.610 | t=699933 state=4 ph=0 encL=614 encR=0 vL=439 vR=0 vRefL=500 vRefR=0 pL=319 pR=0 aL=315 aR=0 yaw=-0.01 gz=0.00 d=22.9 e=0.00 sat=0
+2026-11-25T00:25:40.613 | EXT,t=699933,vR=18.7,wR=-25.5,vM=16.4,wM=-22.4,iL=21.0,iR=0.0,res=0
+2026-11-25T00:25:40.634 | t=699953 state=4 ph=0 encL=624 encR=0 vL=429 vR=0 vRefL=500 vRefR=0 pL=320 pR=0 aL=316 aR=0 yaw=-0.01 gz=0.00 d=23.3 e=0.00 sat=0
+2026-11-25T00:25:40.652 | t=699973 state=4 ph=0 encL=635 encR=0 vL=528 vR=0 vRefL=500 vRefR=0 pL=311 pR=0 aL=316 aR=0 yaw=-0.01 gz=0.00 d=23.7 e=0.00 sat=0
+2026-11-25T00:25:40.676 | t=699993 state=4 ph=0 encL=645 encR=0 vL=526 vR=0 vRefL=500 vRefR=0 pL=311 pR=0 aL=316 aR=0 yaw=-0.01 gz=0.00 d=24.1 e=0.00 sat=0
+2026-11-25T00:25:40.695 | t=700013 state=4 ph=0 encL=655 encR=0 vL=524 vR=0 vRefL=500 vRefR=0 pL=311 pR=0 aL=316 aR=0 yaw=-0.01 gz=0.00 d=24.5 e=0.00 sat=0
+2026-11-25T00:25:40.714 | t=700033 state=4 ph=0 encL=665 encR=0 vL=526 vR=0 vRefL=500 vRefR=0 pL=311 pR=0 aL=316 aR=0 yaw=-0.01 gz=0.00 d=24.8 e=0.00 sat=0
+2026-11-25T00:25:40.717 | EXT,t=700033,vR=18.7,wR=-25.5,vM=19.6,wM=-26.8,iL=20.7,iR=0.0,res=0
+2026-11-25T00:25:40.737 | t=700053 state=4 ph=0 encL=675 encR=0 vL=518 vR=0 vRefL=500 vRefR=0 pL=312 pR=0 aL=317 aR=0 yaw=-0.01 gz=0.00 d=25.2 e=0.00 sat=0
+2026-11-25T00:25:40.756 | t=700073 state=4 ph=0 encL=685 encR=0 vL=513 vR=0 vRefL=500 vRefR=0 pL=312 pR=0 aL=317 aR=0 yaw=-0.01 gz=0.00 d=25.6 e=0.00 sat=0
+2026-11-25T00:25:40.781 | t=700093 state=4 ph=0 encL=695 encR=0 vL=504 vR=0 vRefL=500 vRefR=0 pL=313 pR=0 aL=318 aR=0 yaw=-0.01 gz=0.00 d=26.0 e=0.00 sat=0
+2026-11-25T00:25:40.801 | t=700113 state=4 ph=0 encL=705 encR=0 vL=486 vR=0 vRefL=500 vRefR=0 pL=314 pR=0 aL=310 aR=0 yaw=-0.01 gz=0.00 d=26.3 e=0.00 sat=0
+2026-11-25T00:25:40.805 | t=700133 state=4 ph=0 encL=715 encR=0 vL=484 vR=0 vRefL=500 vRefR=0 pL=315 pR=0 aL=310 aR=0 yaw=-0.01 gz=0.00 d=26.7 e=0.00 sat=0
+2026-11-25T00:25:40.810 | EXT,t=700133,vR=18.7,wR=-25.5,vM=18.1,wM=-24.7,iL=20.4,iR=0.0,res=0
+2026-11-25T00:25:40.837 | t=700153 state=4 ph=0 encL=725 encR=0 vL=492 vR=0 vRefL=500 vRefR=0 pL=314 pR=0 aL=319 aR=0 yaw=-0.01 gz=0.00 d=27.1 e=0.00 sat=0
+2026-11-25T00:25:40.841 | ACK,10,HB,OK
+2026-11-25T00:25:40.841 | EVENT,DONE,RES=SUCCESS,DIST=27.4,ERR=0.00,T=700170
+2026-11-25T00:25:40.861 | t=700173 state=0 ph=0 encL=735 encR=0 vL=477 vR=0 vRefL=0 vRefR=0 pL=0 pR=0 aL=0 aR=0 yaw=-0.01 gz=0.00 d=27.4 e=0.00 sat=0
+2026-11-25T00:25:40.885 | t=700193 state=0 ph=0 encL=744 encR=0 vL=445 vR=0 vRefL=0 vRefR=0 pL=0 pR=0 aL=0 aR=0 yaw=-0.01 gz=0.00 d=27.4 e=0.00 sat=0
+2026-11-25T00:25:40.904 | t=700213 state=0 ph=0 encL=750 encR=0 vL=349 vR=0 vRefL=0 vRefR=0 pL=0 pR=0 aL=0 aR=0 yaw=-0.01 gz=0.00 d=27.4 e=0.00 sat=0
+2026-11-25T00:25:40.907 | t=700233 state=0 ph=0 encL=752 encR=0 vL=101 vR=0 vRefL=0 vRefR=0 pL=0 pR=0 aL=0 aR=0 yaw=-0.01 gz=0.00 d=27.4 e=0.00 sat=0
+2026-11-25T00:25:40.926 | EXT,t=700233,vR=0.0,wR=0.0,vM=0.0,wM=0.0,iL=0.0,iR=0.0,res=1
+2026-11-25T00:25:40.930 | t=700253 state=0 ph=0 encL=750 encR=0 vL=-78 vR=0 vRefL=0 vRefR=0 pL=0 pR=0 aL=0 aR=0 yaw=-0.01 gz=0.00 d=27.4 e=0.00 sat=0
+2026-11-25T00:25:40.949 | t=700273 state=0 ph=0 encL=748 encR=0 vL=-90 vR=0 vRefL=0 vRefR=0 pL=0 pR=0 aL=0 aR=0 yaw=-0.01 gz=0.00 d=27.4 e=0.00 sat=0
+2026-11-25T00:25:40.979 | t=700293 state=0 ph=0 encL=749 encR=0 vL=88 vR=0 vRefL=0 vRefR=0 pL=0 pR=0 aL=0 aR=0 yaw=-0.01 gz=0.00 d=27.4 e=0.00 sat=0
+2026-11-25T00:25:41.001 | t=700313 state=0 ph=0 encL=749 encR=0 vL=10 vR=0 vRefL=0 vRefR=0 pL=0 pR=0 aL=0 aR=0 yaw=-0.01 gz=0.00 d=27.4 e=0.00 sat=0
+2026-11-25T00:25:41.006 | t=700333 state=0 ph=0 encL=749 encR=0 vL=1 vR=0 vRefL=0 vRefR=0 pL=0 pR=0 aL=0 aR=0 yaw=-0.01 gz=0.00 d=27.4 e=0.00 sat=0
+2026-11-25T00:25:41.006 | EXT,t=700333,vR=0.0,wR=0.0,vM=0.0,wM=0.0,iL=0.0,iR=0.0,res=1
+2026-11-25T00:25:41.032 | t=700353 state=0 ph=0 encL=749 encR=0 vL=0 vR=0 vRefL=0 vRefR=0 pL=0 pR=0 aL=0 aR=0 yaw=-0.01 gz=0.00 d=27.4 e=0.00 sat=0
+2026-11-25T00:25:41.051 | t=700373 state=0 ph=0 encL=749 encR=0 vL=0 vR=0 vRefL=0 vRefR=0 pL=0 pR=0 aL=0 aR=0 yaw=-0.01 gz=0.00 d=27.4 e=0.00 sat=0
+2026-11-25T00:25:41.070 | t=700393 state=0 ph=0 encL=749 encR=0 vL=0 vR=0 vRefL=0 vRefR=0 pL=0 pR=0 aL=0 aR=0 yaw=-0.01 gz=0.00 d=27.4 e=0.00 sat=0
+2026-11-25T00:25:41.106 | t=700413 state=0 ph=0 encL=749 encR=0 vL=0 vR=0 vRefL=0 vRefR=0 pL=0 pR=0 aL=0 aR=0 yaw=-0.01 gz=0.00 d=27.4 e=0.00 sat=0
+2026-11-25T00:25:41.117 | t=700433 state=0 ph=0 encL=749 encR=0 vL=0 vR=0 vRefL=0 vRefR=0 pL=0 pR=0 aL=0 aR=0 yaw=-0.01 gz=0.00 d=27.4 e=0.00 sat=0
+2026-11-25T00:25:41.117 | EXT,t=700433,vR=0.0,wR=0.0,vM=0.0,wM=0.0,iL=0.0,iR=0.0,res=1
+2026-11-25T00:25:41.121 | t=700453 state=0 ph=0 encL=749 encR=0 vL=0 vR=0 vRefL=0 vRefR=0 pL=0 pR=0 aL=0 aR=0 yaw=-0.01 gz=0.00 d=27.4 e=0.00 sat=0
+2026-11-25T00:25:41.141 | ACK,11,HB,OK
+2026-11-25T00:25:41.163 | t=700473 state=0 ph=0 encL=749 encR=0 vL=0 vR=0 vRefL=0 vRefR=0 pL=0 pR=0 aL=0 aR=0 yaw=-0.01 gz=0.00 d=27.4 e=0.00 sat=0
+2026-11-25T00:25:41.171 | t=700493 state=0 ph=0 encL=749 encR=0 vL=0 vR=0 vRefL=0 vRefR=0 pL=0 pR=0 aL=0 aR=0 yaw=-0.01 gz=0.00 d=27.4 e=0.00 sat=0
+2026-11-25T00:25:41.205 | t=700513 state=0 ph=0 encL=749 encR=0 vL=0 vR=0 vRefL=0 vRefR=0 pL=0 pR=0 aL=0 aR=0 yaw=-0.01 gz=0.00 d=27.4 e=0.00 sat=0
+2026-11-25T00:25:41.205 | ACK,0,STOP,OK
+2026-11-25T00:25:41.212 | t=700533 state=0 ph=0 encL=749 encR=0 vL=0 vR=0 vRefL=0 vRefR=0 pL=0 pR=0 aL=0 aR=0 yaw=-0.01 gz=0.00 d=27.4 e=0.00 sat=0
+2026-11-25T00:25:41.212 | EXT,t=700533,vR=0.0,wR=0.0,vM=0.0,wM=0.0,iL=0.0,iR=0.0,res=1
+2026-11-25T00:25:41.236 | t=700553 state=0 ph=0 encL=749 encR=0 vL=0 vR=0 vRefL=0 vRefR=0 pL=0 pR=0 aL=0 aR=0 yaw=-0.01 gz=0.00 d=27.4 e=0.00 sat=0
+2026-11-25T00:25:41.255 | t=700573 state=0 ph=0 encL=749 encR=0 vL=0 vR=0 vRefL=0 vRefR=0 pL=0 pR=0 aL=0 aR=0 yaw=-0.01 gz=0.00 d=27.4 e=0.00 sat=0
+2026-11-25T00:25:41.274 | t=700593 state=0 ph=0 encL=749 encR=0 vL=0 vR=0 vRefL=0 vRefR=0 pL=0 pR=0 aL=0 aR=0 yaw=-0.01 gz=0.00 d=27.4 e=0.00 sat=0

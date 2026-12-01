@@ -7,6 +7,7 @@ import csv
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 from spp_dual_log import (
     DualSessionLog, classify_spp_line, sensor_test_csv, TEST_CSV_COLUMNS,
+    is_menu_navigation_line,
 )
 
 
@@ -36,8 +37,9 @@ def main():
     assert classify_spp_line(onebox_frame) == "data"
     assert classify_spp_line("ONEBOX,START,target_l=2400") == "status"
     assert sensor_test_csv(onebox_frame, host_time=t0) == (
-        "ONEBOX", ("timestamp", "t_ms", "ENC_L", "ENC_R", "PWM_L", "PWM_R"),
-        (t0, "500", "2400", "2390", "175", "160"))
+        "ONEBOX", ("timestamp", "t_ms", "ENC_L", "ENC_R", "PWM_L", "PWM_R", "REF_L_PPS", "REF_R_PPS", "SPEED_L_PPS", "SPEED_R_PPS", "DELTA_L", "DELTA_R", "SYNC_ERROR", "REMAIN_COUNTS", "PHASE"),
+        (t0, "500", "2400", "2390", "175", "160", "", "", "", "", "", "", "", "", ""))
+    assert sensor_test_csv(onebox_frame + ",ref_l=1100,ref_r=1100,speed_l=1050,speed_r=1090", host_time=t0)[2][6:10] == ("1100", "1100", "1050", "1090")
     assert sensor_test_csv("ONEBOX_CSV,ms=bad,left=1,right=2,pwm_l=3,pwm_r=4") is None
 
     with TemporaryDirectory() as temp:
@@ -128,7 +130,7 @@ def main():
         motion1 = motion_dir / "20261123_153340_852000_COM16.csv"
         assert motion1.exists()
         assert read_csv(motion1) == [
-            ["timestamp", "t_ms", "ENC_L", "ENC_R", "PWM_L", "PWM_R"]]
+            ["timestamp", "t_ms", "ENC_L", "ENC_R", "PWM_L", "PWM_R", "REF_L_PPS", "REF_R_PPS", "SPEED_L_PPS", "SPEED_R_PPS", "DELTA_L", "DELTA_R", "SYNC_ERROR", "REMAIN_COUNTS", "PHASE"]]
         assert log.write("ONEBOX_CSV,ms=0,left=100,right=150,pwm_l=0,pwm_r=0",
                          host_time=t0) == motion1
         assert log.write(onebox_frame, host_time=t1) == motion1
@@ -141,10 +143,10 @@ def main():
         assert log.last_saved_path == motion1 and log._active_file is None
         assert log.write(onebox_frame, host_time=t2) is None
         assert read_csv(motion1) == [
-            ["timestamp", "t_ms", "ENC_L", "ENC_R", "PWM_L", "PWM_R"],
-            [t0, "0", "100", "150", "0", "0"],
-            [t1, "500", "2400", "2390", "175", "160"],
-            [t2, "601", "2501", "2491", "0", "0"]]
+            ["timestamp", "t_ms", "ENC_L", "ENC_R", "PWM_L", "PWM_R", "REF_L_PPS", "REF_R_PPS", "SPEED_L_PPS", "SPEED_R_PPS", "DELTA_L", "DELTA_R", "SYNC_ERROR", "REMAIN_COUNTS", "PHASE"],
+            [t0, "0", "100", "150", "0", "0", "", "", "", "", "", "", "", "", ""],
+            [t1, "500", "2400", "2390", "175", "160", "", "", "", "", "", "", "", "", ""],
+            [t2, "601", "2501", "2491", "0", "0", "", "", "", "", "", "", "", "", ""]]
 
         # Second motor Start must produce ANOTHER file in the same folder,
         # even when the previous take ended due to emergency Stop.
@@ -158,20 +160,28 @@ def main():
                   host_time=t3)
         assert log.last_saved_path == motion2
         assert read_csv(motion2) == [
-            ["timestamp", "t_ms", "ENC_L", "ENC_R", "PWM_L", "PWM_R"],
-            [t3, "15", "-5", "-9", "120", "125"]]
-        assert read_csv(motion1)[-1][-2:] == ["0", "0"]
+            ["timestamp", "t_ms", "ENC_L", "ENC_R", "PWM_L", "PWM_R", "REF_L_PPS", "REF_R_PPS", "SPEED_L_PPS", "SPEED_R_PPS", "DELTA_L", "DELTA_R", "SYNC_ERROR", "REMAIN_COUNTS", "PHASE"],
+            [t3, "15", "-5", "-9", "120", "125", "", "", "", "", "", "", "", "", ""]]
+        assert read_csv(motion1)[-1][4:6] == ["0", "0"]
         assert len(list(motion_dir.glob("*.csv"))) == 2
         log.write("Encoder Test: back to System Test")
 
         # IR/MPU retained their original, isolated per-test folder behavior.
         log.write("System Test 3: MPU Test")
         log.write("Selected test 3: MPU Test")
+        assert log.write("MPU,valid=1,yaw_cd=9000,gz_cd=0", host_time=t2) is None
+        log.write("TEST STREAM STARTED: MPU Test", host_time=t2)
         m1 = log.write("MPU,ms=50,valid=1,age_us=25,yaw_cd=12,gz_cd=-2", host_time=t2)
         assert m1.parent.name.startswith("Mode 7 - MPU Test - ")
-        assert read_csv(m1) == [["valid", "yaw_cd", "gz_cd"], ["1", "12", "-2"]]
+        assert read_csv(m1) == [["timestamp", "mcu_ms", "valid", "yaw_deg", "age_us", "gz_dps"], [t2, "50", "1", "0.12", "25", "-0.02"]]
         log.write("MPU,ms=100,valid=0,age_us=10000")
-        assert read_csv(m1)[-1] == ["0", "", ""]
+        assert read_csv(m1)[-1][1:] == ["100", "0", "", "10000", ""]
+        log.write("TEST STREAM STOPPED: MPU Test", host_time=t2)
+        assert log.last_saved_path == m1
+        log.write("TEST STREAM STARTED: MPU Test", host_time=t3)
+        m2 = log.write("MPU,ms=200,valid=1,age_us=30,yaw_cd=-9000,gz_cd=0", host_time=t3)
+        assert m2 != m1 and read_csv(m2)[-1][3] == "-90.00"
+        log.write("TEST STREAM STOPPED: MPU Test", host_time=t3)
         log.write("System Test 1: IR Test")
         log.write("Selected test 1: IR Test")
         i1 = log.write(
@@ -182,6 +192,32 @@ def main():
             ["valid", "L0", "L45", "L90", "R0", "R45", "R90"],
             ["1", "10", "11", "12", "13", "14", "15"],
         ]
+        # Unified menu IR Log Start/Stop must split each distance take into a separate CSV.
+        log.write("DW,MENU,page=5,focus=0,active=0,stream=0", host_time=t2)
+        assert log.write("IR,ms=160,valid=1,age_us=20,scan=12,L0=99,L45=1,L90=1,R0=1,R45=1,R90=1", host_time=t2) is None
+        log.write("TEST STREAM STARTED: IR Test", host_time=t2)
+        i2 = log.write(
+            "IR,ms=200,valid=1,age_us=25,scan=13,"
+            "L0=800,L45=200,L90=15,R0=20,R45=30,R90=14", host_time=t2)
+        log.write("TEST STREAM STOPPED: IR Test", host_time=t2)
+        assert i2 != i1 and log.last_saved_path == i2 and log._active_file is None
+        assert log.write("IR,ms=250,valid=1,age_us=25,scan=14,L0=500,L45=1,L90=1,R0=1,R45=1,R90=1", host_time=t2) is None
+        log.write("TEST STREAM STARTED: IR Test", host_time=t3)
+        i3 = log.write(
+            "IR,ms=300,valid=1,age_us=25,scan=15,"
+            "L0=450,L45=120,L90=15,R0=20,R45=30,R90=14", host_time=t3)
+        log.write("TEST STREAM STOPPED: IR Test", host_time=t3)
+        assert i3 != i2 and read_csv(i2)[-1][1] == "800" and read_csv(i3)[-1][1] == "450"
+
+        log.write("MPU Test: choose MPU Log / Pivot / Back")
+        log.write("Selected mpu option 2: Pivot 90 Left")
+        pivot="PIVOT_CSV,ms=100,valid=1,age_us=850,yaw_cd=9500,angle_cd=9000,gz_cd=100,target=90,left=-900,right=920,pwm_l=-188,pwm_r=188,ref_l=-1100,ref_r=1100,speed_l=-1050,speed_r=1090"
+        assert log.write(pivot,host_time=t0) is None
+        log.write("PIVOT,START,target=90",host_time=t0)
+        p1=log.write(pivot,host_time=t0)
+        assert p1 and read_csv(p1)[-1][3:10]==["95.00","850","90.00","1.00","90","-900","920"]
+        log.write("PIVOT,RESULT,reason=DONE",host_time=t1)
+        assert log.last_saved_path==p1 and log.write(pivot,host_time=t1) is None
 
         # Combined sensor stream is allowed only in the All Sensors mode
         # and is stored as one CSV, never mixed into Encoder/IR/MPU files.
@@ -199,6 +235,64 @@ def main():
             [t3,"2400","2390","1","10","11","12","13","14","15","0","0","0"]]
         log.write("System Test: back to main menu")
         assert log.write(all_line, host_time=t3) is None
+
+        # Front Align calibration -> Flash save -> align CSV split into dedicated folders.
+        assert is_menu_navigation_line("Front Align: choose Calibrate + Run / Run Saved / Back")
+        assert is_menu_navigation_line("FA,CAL_SAVED,flash=OK,l90=1800,r90=1750")
+        assert is_menu_navigation_line("DW,FA_BEGIN,round=1,leg=1,l90=1200,r90=1210,ref_l90=1800,ref_r90=1750")
+        assert is_menu_navigation_line("DW,FA_END,reason=SETTLED,round=1,leg=1,aligned=1,l90=1800,r90=1750,ed=0,ey=0")
+        assert classify_spp_line("FA_IR,valid=1,L0=0,L45=0,L90=1800,R0=0,R45=0,R90=1750") == "status"
+        fa_cal = "FA,CAL_SAMPLE,ms=20,scan=5,n=1,l90_raw=1810,r90_raw=1760,l90=1805,r90=1755,age=400"
+        fa_run = "FA_CSV,ms=50,l90_ref=1805,r90_ref=1755,lraw=1600,rraw=1580,l90=1605,r90=1585,ed=580,ey=12,v=920,w=17,ref_l=903,ref_r=937,sp_l=890,sp_r=910,pwm_l=210,pwm_r=218,aligned=0,settle=0,age=420,imu=1,yaw=120,gz=45"
+        assert log.write(fa_cal, host_time=t0) is None
+        assert log.write(fa_run, host_time=t0) is None
+        log.write("DW,MENU,page=8,focus=0,active=0,stream=0", host_time=t0)
+        log.write("FA,VALUES,kp_d100=160000,ki_d100=25000,kd_d100=2000,kp_y100=140000,kd_y100=1500,kg100=250,max_pps=1200,max_pwm=500,hold=1,saved=1,l90_ref=1805,r90_ref=1755,on_l=1100,on_r=1050,busy=0", host_time=t0)
+        log.write("FA,CAL_START,samples=150,channels=L90_R90", host_time=t0)
+        fc1 = log.write(fa_cal, host_time=t0)
+        assert fc1 and fc1.parent == (root / "mode 7 - ir test - front align" / "center_calibration")
+        assert read_csv(fc1)[-1] == ["20", "5", "1", "1810", "1760", "1805", "1755", "400"]
+        log.write("FA,CAL_RESULT,valid=1,l90=1805,r90=1755", host_time=t0)
+        assert log.write(fa_cal, host_time=t0) is None
+        log.write("FA,START,hold=1,l90_ref=1805,r90_ref=1755", host_time=t1)
+        fa1 = log.write(fa_run, host_time=t1)
+        assert fa1 and fa1.parent == (root / "mode 7 - ir test - front align" / "align")
+        assert read_csv(fa1)[-1][:9] == ["50", "1805", "1755", "1600", "1580", "1605", "1585", "580", "12"]
+        assert read_csv(fa1)[-1][-9:] == ["160000", "25000", "2000", "140000", "1500", "250", "1200", "500", "1"]
+        log.write("FA,RESULT,reason=DONE,ms=1200", host_time=t2)
+        assert log.write(fa_run, host_time=t2) is None
+
+        # Double Wall phase-8 Front Align logs companion FA_CSV without mixing into DW_CSV.
+        log.write("DW,MENU,page=6,focus=0,active=0,stream=0", host_time=t0)
+        log.write("DW,VALUES,kp100=250000,ki100=0,kd100=2000,kg100=450,cap=2500,speed_pps=8000,cells=2,rounds=3,valid=1,lr=460,rr=620,busy=0,front_align=1,fa_saved=1", host_time=t0)
+        log.write("DW,START,cells=2,rounds=3,speed_pps=8000", host_time=t1)
+        dw_row = "DW_CSV,ms=50,round=1,leg=1,lr=460,rr=620,lraw=458,rraw=622,l=459,r=621,e=10,p=250,i=0,d=0,u=250,ref_l=8025,ref_r=7975,sp_l=1400,sp_r=1410,pwm_l=400,pwm_r=402,dl=40,dr=41,wl=1,wr=1,age=278,imu=1,yaw=0,gz=0"
+        dw1 = log.write(dw_row, host_time=t1)
+        log.write("DW,FA_BEGIN,round=1,leg=1,l90=900,r90=880,ref_l90=1805,ref_r90=1755", host_time=t1)
+        dw_fa1 = log.write(fa_run, host_time=t1)
+        log.write("DW,FA_END,reason=SETTLED,round=1,leg=1,aligned=1,l90=1805,r90=1755,ed=0,ey=0", host_time=t1)
+        dw2 = log.write(dw_row, host_time=t1)
+        assert dw1 == dw2 and dw1 and dw1.parent == (root / "mode 7 - ir test - double wall" / "multi_box_forward" / "2_cells_3x")
+        assert dw_fa1 and dw_fa1 != dw1 and dw_fa1.parent == (root / "mode 7 - ir test - double wall" / "front_align")
+        dw_fa_rows = read_csv(dw_fa1)
+        assert dw_fa_rows[0][:25] == ["ms","l90_ref","r90_ref","lraw","rraw","l90","r90","ed","ey","v","w","ref_l","ref_r","sp_l","sp_r","pwm_l","pwm_r","aligned","settle","age","imu","yaw","gz","round","leg"]
+        assert dw_fa_rows[-1][23:25] == ["1", "1"]
+        assert dw_fa_rows[-1][-9:] == ["160000", "25000", "2000", "140000", "1500", "250", "1200", "500", "1"]
+        log.write("DW,RESULT,reason=DONE,ms=9500,rounds=3,dl=4800,dr=4800,locked=1", host_time=t2)
+        assert log.last_saved_path == dw1 and log.write(fa_run, host_time=t2) is None
+
+        # Motion Turn Arc session creates per-preset CSV under mode 7 - motion turn.
+        assert is_menu_navigation_line("TURN,MENU,page=9,focus=0,active=0")
+        assert classify_spp_line("TURN_CSV,ms=20,kind=0,dir=1,phase=2,target_cd=9000,yaw_cd=1200,err_cd=7800,gz_cd=15000,dist10=210,v10=1800,w10=1500,ref_l=1000,ref_r=4200,sp_l=980,sp_r=4150,pwm_l=200,pwm_r=520,dl=120,dr=510,imu=1") == "data"
+        log.write("TURN,MENU,page=9,focus=0,active=0", host_time=t0)
+        log.write("TURN,VALUES,kind=0,name=SS90E,dir=1,speed10=1800,max_w10=2400,alpha=1200,entry10=200,exit10=200,akp100=400,gkp100=35,hkp100=600,max_pwm=1000,busy=0", host_time=t0)
+        log.write("TURN,START,kind=0,name=SS90E,dir=1", host_time=t1)
+        ta1 = log.write("TURN_CSV,ms=20,kind=0,dir=1,phase=2,target_cd=9000,yaw_cd=1200,err_cd=7800,gz_cd=15000,dist10=210,v10=1800,w10=1500,ref_l=1000,ref_r=4200,sp_l=980,sp_r=4150,pwm_l=200,pwm_r=520,dl=120,dr=510,imu=1", host_time=t1)
+        assert ta1 and ta1.parent == (root / "mode 7 - motion turn" / "SS90E_L")
+        assert read_csv(ta1)[-1][:4] == ["20", "0", "1", "2"]
+        log.write("TURN,RESULT,reason=DONE,kind=0,name=SS90E,dir=1,ms=650", host_time=t2)
+        assert log.last_saved_path == ta1
+        assert log.write("TURN_CSV,ms=40,kind=0,dir=1,phase=2,target_cd=9000,yaw_cd=1200,err_cd=7800,gz_cd=15000,dist10=210,v10=1800,w10=1500,ref_l=1000,ref_r=4200,sp_l=980,sp_r=4150,pwm_l=200,pwm_r=520,dl=120,dr=510,imu=1", host_time=t2) is None
 
         assert not list(root.rglob("*_status.log"))
         assert not list(root.rglob("connections"))

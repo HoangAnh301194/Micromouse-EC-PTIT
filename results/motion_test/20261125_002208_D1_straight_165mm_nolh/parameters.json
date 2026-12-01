@@ -1,0 +1,58 @@
+{
+  "test_name": "D1_straight_165mm_nolh",
+  "test_id": "D1",
+  "git_commit": "c5a6891",
+  "port": "COM16",
+  "command": [
+    "STRAIGHT",
+    165.0,
+    100.0,
+    60.0,
+    0.0,
+    300.0,
+    300.0,
+    120.0,
+    0
+  ],
+  "gains_confirmed": {
+    "ack": {
+      "kind": "ACK",
+      "cmd_id": 5,
+      "verb": "GET_GAINS",
+      "status": "OK",
+      "fields": {},
+      "raw": "ACK,5,GET_GAINS,OK"
+    },
+    "left": {
+      "kp": 0.09,
+      "ki": 0.25,
+      "ks": 80.0,
+      "kv": 0.098,
+      "ka": 0.0,
+      "integral_limit": 1250.0,
+      "pwm_limit": 1000.0
+    },
+    "right": {
+      "kp": 0.09,
+      "ki": 0.25,
+      "ks": 80.0,
+      "kv": 0.098,
+      "ka": 0.0,
+      "integral_limit": 1250.0,
+      "pwm_limit": 1000.0
+    },
+    "heading": {
+      "kp": 4.0,
+      "ki": 0.0,
+      "kd": 0.05,
+      "max_w_dps": 120.0
+    }
+  },
+  "pwm_limit_pm": 1000.0,
+  "run_dir": "D:\\Micromouse-EC-PTIT\\results\\motion_test\\20261125_002208_D1_straight_165mm_nolh",
+  "started_at": "2026-11-25T00:22:08",
+  "finish_result": "SUCCESS",
+  "finished_at": "2026-11-25T00:22:11",
+  "sample_count": 175,
+  "drop_estimate": 0
+}

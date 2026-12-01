@@ -1,0 +1,93 @@
+#ifndef TURN_ARC_CORE_H
+#define TURN_ARC_CORE_H
+
+#include "drive_base_core.h"
+#include <stdint.h>
+
+#define TURN_ARC_WHEEL_DIA_MM   34.0f
+#define TURN_ARC_WHEEL_BASE_MM  84.0f
+#define TURN_ARC_COUNTS_PER_MM  ((float)ONEBOX_TARGET_L / 165.0f)
+#define TURN_ARC_WHEEL_MAX_PPS  8000.0f
+#define TURN_ARC_DT_S           0.001f
+
+typedef enum {
+    TURN_ARC_SS90E = 0,
+    TURN_ARC_SS90F = 1,
+    TURN_ARC_SS180 = 2,
+    TURN_ARC_SD45  = 3,
+    TURN_ARC_DS45  = 4,
+    TURN_ARC_SD135 = 5,
+    TURN_ARC_DS135 = 6,
+    TURN_ARC_DD90  = 7,
+    TURN_ARC_KIND_COUNT = 8
+} TurnArc_Kind;
+
+typedef enum {
+    TURN_ARC_PHASE_IDLE   = 0,
+    TURN_ARC_PHASE_ENTRY  = 1,
+    TURN_ARC_PHASE_ACCEL  = 2,
+    TURN_ARC_PHASE_CRUISE = 3,
+    TURN_ARC_PHASE_DECEL  = 4,
+    TURN_ARC_PHASE_EXIT   = 5
+} TurnArc_Phase;
+
+typedef struct {
+    uint8_t kind;
+    int8_t dir;            /* +1 Left (CCW), -1 Right (CW) */
+    float speed_mm_s;
+    float max_w_dps;
+    float alpha_dps2;
+    float entry_mm;
+    float exit_mm;
+    float angle_kp;
+    float gyro_rate_kp;
+    float heading_kp;
+    uint16_t max_pwm;
+} TurnArc_Config;
+
+typedef struct {
+    uint8_t phase;
+    uint8_t initialized;
+    uint8_t done;
+    uint8_t timed_out;
+    float target_angle_deg;
+    float prev_yaw_deg;
+    float rel_yaw_deg;
+    float angle_error_deg;
+    float elapsed_s;
+    float timeout_s;
+    float exit_start_mm;
+    float v_ref_mm_s;
+    float w_target_dps;
+    float w_cmd_dps;
+    float left_ref_pps;
+    float right_ref_pps;
+} TurnArc_State;
+
+/* Populate factory-calibrated clothoid turn arc preset for 165 mm cell geometry. */
+void TurnArc_GetPreset(uint8_t kind, int8_t dir, TurnArc_Config *out);
+
+/* Return human-readable preset code ("SS90E", ..., "DD90"). */
+const char *TurnArc_KindName(uint8_t kind);
+
+/* Signed nominal target turn angle in degrees (+CCW left, -CW right). */
+float TurnArc_TargetAngleDeg(uint8_t kind, int8_t dir);
+
+/* Return 1 when all TurnArc_Config parameters are finite and within safe physical bounds. */
+uint8_t TurnArc_ConfigValid(const TurnArc_Config *c);
+
+/* Initialize turn arc state machine at initial_yaw_deg. */
+void TurnArc_Start(TurnArc_State *s, const TurnArc_Config *c, float initial_yaw_deg);
+
+/* Reset state machine to idle. */
+void TurnArc_Reset(TurnArc_State *s);
+
+/* Advance 5-phase clothoid turn arc controller by dt_s; returns 1 while valid. */
+uint8_t TurnArc_Step(TurnArc_State *s,
+                     const TurnArc_Config *c,
+                     float dist_mm,
+                     float yaw_deg,
+                     float gz_dps,
+                     float dt_s);
+
+#endif
