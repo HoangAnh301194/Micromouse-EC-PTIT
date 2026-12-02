@@ -67,10 +67,18 @@ class MazeState:
     complete: bool = False
     pending_map: dict | None = None
     mz_chunks: dict[int, str] = field(default_factory=dict)
+    goal_rect: tuple[int, int, int, int] | None = None
+    config: dict[str, int] = field(default_factory=dict)
 
     def __post_init__(self):
         if not self.walls:
             self.walls = self._boundary(self.n)
+        if self.goal_rect is None:
+            self.goal_rect = self._center_goal(self.n)
+
+    @staticmethod
+    def _center_goal(n):
+        return ((n-1)//2, (n-1)//2, n//2, n//2)
 
     @staticmethod
     def _boundary(n: int) -> list[list[int]]:
@@ -104,6 +112,30 @@ class MazeState:
 
     def apply(self, line: str) -> str | None:
         """Return status changes; never publish a partial/CRC-invalid MAP1."""
+        if line.startswith("MAZE,VALUES,"):
+            try:
+                v = kv_fields(line)
+                keys = ("size","gx1","gy1","gx2","gy2","end_mode","exp_pps","fast_pps")
+                cfg = {k:int(v[k]) for k in keys}
+                n,a,b,c,d = (cfg[k] for k in keys[:5])
+                if (not 2<=n<=16 or not 0<=a<=c<n or not 0<=b<=d<n or (c==0 and d==0)
+                    or cfg["end_mode"] not in (0,1) or not 1200<=cfg["exp_pps"]<=6000
+                    or not 2000<=cfg["fast_pps"]<=8000):
+                    raise ValueError("config")
+                self.config = cfg
+                if n==self.n:
+                    self.goal_rect=(a,b,c,d)
+                self.status=f"MAZE {n}x{n} goal ({a},{b})–({c},{d}) / {cfg['exp_pps']} PPS"
+                return self.status
+            except (KeyError, ValueError):
+                return "MAZE config ignored: invalid fields"
+        if line.startswith("MAZE,POSE,"):
+            try:
+                v=kv_fields(line)
+                self._position(int(v["x"]),int(v["y"]),int(v["dir"]))
+                return f"Robot ({self.x},{self.y}) {'NESW'[self.direction]}"
+            except (KeyError,ValueError):
+                return "MAZE pose ignored: invalid fields"
         if line.startswith("MAPCFG,"):
             v = kv_fields(line)
             try:
@@ -151,11 +183,17 @@ class MazeState:
                 if zlib.crc32(raw) & 0xFFFFFFFF != p["crc"]:
                     raise ValueError("CRC32")
                 # Commit only after complete validation.
+                preserve = self.n == n and p["src"] == "MAZE"
                 self.n = n
                 self.walls = [[int(v, 16) for v in p["rows"][y]]
                               for y in range(n)]
-                self.visited.clear()  # wall nibble != visited state
-                self.x, self.y, self.direction = 0, 0, 0
+                if not preserve:
+                    self.visited.clear()  # wall nibble != visited state
+                    self.x, self.y, self.direction = 0, 0, 0
+                if self.config.get("size")==n:
+                    self.goal_rect=tuple(self.config[k] for k in ("gx1","gy1","gx2","gy2"))
+                else:
+                    self.goal_rect=self._center_goal(n)
                 self.source, self.complete = p["src"], True
                 self.status = "MAP PASS %dx%d CRC=%08X %s" % (
                     n, n, p["crc"], p["src"])
