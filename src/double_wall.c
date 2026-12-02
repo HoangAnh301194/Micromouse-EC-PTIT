@@ -73,6 +73,7 @@ static uint16_t fa_start_l90, fa_start_r90, fa_end_l90, fa_end_r90;
 static int32_t fa_end_ed, fa_end_ey;
 static const char *fa_end_why;
 static LC_Config lc_cfg;
+static uint8_t lc_config_active;
 static LC_State lc_state;
 static uint8_t dw_lc_enabled = 1U, lc_yaw_valid = 0U;
 static float lc_yaw_origin = 0.0f;
@@ -224,7 +225,6 @@ static uint8_t arm_leg_run(uint32_t now, uint8_t expected_phase, uint8_t *mask_o
     ir = v;
     if (!Motor_OneBoxUnlockOutputs()) { stop("MOTOR", 0U); unlock(x); return 0U; }
     DW_Reset(&pid);
-    LC_GetDefaultConfig(&lc_cfg);
     LC_Reset(&lc_state);
     lc_yaw_valid = imu_ok;
     lc_yaw_origin = imu_ok ? yaw_deg : 0.0f;
@@ -278,6 +278,10 @@ void DW_Start(const ModeMenu *m, uint8_t resources, uint32_t now) {
         BT_SendString("DW,REJECT,reason=NOT_IDLE_OR_CONFIG\r\n");
         return;
     }
+    LC_GetDefaultConfig(&lc_cfg);
+    Flash_Status_t lc_st=Flash_LoadLCConfig(&lc_cfg);
+    lc_config_active=(lc_st==FLASH_OK||lc_st==FLASH_ERR_NOT_FOUND);
+    BT_Printf("DW,LC_CONFIG,src=%s,status=%u\r\n",lc_st==FLASH_OK?"FLASH":lc_config_active?"BASELINE":"DISABLED",lc_st);
     Flash_FACenter loaded_fa = {0};
     uint8_t has_fa = (Flash_LoadFrontCenter(&loaded_fa) == FLASH_OK) ? 1U : 0U;
     uint32_t x = lock();
@@ -513,7 +517,7 @@ void DW_Tick(void) {
         uint8_t mask = (wall_l ? 1U : 0U) | (wall_r ? 2U : 0U);
         float yaw_deg = 0.0f, gz_dps = 0.0f;
         uint8_t imu_ok = DriveBase_ReadIMU(dw_mpu, &yaw_deg, &gz_dps);
-        if (dw_lc_enabled) {
+        if (dw_lc_enabled && lc_config_active) {
             if (!lc_yaw_valid && imu_ok) {
                 lc_yaw_origin = yaw_deg;
                 lc_yaw_valid = 1U;
