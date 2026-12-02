@@ -40,6 +40,10 @@ PLOTS={
  "enc":("Encoder response — counts",("count_L","count_R","norm_L","norm_R","sync"),("sync",)),
  "distance":("Distance response — mm",("distance_target","distance_actual","distance_error"),("distance_target","distance_actual")),
  "gyro":("Gyro Z — deg/s",("gyro",),("gyro",)),
+ "arc_gyro":("Turn Arc gyro and encoder yaw rate — deg/s",
+             ("gyro","gyro_enc","gyro_resid_peak","gyro_step_peak"),
+             ("gyro","gyro_enc","gyro_resid_peak","gyro_step_peak")),
+ "arc_front":("Front IR interval peaks — ADC",("front_peak_l","front_peak_r"),("front_peak_l","front_peak_r")),
  "pwm":("Motor PWM — permille",("pwm_L","pwm_R"),("pwm_L","pwm_R")),
  "age":("MPU data age — us",("age","age_limit"),("age","age_limit")),
  "xy":("Estimated XY — mm",(),()),
@@ -52,7 +56,10 @@ MODE_GROUPS={
  "Encoder Test":("enc",),
 }
 def groups_for(mode,advanced=False):
-    base=("angle","pd","enc","gyro","xy") if (mode or "").startswith("Pivot ") else MODE_GROUPS.get(mode,())
+    if (mode or "").startswith("Motion Turn ") and mode != "Motion Turn DIAG":
+        base = ("angle", "arc_gyro", "arc_front", "distance", "wheel", "xy")
+    else:
+        base=("angle","pd","enc","gyro","xy") if (mode or "").startswith("Pivot ") else MODE_GROUPS.get(mode,())
     if not advanced or not base: return base
     return base+tuple(k for k in ("pwm","age") if k not in base and
         ((k=="pwm" and mode!="MPU Test") or (k=="age" and mode not in ("Encoder Test","1 Box Forward"))))
@@ -85,7 +92,10 @@ class MotionAnalysisView:
             ttk.Button(bar,text="Max / Restore",command=lambda k=key:self.maximize(k)).grid(row=0,column=3,rowspan=2,sticky="e")
             for j,sig in enumerate(signals):
                 v=tk.BooleanVar(value=sig in defaults); self.checks[key,sig]=v
-                check=ttk.Checkbutton(bar,text={"pd_out":"PD stage out","pd_raw":"P+D","pd_p":"P","pd_d":"D","wheel_diff_ref":"Wheel Δ/2"}.get(sig,sig),variable=v,style=f"Motion{j%len(self.colors)}.TCheckbutton")
+                label = {"pd_out":"PD stage out","pd_raw":"P+D","pd_p":"P","pd_d":"D","wheel_diff_ref":"Wheel Δ/2",
+                         "gyro_enc":"Encoder yaw rate","gyro_resid_peak":"Peak difference","gyro_step_peak":"Peak gyro step",
+                         "front_peak_l":"Left peak","front_peak_r":"Right peak"}.get(sig,sig)
+                check=ttk.Checkbutton(bar,text=label,variable=v,style=f"Motion{j%len(self.colors)}.TCheckbutton")
                 check.grid(row=j//3,column=j%3,sticky="w"); self.check_buttons[key,sig]=check
             c=tk.Canvas(f,bg="#101923",highlightthickness=0,width=280,height=135)
             c.pack(fill="both",expand=True);self.canvases[key]=c
@@ -107,7 +117,12 @@ class MotionAnalysisView:
         t=self.shown[0]["t"]+frac*(self.shown[-1]["t"]-self.shown[0]["t"])
         r=min(self.shown,key=lambda r:abs(r["t"]-t))
         keys=PLOTS[key][1]
-        self.cursor.set(f"t={r['t']:.3f}s | "+" | ".join(f"{k}={r[k]:.1f}" for k in keys if k in r))
+        stage = {1: "Approach", 2: "Arc", 3: "Brake"}.get(r.get("turn_stage"))
+        info = [f"t={r['t']:.3f}s"]
+        if stage:
+            info.append(stage)
+        info.extend(f"{k}={r[k]:.1f}" for k in keys if k in r)
+        self.cursor.set(" | ".join(info))
     def draw(self,mode=None,replay=False):
         if replay and self.data.kind=="DW":mode="Double Wall Forward"
         if mode=="Double Wall Forward":
@@ -118,7 +133,7 @@ class MotionAnalysisView:
         self.dw_plot.frame.pack_forget()
         if not self.grid.winfo_manager():self.grid.pack(fill="both",expand=True)
         if replay:
-            mode={"ONEBOX":"1 Box Forward","HEADING":"MPU Heading Hold" if any(r.get("hold_only") for r in self.data.rows) else "1 Box Forward + MPU","PIVOT":"Pivot replay","MPU":"MPU Test","ENC":"Encoder Test","LIVE":"Encoder Test"}.get(self.data.kind)
+            mode={"ONEBOX":"1 Box Forward","HEADING":"MPU Heading Hold" if any(r.get("hold_only") for r in self.data.rows) else "1 Box Forward + MPU","PIVOT":"Pivot replay","MPU":"MPU Test","ENC":"Encoder Test","LIVE":"Encoder Test","TURN":"Motion Turn replay"}.get(self.data.kind)
         if mode!=self.mode:
             self.mode=mode; self.reset()
             if mode=="Encoder Test": self.checks["enc","count_L"].set(True); self.checks["enc","count_R"].set(True)

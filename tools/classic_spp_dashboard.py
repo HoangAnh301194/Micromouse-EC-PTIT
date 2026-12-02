@@ -31,6 +31,7 @@ from classic_spp_ports import classify_port
 from spp_dual_log import (DualSessionLog, classify_spp_line,
                           data_to_csv_row, csv_row_text, CSV_COLUMNS,
                           TEST_CSV_COLUMNS, sensor_test_csv, is_menu_navigation_line,
+                          decode_turn_observations, TURN_KEYS, TURN_OBS_KEYS, TURN_TRIGGER_KEYS,
                           ONEBOX_CELL_MM, ONEBOX_CELL_COUNTS)
 
 
@@ -40,6 +41,8 @@ PREFERRED_PORT = ""
 MAX_EVENTS = 4096
 MAX_TERMINAL_LINES = 2500
 PLOT_COLORS = ("#19b7a6", "#ffb65c")
+TURN_FEATURES = ("Mất tường hoặc trụ", "Mất tường", "Trụ riêng")
+TURN_SIDES = ("Theo chiều cua", "Trái L0", "Phải R0")
 
 
 def available_ports():
@@ -609,6 +612,8 @@ class Dashboard:
         self.ta_vars=[tk.StringVar(value=v) for v in ("180.0","300.0","2000","32.0","5.0","6.50","0.35","6.00","1000")]
         self.ta_kind_idx=0
         self.ta_entries=[];self.ta_ack=None;self.ta_pending=False;self.ta_updating=False
+        self.ta_trigger_supported = False
+        self.ta_course_ok = False
         self._ta_pending_dir_sync=None
         self.ta_note=tk.StringVar(value="Waiting for STM32")
         for i,(label,var) in enumerate(zip(("Speed mm/s","Max W dps","Alpha dps²","Entry mm","Exit mm","Angle Kp","Gyro Kg","Heading Kp","Max PWM"),self.ta_vars)):
@@ -617,8 +622,27 @@ class Dashboard:
             var.trace_add("write",lambda *_:self._update_test_controls() if hasattr(self,"status_text") and not self.ta_updating else None)
         self.ta_dir_chk=ttk.Checkbutton(self.ta_panel,text="Chiều Trái (+1) (bỏ tích = Phải -1)",variable=self.ta_dir_left,command=self._on_ta_dir_changed)
         self.ta_dir_chk.grid(row=6,column=0,columnspan=3,sticky="w",pady=(2,2))
-        self.ta_apply=ttk.Button(self.ta_panel,text="Apply Turn Arc",command=self.apply_ta);self.ta_apply.grid(row=7,column=0,columnspan=3)
-        ttk.Label(self.ta_panel,textvariable=self.ta_note,wraplength=350).grid(row=8,column=0,columnspan=3)
+        self.ta_course = ttk.Frame(self.ta_panel)
+        self.ta_course.grid(row=7,column=0,columnspan=3,sticky="ew",pady=4)
+        self.ta_course.grid_remove()
+        self.ta_feature = ttk.Combobox(self.ta_course, values=TURN_FEATURES, width=17, state="readonly")
+        self.ta_side = ttk.Combobox(self.ta_course, values=TURN_SIDES, width=15, state="readonly")
+        for column, (label, combo) in enumerate((("Sự kiện", self.ta_feature), ("Bên cảm biến", self.ta_side))):
+            ttk.Label(self.ta_course, text=label).grid(row=0, column=column, sticky="w")
+            combo.grid(row=1, column=column, sticky="w", padx=(0, 6))
+            combo.current(0)
+            combo.bind("<<ComboboxSelected>>", lambda _e: self._update_test_controls())
+        self.ta_course_vars = [tk.StringVar(value="0.0") for _ in range(2)]
+        for column, (label, var) in enumerate(zip(("Mốc sự kiện (mm)", "Đi tiếp sau mốc (mm)"), self.ta_course_vars)):
+            ttk.Label(self.ta_course, text=label).grid(row=2, column=column, sticky="w")
+            entry = ttk.Entry(self.ta_course, textvariable=var, width=12)
+            entry.grid(row=3, column=column, sticky="w")
+            self.ta_entries.append(entry)
+            var.trace_add("write", lambda *_: self._update_test_controls() if hasattr(self,"status_text") and not self.ta_updating else None)
+        ttk.Label(self.ta_course, text="Gốc đo là tâm trục bánh lúc Start. 0 / 0 dùng mốc tự động cho SS90E/F mặc định.",
+                  wraplength=350, justify="left").grid(row=4, column=0, columnspan=2, sticky="w", pady=(3, 0))
+        self.ta_apply=ttk.Button(self.ta_panel,text="Apply Turn Arc",command=self.apply_ta);self.ta_apply.grid(row=8,column=0,columnspan=3)
+        ttk.Label(self.ta_panel,textvariable=self.ta_note,wraplength=350).grid(row=9,column=0,columnspan=3)
 
         self.diag_panel=ttk.LabelFrame(right,text="Diagonal Straight — MPU Heading + L45/R45 (RAM)",padding=5)
         self.diag_vars=[tk.StringVar(value=v) for v in ("2","5500","45.00","5.00","2500","350","1.50")]
@@ -957,9 +981,10 @@ class Dashboard:
     def ta_values(self):
         try:
             v=[float(x.get()) for x in self.ta_vars]
-            lo=(80,60,200,0,0,1,0,0.5,200); hi=(650,720,6000,120,120,20,5,20,1000)
+            speed_limit = 250 if self.ta_trigger_supported else 650
+            lo=(80,60,200,0,0,1,0,0.5,200); hi=(speed_limit,720,6000,120,120,20,5,20,1000)
             if any(not a<=x<=b for x,a,b in zip(v,lo,hi)) or v[8]!=int(v[8]):return None
-            return (
+            arc = (
                 self.ta_kind_idx,
                 1 if self.ta_dir_left.get() else 0,
                 round(v[0]*10), round(v[1]*10), round(v[2]),
@@ -967,7 +992,21 @@ class Dashboard:
                 round(v[5]*100), round(v[6]*100), round(v[7]*100),
                 int(v[8]),
             )
+            if not self.ta_trigger_supported:
+                return arc
+            feature = self.ta_feature.current()
+            side = self.ta_side.current()
+            landmark, lead = (float(var.get()) for var in self.ta_course_vars)
+            if feature < 0 or side < 0 or not 0 <= landmark <= 330 or not 0 <= lead <= 330:
+                return None
+            return arc + (feature, side, round(landmark * 10), round(lead * 10))
         except (ValueError,OverflowError):return None
+
+    def ta_ready(self):
+        values = self.ta_values()
+        return (values is not None and values == self.ta_ack and not self.ta_pending
+                and (not self.ta_trigger_supported or self.ta_course_ok))
+
     def apply_ta(self):
         v=self.ta_values()
         if v is None or self.ta_pending or self.test_stream_running or self.onebox_start_pending or not self.menu_ready or not (self.active_test_name or "").startswith("Motion Turn ") or self.active_test_name=="Motion Turn DIAG":return
@@ -1061,8 +1100,14 @@ class Dashboard:
             editable=not self.ta_pending and not self.test_stream_running and not self.onebox_start_pending
             for e in self.ta_entries:e.configure(state="normal" if editable else "disabled")
             self.ta_dir_chk.configure(state="normal" if editable else "disabled")
+            if self.ta_trigger_supported:
+                self.ta_course.grid()
+                for combo in (self.ta_feature, self.ta_side):
+                    combo.configure(state="readonly" if editable else "disabled")
+            else:
+                self.ta_course.grid_remove()
             self.ta_apply.configure(state="normal" if editable else "disabled")
-            confirmed=self.ta_ack is not None and self.ta_values()==self.ta_ack and not self.ta_pending
+            confirmed=self.ta_ready()
         else:
             self.ta_panel.pack_forget();self.ta_ack=None;self.ta_pending=False
         diag_visible=self.menu_ready and self.active_test_name == "Motion Turn DIAG"
@@ -1274,7 +1319,7 @@ class Dashboard:
             return
         if (self.active_test_name or "").startswith("Motion Turn "):
             if command == b"G":
-                if self.ta_ack is None or self.ta_values() != self.ta_ack or self.ta_pending or self.test_stream_running or self.onebox_start_pending:
+                if not self.ta_ready() or self.test_stream_running or self.onebox_start_pending:
                     return
                 self.reader.motion_lease.set()
             elif command == b"P":
@@ -1408,6 +1453,8 @@ class Dashboard:
         self.status.set("Disconnect requested")
 
     def _append(self, line, ts, category=None, host_time=None):
+        if line.startswith("TURN_OBS,"):
+            return  # paired observations have their own CSV and feed the live IR view
         category = category or classify_spp_line(line)
         sensor_record = None
         if category == "data":
@@ -1595,6 +1642,8 @@ class Dashboard:
                 label=names[focus] if 0<=focus<len(names) else "choose arc"
                 self.reader.motion_lease.clear();self.onebox_start_pending=False;self.test_stream_running=False
                 self.ta_ack=None;self.ta_pending=False
+                self.ta_trigger_supported = False
+                self.ta_course_ok = False
                 self.diag_ack=None;self.diag_pending=False
                 self.active_test_name=(f"Motion Turn {names[active]}" if page==9 and 0<=active<9 else None)
                 if 0<=active<8:self.ta_kind_idx=active
@@ -1608,10 +1657,22 @@ class Dashboard:
                 kind=int(d["kind"]);dir_bit=1 if int(d["dir"])>0 else 0
                 v=(kind,dir_bit,int(d["speed10"]),int(d["max_w10"]),int(d["alpha"]),int(d["entry10"]),int(d["exit10"]),
                    int(d["akp100"]),int(d["gkp100"]),int(d["hkp100"]),int(d["max_pwm"]))
+                trigger = tuple(int(d[key]) for key in TURN_TRIGGER_KEYS if key in d)
+                if trigger and (len(trigger) != len(TURN_TRIGGER_KEYS) or
+                                not 0 <= trigger[0] < len(TURN_FEATURES) or not 0 <= trigger[1] < len(TURN_SIDES)):
+                    raise ValueError("Invalid Turn Arc trigger parameters")
+                self.ta_trigger_supported = bool(trigger)
+                self.ta_course_ok = d.get("course_ok") == "1"
+                v += trigger
                 self.ta_kind_idx=kind;self.ta_ack=v;self.ta_pending=False;self.ta_updating=True
                 disp=(f"{v[2]/10:.1f}",f"{v[3]/10:.1f}",str(v[4]),f"{v[5]/10:.1f}",f"{v[6]/10:.1f}",
                       f"{v[7]/100:.2f}",f"{v[8]/100:.2f}",f"{v[9]/100:.2f}",str(v[10]))
                 for var,val in zip(self.ta_vars,disp):var.set(val)
+                if trigger:
+                    self.ta_feature.current(trigger[0])
+                    self.ta_side.current(trigger[1])
+                    for var, value in zip(self.ta_course_vars, trigger[2:]):
+                        var.set(f"{value / 10:.1f}")
                 want_dir=self._ta_pending_dir_sync
                 self._ta_pending_dir_sync=None
                 if want_dir is not None and want_dir!=dir_bit:
@@ -1620,17 +1681,36 @@ class Dashboard:
                 else:
                     self.ta_dir_left.set(dir_bit==1);self._sync_ta_dir_labels();self.ta_updating=False
                     dir_txt="Left (+1)" if dir_bit else "Right (-1)"
-                    self.ta_note.set(f"{d.get('name','Arc')} | {dir_txt} — nhấn Start để chạy")
+                    if not self.ta_trigger_supported:
+                        tip = "Firmware cũ chạy cung từ vị trí đặt. Cập nhật firmware để dò mốc."
+                    elif self.ta_ready():
+                        tip = "Start để đi tiếp cận và dò sự kiện trong tối đa 2 ô."
+                    else:
+                        tip = "Chọn sự kiện, nhập mốc đo và quãng tiến sau mốc rồi Apply. Firmware giới hạn tốc độ 250 mm/s."
+                    self.ta_note.set(f"{d.get('name','Arc')} | {dir_txt} — {tip}")
                     self._update_test_controls()
             except (ValueError,KeyError):
                 self.ta_updating=False;self.ta_ack=None;self.ta_note.set("TURN protocol mismatch");self._update_test_controls()
         elif line.startswith("TURN,START,"):
             self.onebox_start_pending=False;self.test_stream_running=True;self.wheel_data.clear();self.wheel_dirty=True;self.clear_data()
-            self.ta_note.set("Đang chạy "+line.partition("TURN,START,")[2]);self._update_test_controls()
+            self.ta_note.set("Đang đi tiếp cận, dò cạnh tường/trụ." if self.ta_trigger_supported else "Đang chạy " + line.removeprefix("TURN,START,"))
+            self._update_test_controls()
+        elif line.startswith(("TURN,EDGE,", "TURN,TRIGGER,")):
+            fields = kv_fields(line)
+            try:
+                if line.startswith("TURN,EDGE,"):
+                    event = {1: "Mất tường", 2: "Trụ"}.get(int(fields["feature"]), "Sự kiện")
+                    side = {1: "trái", -1: "phải"}.get(int(fields["side"]), "")
+                    self.ta_note.set(f"{event} {side} ở {int(fields['event10']) / 10:.1f} mm. Mốc gọi cung {int(fields['trig10']) / 10:.1f} mm.")
+                else:
+                    self.ta_note.set(f"Đã gọi cung tại {int(fields['run_dist10']) / 10:.1f} mm.")
+            except (ValueError, KeyError):
+                self.ta_note.set(line)
         elif line.startswith(("TURN,RESULT,","TURN,REJECT,")):
+            saved = self.dual_log.paths.get("TURN") if self.test_stream_running and line.startswith("TURN,RESULT,") else None
             self.reader.motion_lease.clear();self.onebox_start_pending=False;self.test_stream_running=False;self.ta_pending=False
-            self.ta_note.set(line)
-            saved=self.dual_log.last_saved_path
+            result = kv_fields(line)
+            self.ta_note.set(f"Kết quả: {result.get('reason', 'UNKNOWN')}" + (". Xem CSV, observations và events cùng lượt chạy." if saved and self.ta_trigger_supported else ""))
             self.status.set(line+(f" | CSV: {saved}" if saved else ""))
             self._update_test_controls()
         elif line.startswith("DIAG,VALUES,") and self.active_test_name == "Motion Turn DIAG":
@@ -2345,7 +2425,7 @@ class Dashboard:
                    "Encoder Test":("ENC",), "1 Box Forward":("ENC",), "1 Box Forward + MPU":("MPU","ENC"), "Multi Box Forward + MPU":("MPU","ENC"), "Multi Box Forward - Encoder Only":("ENC",),
                    "MPU Test":("MPU",), "MPU Heading Hold":("MPU","ENC"), "All Sensors Test":("IR","MPU","ENC"),
                    "Motion Turn DIAG":("IR","MPU","ENC")}
-                  .get(name, ("MPU","ENC") if (name.startswith("Pivot ") or name.startswith("Motion Turn ")) else ()))
+                  .get(name, ("IR","MPU","ENC") if name.startswith("Motion Turn ") else ("MPU","ENC") if name.startswith("Pivot ") else ()))
         visible=[k for k in expected if self.menu_ready and self.sensor_mask.get(k)]
         if self.angle_preview and "MPU" not in visible: visible.append("MPU")
         if self.wheel_preview and "ENC" not in visible: visible.append("ENC")
@@ -2425,6 +2505,11 @@ class Dashboard:
             if "dl" in enc_fields: enc_fields["left"] = enc_fields["dl"]
             if "dr" in enc_fields: enc_fields["right"] = enc_fields["dr"]
             put("ENC", enc_fields, "sp_l" in fields and "sp_r" in fields)
+        if tag == "TURN_OBS":
+            obs = decode_turn_observations(line)
+            if obs is not None:
+                ir = {name.upper(): obs[name] for name in ("l0", "l45", "l90", "r0", "r45", "r90")}
+                put("IR", ir, obs["ir"] == 1)
         if tag in ("ENC_LIVE", "ONEBOX_CSV", "PIVOT_CSV"):
             put("ENC", fields, "left" in fields and "right" in fields)
             if tag == "ENC_LIVE" and self.sensor_mask["ENC"] and self.active_test_name not in ("Double Wall Forward","Double Wall Calibration","Front Align Calibrate","Front Align Saved","1 Box Forward","1 Box Forward + MPU","MPU Heading Hold","Multi Box Forward + MPU","Multi Box Forward - Encoder Only") and not (self.active_test_name or "").startswith(("Pivot ", "Motion Turn ")):
@@ -2746,16 +2831,29 @@ class Dashboard:
         if self.test_stream_running or self.onebox_start_pending:
             messagebox.showwarning("Replay", "Stop the live test before replaying CSV.")
             return
+        path = Path(path)
+        if path.name.endswith(".observations.csv"):
+            path = path.with_name(path.name.removesuffix(".observations.csv") + ".csv")
         self.wheel_preview = False
         self.angle_preview = False
         self.clear_data()
         count = 0
         try:
-            if Path(path).suffix.lower() == ".csv":
+            if path.suffix.lower() == ".csv":
                 with open(path, "r", encoding="utf-8-sig", newline="") as file:
                     reader = csv.DictReader(file)
                     columns = set(reader.fieldnames or [])
-                    if {"angle_deg","target_deg","yaw_deg","ENC_L","ENC_R"} <= columns:
+                    turn_obs = {}
+                    if set(TURN_KEYS) <= columns:
+                        mode = "TURN"
+                        self.wheel_data.clear()
+                        obs_path = path.with_suffix(".observations.csv")
+                        if obs_path.is_file():
+                            with obs_path.open("r", encoding="utf-8-sig", newline="") as observations:
+                                obs_reader = csv.DictReader(observations)
+                                if set(TURN_OBS_KEYS) <= set(obs_reader.fieldnames or []):
+                                    turn_obs = {row["ms"]: row for row in obs_reader}
+                    elif {"angle_deg","target_deg","yaw_deg","ENC_L","ENC_R"} <= columns:
                         mode = "PIVOT"
                     elif {"timestamp", "t_ms", "ENC_L", "ENC_R",
                             "PWM_L", "PWM_R"} <= columns:
@@ -2777,7 +2875,9 @@ class Dashboard:
                     self.clear_data()
                     for row in reader:
                         try:
-                            if mode == "PIVOT":
+                            if mode == "TURN":
+                                line = "TURN_CSV," + ",".join(f"{key}={int(row[key])}" for key in TURN_KEYS)
+                            elif mode == "PIVOT":
                                 keys=("mcu_ms","valid","age_us","target_deg","ENC_L","ENC_R","PWM_L","PWM_R","REF_L_PPS","REF_R_PPS","SPEED_L_PPS","SPEED_R_PPS")
                                 names=("ms","valid","age_us","target","left","right","pwm_l","pwm_r","ref_l","ref_r","speed_l","speed_r")
                                 line="PIVOT_CSV,"+",".join(f"{k}={int(row[col])}" for k,col in zip(names,keys))
@@ -2835,6 +2935,9 @@ class Dashboard:
                             if self.wheel_data.add(line, timestamp):
                                 self.wheel_preview = True
                                 self.wheel_dirty = True
+                                if mode == "TURN" and (obs := turn_obs.get(row["ms"])):
+                                    observed = "TURN_OBS," + ",".join(f"{key}={obs[key]}" for key in TURN_OBS_KEYS)
+                                    self.wheel_data.add(observed, timestamp)
                             self._append(line, timestamp[11:23], "data", host_time=timestamp)
                             count += 1
                         except (ValueError, TypeError, KeyError):
@@ -2855,7 +2958,7 @@ class Dashboard:
         self._sync_angle_panel()
         if self.wheel_preview: self.tabs.select(self.analysis_tab)
         self.status.set("Replayed %d rows from %s (not saved)" %
-                        (count, Path(path).name))
+                        (count, path.name))
 
     def quit(self):
         self.reader.close()

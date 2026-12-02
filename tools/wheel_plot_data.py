@@ -4,7 +4,7 @@ from datetime import datetime
 import math
 from spp_dual_log import (
     sensor_test_csv, decode_fa, FA_KEYS, decode_turn, TURN_KEYS,
-    decode_diag, DIAG_KEYS,
+    decode_diag, DIAG_KEYS, decode_turn_observations,
     ONEBOX_CELL_MM, ONEBOX_MM_PER_COUNT,
 )
 from double_wall_analysis import decode, plot_row, META
@@ -111,6 +111,20 @@ class WheelPlotData:
                 row["x_mm"], row["y_mm"] = self.pose
                 row["odom_gap"] = self.odom_gap
             self.rows.append(row)
+            return True
+        if line.startswith("TURN_OBS,"):
+            obs = decode_turn_observations(line)
+            if obs is None or self.kind != "TURN" or not self.rows:
+                return False
+            row = self.rows[-1]
+            if round(row["t"] * 1000) != obs["ms"]:
+                return False
+            row.update(distance_actual=obs["run_dist10"] / 10.0, turn_stage=obs["stage"],
+                       gyro_enc=obs["gyro_enc_cd"] / 100.0,
+                       gyro_resid_peak=obs["peak_resid_cd"] / 100.0,
+                       gyro_step_peak=obs["peak_dgz_cd"] / 100.0)
+            if obs["ir"]:
+                row.update(front_peak_l=obs["front_pk_l"], front_peak_r=obs["front_pk_r"])
             return True
         if line.startswith("FA_CSV,"):
             d = decode_fa(line, FA_KEYS)

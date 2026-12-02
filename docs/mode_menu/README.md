@@ -4,8 +4,8 @@
 **Firmware thống nhất (24/11/2026):** `mode_menu_96m` là bản Build/Upload
 mặc định trong VS Code. Một firmware chứa toàn bộ menu và driver encoder,
 MPU, IR, motor. Các tài nguyên được cấp quyền theo chế độ **ở runtime**.
-Motor **bị khóa lúc khởi động**, chỉ `Mode 7 → Encoder Test →
-1 Box Forward → Start test` mới mở khóa để chạy thử có giới hạn.
+Motor **bị khóa lúc khởi động**. Các bài chạy có motor chỉ mở khóa sau
+thao tác Start và kiểm tra điều kiện chạy của bài đó.
 `encoder_1box_96m` là alias tương thích có cùng chức năng.
 
 ## Solve Maze — Mode 2 Run Slow và Mode 6 Reset Map (02/12/2026, giomuadongbac)
@@ -21,6 +21,18 @@ Motor **bị khóa lúc khởi động**, chỉ `Mode 7 → Encoder Test →
 6. CSV 20 Hz và sidecar `.events.txt` được ghi theo mỗi `MAZE,START` đến `MAZE,RESULT`, dưới `logs/spp_runs/maze_runs/`. Gửi cả hai file cùng sơ đồ maze thực tế, tốc độ, ảnh/video và kết quả đo ngoài. `st`: 0 idle, 1 countdown, 2 observe, 3 straight, 4 pivot, 5 align, 6 brake, 7 arrived, 8 turned, 9 aligned, 10 premove, 11 complete, 12 failed. `dl/dr/target` là counts từ đầu segment; `sp_l/sp_r` PPS, `pwm_l/pwm_r` permille, yaw/gz centidegrees. LC edge 1=post, 2=wall disappear, 3=wall enter; dx100/cum100 đơn vị 0.01 mm. Chỉ kết luận đã lưu khi có `MAZE,FLASH,status=OK`; Flash MZP1 v2 thêm hai PPS little-endian ở cuối payload v1. Không ghi sau từng ô.
 
 **Acceptance:** workflow commit `761e7e1` native/regression/py_compile PASS; PlatformIO genericSTM32F411CE PASS (7,428 B RAM / 50,280 B Flash), mode_menu_96m PASS (15,876 B RAM / 109,096 B Flash). Chưa chạy firmware trên MCU/sa bàn; chưa đo WCET TIM11, khoảng phanh, sai số tư thế, độ tin cậy IR hay tốc độ thực tế. Các ngưỡng an toàn, LC clamp ±15 mm, giới hạn PWM và pivot cần hiệu chỉnh từ log vật lý. Chưa có chứng minh hội tụ Adachi cho mọi maze.
+
+## Mode 7 · Motion Turn theo cạnh tường hoặc trụ
+
+1. Lưu hiệu chuẩn **Front Align** ở tâm ô, chờ MPU báo **READY**. Đặt tâm trục bánh tại mốc xuất phát của đường thử, nằm trên tim làn và đúng hướng vào. Bố trí cửa ra rộng cho cả thân và bánh. Kiểm tra **Stop** / PA0 và ngắt nguồn motor độc lập trước lượt thử có motor.
+2. Trong Classic SPP Dashboard, chọn **System Test → Motion Turn**, preset và chiều. **Sự kiện** chọn cạnh mất tường, cạnh sau trụ, hoặc chấp nhận cả hai. **Bên cảm biến** chọn L0, R0 hoặc theo chiều rẽ.
+3. Với `SS90E/F` nguyên bản, chọn bên theo chiều rẽ và để **Mốc sự kiện / Đi tiếp sau mốc = 0 / 0**. Bắt đầu ở tâm ô. Firmware dùng sự kiện đầu tiên hợp lệ trong hai ô để hiệu chỉnh mốc gọi cung danh định **93,1 / 273,1 mm** tính từ trục lúc Start. Sau khi gọi cung, `ENTRY` của preset vẫn tiếp tục trước khi đổi yaw.
+4. Với cung chéo, `SS180` hoặc thông số đã chỉnh, đo **Mốc sự kiện** từ trục lúc Start tới vị trí tín hiệu mất tường/trụ. Nhập **Đi tiếp sau mốc** bằng khoảng cách từ sự kiện đến điểm gọi cung đã đánh dấu trên đường thử. Firmware tìm trong **±15 mm** quanh mốc nhập, yêu cầu đi tiếp **ít nhất 5 mm** và giới hạn tổng danh định **330 mm**. Đặt landmark sớm hơn nếu điểm gọi cung nằm trước cạnh mục tiêu. Với hướng vào chéo, đặt robot sẵn theo hướng chéo và đo landmark theo chính hướng đó. Mốc custom dựa vào hình học đường thử đã đo.
+5. Nhấn **Apply Turn Arc**, đợi ACK rồi nhấn **Start test**. Xe tăng tốc, giữ hướng theo MPU, xác nhận tín hiệu phía đã chọn còn mở rồi chuyển thẳng sang cung bằng cùng bộ điều khiển bánh. Giới hạn setpoint **250 mm/s**. Firmware phanh khi không thấy mốc, cửa mất, lệch yaw, tốc độ tại mốc không đạt, thiếu mẫu MPU/IR, kẹt bánh hoặc hai IR trước báo quá gần theo chuẩn Front Align. Mốc tìm mặc định dừng ở **280 mm** nếu không có sự kiện. Bài custom dừng tìm trước hoặc tại **330 mm**, dành phần còn lại của hai ô cho phanh. Kiểm chứng quãng phanh thực trên đường thử trước khi chạy cạnh tường.
+
+Mỗi lượt tạo tệp chính `.csv`, `.observations.csv` và `.events.txt` dưới `logs/spp_runs/mode 7 - motion turn/<preset>_<L|R>/`. Hai CSV ghép theo `ms`. Tệp chính ghi yaw và gyro Z của MPU, encoder từ lúc Start, tốc độ bánh, PWM và pha cung. Tệp observations ghi sáu IR, quãng đường cả lượt, mốc phát hiện/mốc kích hoạt, tốc độ quay tính từ encoder và đỉnh sai lệch gyro trong từng khoảng 50 ms. `.events.txt` lưu `START / EDGE / TRIGGER / RESULT` và lý do kết thúc.
+
+Chọn **Replay CSV/log** rồi mở CSV chính của lượt chạy. Tab **Motion Analysis** tự ghép tệp quan sát cùng tên để hiện quỹ đạo ước tính, gyro, tốc độ quay theo encoder, tốc độ bánh và IR trước. Đối chiếu đỉnh gyro, tốc độ bánh tụt và IR tăng cùng thời điểm để khoanh vùng nghi va chạm. Dùng video hoặc quan sát trực tiếp để xác nhận tiếp xúc.
 
 ## Chế độ điều khiển
 

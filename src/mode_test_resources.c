@@ -32,12 +32,9 @@ uint8_t ModeTest_Resources(const ModeMenu *menu)
            menu->active_encoder_option==MODE_MENU_FA_SAVED)
             return TEST_RES_IR|TEST_RES_MPU|TEST_RES_ENCODER|TEST_RES_MOTOR;
     }
-    if (menu->page == MODE_MENU_PAGE_TURN) {
-        if (menu->active_encoder_option == MODE_MENU_TURN_DIAG)
-            return TEST_RES_IR | TEST_RES_MPU | TEST_RES_ENCODER | TEST_RES_MOTOR;
-        if (menu->active_encoder_option < MODE_MENU_TURN_BACK)
-            return TEST_RES_MPU | TEST_RES_ENCODER | TEST_RES_MOTOR;
-    }
+    if (menu->page == MODE_MENU_PAGE_TURN &&
+        menu->active_encoder_option < MODE_MENU_TURN_BACK)
+        return TEST_RES_IR | TEST_RES_MPU | TEST_RES_ENCODER | TEST_RES_MOTOR;
     if (menu->page == MODE_MENU_PAGE_TEST) {
         switch (menu->active_test) {
         case MODE_MENU_TEST_IR:  return TEST_RES_IR;

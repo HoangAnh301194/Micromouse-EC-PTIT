@@ -11,6 +11,12 @@
 - SPP terminal Calibration panel and per-sweep CSV/events files under calibration/longitudinal. Encoder scale remains 2410 counts/180 mm, boot gyro still recalibrates; front reference should be redone after IR because existing FA record lacks IR sequence.
 - [Procedure and limitations](docs/mode_menu/calibration_hub.md). [CI](https://github.com/HoangAnh301194/Micromouse-EC-PTIT/actions/runs/46828254382) at 4dbf05a: native regression and both firmware builds PASS, including synthetic fit and logging tests. No physical capture or MCU Flash write verified.
 
+## Mode 7 Motion Turn — Tiếp cận theo landmark tối đa hai ô
+
+- Test Turn Arc giữ hướng khi tiếp cận và tiếp tục vào cung khi dấu mất tường/trụ L0/R0 hợp lệ. Dùng mốc chuẩn cho `SS90E/F` nguyên bản và mốc đã đo cho các preset khác hoặc thông số đã chỉnh. Có kiểm tra MPU, IR trước, tốc độ ở mốc, thất lạc cửa mở và giới hạn quãng tìm.
+- Dashboard Classic SPP lưu dữ liệu motion và quan sát theo timestamp, kèm sự kiện và lý do dừng. So sánh gyro Z với tốc độ quay từ encoder, tốc độ bánh và IR trước để phân tích dấu hiệu chạm. [Hướng dẫn Motion Turn](docs/mode_menu/README.md#mode-7--motion-turn-theo-cạnh-tường-hoặc-trụ)
+- Native Turn Arc, Approach, Mode Menu và SPP logging PASS. PlatformIO hai môi trường chính PASS. Chưa nạp hoặc kiểm chứng trên sa bàn. Cần đo điểm nối, khoảng phanh, độ hở và kiểm tra dấu hiệu tiếp xúc theo hai chiều trên đường thử.
+
 ## Solve Maze Stage 2 — Run Slow + Reset Map, 5000 PPS (02/12/2026)
 
 - Đã tích hợp `maze_run.c/.h` vào TIM11 / main runtime / menu resources, chạy từng ô 180 mm, default 5000 PPS, cap PWM danh định 900‰ + reserve lái 100‰ cho bánh có PPS tham chiếu cao hơn (pivot giữ 500‰, Front Align giữ 350‰), DW/heading fallback, LC raw L0/R0 (gồm WALL_ENTER từ baseline), Front Align, pivot góc lưới, Flood-Fill ngoài ISR. Countdown 3 s, PA0 / G / hand, guard stale/timeout/stall/yaw/pose, Stop khóa motor. Mode 6 reset map, Flash MZP1 v2 lưu config và PPS; Mode 3–5 chưa triển khai runtime, từ chối G.

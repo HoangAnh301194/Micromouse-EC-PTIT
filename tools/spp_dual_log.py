@@ -9,6 +9,9 @@ FA_CAL_KEYS = ("ms", "scan", "n", "l90_raw", "r90_raw", "l90", "r90", "age")
 FA_META = ("kp_d100", "ki_d100", "kd_d100", "kp_y100", "kd_y100", "kg100", "max_pps", "max_pwm", "hold")
 TURN_KEYS = ("ms", "kind", "dir", "phase", "target_cd", "yaw_cd", "err_cd", "gz_cd", "dist10", "v10", "w10", "ref_l", "ref_r", "sp_l", "sp_r", "pwm_l", "pwm_r", "dl", "dr", "imu")
 TURN_META = ("name", "dir", "speed10", "max_w10", "alpha", "entry10", "exit10", "akp100", "gkp100", "hkp100", "max_pwm")
+TURN_TRIGGER_KEYS = ("feature", "side", "landmark10", "lead10")
+TURN_OBS_KEYS = ("ms", "stage", "run_dist10", "l0", "r0", "l45", "r45", "l90", "r90", "scan", "ir",
+                 "gyro_enc_cd", "peak_resid_cd", "peak_dgz_cd", "front_pk_l", "front_pk_r", "event", "side", "mark10", "trig10")
 TURN_NAMES = ("SS90E", "SS90F", "SS180", "SD45", "DS45", "SD135", "DS135", "DD90")
 DIAG_KEYS = ("ms", "hcells", "yaw_cd", "err_cd", "gz_cd", "l45", "r45", "steer_h", "steer_p", "u", "ref_l", "ref_r", "sp_l", "sp_r", "pwm_l", "pwm_r", "dl", "dr", "rem", "imu")
 DIAG_META = ("speed_pps", "hkp100", "gkd100", "cap", "post_en", "post_th", "pkp100")
@@ -18,7 +21,7 @@ ONEBOX_MM_PER_COUNT = ONEBOX_CELL_MM / ONEBOX_CELL_COUNTS
 
 LC_CAL_KEYS = ('ms','kind','repeat','x100','enc_l','enc_r','L0','R0','L45','R45','L90','R90','yaw_cd')
 MAZE_KEYS = ('ms','mode','st','x','y','dir','l0','r0','l90','r90','wl','wr','wf','dl','dr','sp_l','sp_r','pwm_l','pwm_r','yaw_cd','gz_cd','target')
-DATA_PREFIXES = ("LC_CAL_CSV,", "MAZE_CSV,", "DW_CSV,", "DW,CAL_SAMPLE,", "FA_CSV,", "FA,CAL_SAMPLE,", "TURN_CSV,", "DIAG_CSV,", "CAL_IR,", "PIVOT_CSV,", "MPU,", "IR,", "ENC,", "ALL,", "ONEBOX_CSV,", "ENC_CSV,", "CSV,", "DATA,", "MW,", "WI,", "WS,")
+DATA_PREFIXES = ("LC_CAL_CSV,", "MAZE_CSV,", "DW_CSV,", "DW,CAL_SAMPLE,", "FA_CSV,", "FA,CAL_SAMPLE,", "TURN_CSV,", "TURN_OBS,", "DIAG_CSV,", "CAL_IR,", "PIVOT_CSV,", "MPU,", "IR,", "ENC,", "ALL,", "ONEBOX_CSV,", "ENC_CSV,", "CSV,", "DATA,", "MW,", "WI,", "WS,")
 MENU_NAVIGATION_PREFIXES = (
     "Mode ", "Selected mode ", "System Test ", "System Test:",
     "Selected test ", "Encoder Test:", "Encoder Test option ",
@@ -41,7 +44,7 @@ def is_menu_navigation_line(line):
         "IR Test:", "IR Test option ", "Selected IR Test option ",
         "Double Wall:", "Double Wall option ", "Selected Double Wall option ",
         "Front Align:", "Front Align option ", "Selected Front Align option ",
-        "TURN,MENU,", "TURN,VALUES,", "TURN,START,", "TURN,RESULT,", "TURN,REJECT,",
+        "TURN,",
         "DIAG,VALUES,", "DIAG,START,", "DIAG,RESULT,", "DIAG,REJECT,",
         "Motion Turn:", "Motion Turn option ", "Selected Motion Turn option ",
     ))
@@ -103,6 +106,7 @@ TEST_CSV_COLUMNS = {
 }
 TEST_CSV_COLUMNS["MULTI"]=TEST_CSV_COLUMNS["HEADING"]+("TARGET_CELLS","TARGET_COUNTS","CELL_PROGRESS","DISTANCE_ERROR_MM","BASE_REF_PPS","YAW_REF","YAW_ACTUAL","YAW_ERROR")
 TEST_CSV_COLUMNS["MULTI_ENC"]=TEST_CSV_COLUMNS["ONEBOX"]+("TARGET_CELLS","TARGET_COUNTS","CELL_PROGRESS","DISTANCE_ERROR_MM","BASE_REF_PPS")
+TEST_CSV_COLUMNS["TURN"] = TURN_KEYS
 TEST_FILE_SUFFIX = {"ENC": "encoder", "IR": "ir", "MPU": "mpu", "ALL": "all", "ONEBOX": "onebox"}
 _DECIMAL = re.compile(r"[+-]?\d+\Z")
 
@@ -129,6 +133,19 @@ def decode_turn(line, keys=TURN_KEYS):
         fields = dict(x.split("=", 1) for x in line.strip().split(",")[1:])
         d = {k: int(fields[k]) for k in keys}
         if not 0 <= d["ms"] < 2147483648 or not 0 <= d["kind"] < len(TURN_NAMES) or d["dir"] not in (-1, 1):
+            return None
+        return d
+    except (ValueError, KeyError):
+        return None
+
+
+def decode_turn_observations(line):
+    try:
+        fields = dict(x.split("=", 1) for x in line.strip().split(",")[1:])
+        d = {k: int(fields[k]) for k in TURN_OBS_KEYS}
+        adc_keys = ("l0", "r0", "l45", "r45", "l90", "r90", "front_pk_l", "front_pk_r")
+        if (not 0 <= d["ms"] < 2147483648 or d["stage"] not in (1, 2, 3) or d["ir"] not in (0, 1)
+                or any(not 0 <= d[k] <= 4095 for k in adc_keys)):
             return None
         return d
     except (ValueError, KeyError):
@@ -205,6 +222,11 @@ def sensor_test_csv(line, host_time=None):
         if d is None:
             return None
         return ("TURN", TURN_KEYS, tuple(str(d[k]) for k in TURN_KEYS))
+    if line.startswith("TURN_OBS,"):
+        d = decode_turn_observations(line)
+        if d is None:
+            return None
+        return ("TURN_OBS", TURN_OBS_KEYS, tuple(str(d[k]) for k in TURN_OBS_KEYS))
     if line.startswith("DIAG_CSV,"):
         d = decode_diag(line, DIAG_KEYS)
         if d is None:
@@ -365,7 +387,8 @@ class DualSessionLog:
 
     Every acknowledged Stop flushes/closes that file. The next Start always
     opens another; files are never appended across separate runs. IR/MPU keep
-    their existing per-test folder behavior. Status remains in memory only.
+    their existing per-test folder behavior. Maze and Turn Arc runs also record
+    their discrete events alongside the CSV.
     """
 
     SENSOR_TEST_NAMES = {"IR": "IR Test", "ENC": "Encoder Test",
@@ -390,6 +413,9 @@ class DualSessionLog:
         self._dw_fa_path = None
         self._dw_fa_ctx = ("", "")
         self._maze_event_file = None
+        self._turn_event_file = None
+        self._turn_event_path = None
+        self._turn_obs_file = None
         self.last_saved_path = None
         self._has_menu_context = False
         self._streaming = True
@@ -406,6 +432,12 @@ class DualSessionLog:
         if self._maze_event_file:
             self._maze_event_file.close()
             self._maze_event_file = None
+        if self._turn_event_file:
+            self._turn_event_file.close()
+            self._turn_event_file = None
+        if self._turn_obs_file:
+            self._turn_obs_file.close()
+            self._turn_obs_file = None
         if self._dw_fa_file:
             self._dw_fa_file.flush()
             self._dw_fa_file.close()
@@ -428,7 +460,7 @@ class DualSessionLog:
         self._streaming = False
 
     def _observe_status(self, line, host_time=None):
-        """Status is used ONLY as in-memory routing metadata, never logged."""
+        """Route status and record discrete events for active LC_CAL, Maze and Turn Arc runs."""
         if line.startswith("LC_CAL,START,"):
             f = dict(x.split("=",1) for x in line.split(",")[2:] if "=" in x)
             if f.get("kind") not in ("1","2","3") or f.get("repeat") not in ("1","2","3"):
@@ -549,14 +581,26 @@ class DualSessionLog:
             if self.active_sensor=="TURN":
                 self._close_active();self._streaming=True
                 self.turn_run_meta=dict(getattr(self,"turn_meta",{}))
-                if not self.turn_run_meta:
-                    vals=dict(x.split("=",1) for x in line.split(",")[2:] if "=" in x)
-                    if "name" in vals: self.turn_run_meta["name"]=vals["name"]
-                    if "dir" in vals: self.turn_run_meta["dir"]=vals["dir"]
+                vals = dict(x.split("=", 1) for x in line.split(",")[2:] if "=" in x)
+                self.turn_run_meta.update((k, vals[k]) for k in TURN_META if k in vals)
                 self._open_run("TURN",TURN_KEYS+TURN_META,host_time)
+                self._turn_event_path = self.paths["TURN"].with_suffix(".events.txt")
+                self._turn_event_file = self._turn_event_path.open("x", encoding="utf-8", buffering=1)
+                self._turn_event_file.write(f"{host_time or datetime.now().isoformat()} {line}\n")
             return
-        if line.startswith(("TURN,RESULT,","TURN,REJECT,")):
-            if self.active_sensor=="TURN":self._streaming=False;self._close_active()
+        if line.startswith("TURN,"):
+            result = line.startswith("TURN,RESULT,")
+            if self._turn_event_file:
+                self._turn_event_file.write(f"{host_time or datetime.now().isoformat()} {line}\n")
+            elif result and self._turn_event_path:
+                # Menu changes close continuous data before the firmware emits its abort result.
+                with self._turn_event_path.open("a", encoding="utf-8") as events:
+                    events.write(f"{host_time or datetime.now().isoformat()} {line}\n")
+            if result:
+                self._turn_event_path = None
+            if result and self.active_sensor == "TURN":
+                self._streaming = False
+                self._close_active()
             return
         if line == "Selected mode 1: Calibration":
             self._has_menu_context=True
@@ -732,7 +776,9 @@ class DualSessionLog:
                 folder = self.root / "mode 7 - ir test - front align" / ("center_calibration" if sensor == "FA_CAL" else "align")
             elif sensor == "TURN":
                 meta = getattr(self, "turn_run_meta", {})
-                tname = str(meta.get("name") or getattr(self, "turn_name", "arc"))
+                tname = meta.get("name")
+                if tname not in TURN_NAMES:
+                    tname = getattr(self, "turn_name", "arc")
                 tdir = "L" if str(meta.get("dir", "1")) == "1" else "R"
                 folder = self.root / "mode 7 - motion turn" / f"{tname}_{tdir}"
             elif sensor == "DIAG":
@@ -776,7 +822,7 @@ class DualSessionLog:
         self.runs.append(path)
 
     def write(self, line, category=None, host_time=None):
-        """Only valid continuous sensor measurements are persisted."""
+        """Persist valid test measurements and supported run events."""
         stream = category or classify_spp_line(line)
         if stream == "status":
             self._observe_status(line.strip(), host_time=host_time)
@@ -789,6 +835,15 @@ class DualSessionLog:
             # Reject non-System-Test telemetry instead of producing mixed CSV.
             return None
         sensor, headers, values = record
+        if sensor == "TURN_OBS":
+            if self.active_sensor != "TURN" or not self._streaming or self._active_file is None:
+                return None
+            path = self.paths["TURN"]
+            if self._turn_obs_file is None:
+                self._turn_obs_file = path.with_suffix(".observations.csv").open("x", encoding="utf-8", buffering=1)
+                self._turn_obs_file.write(",".join(headers) + "\n")
+            self._turn_obs_file.write(",".join(values) + "\n")
+            return path
         if self.active_sensor is None:
             if self._has_menu_context or sensor in ("ENC", "ONEBOX", "HEADING", "MPU", "PIVOT", "CAL","MULTI","MULTI_ENC","DW","DW_CAL","FA","FA_CAL","TURN","DIAG","MAZE","LC_CAL"):
                 # Encoder and MPU angle log is STRICTLY opt-in via Log Receive even after
@@ -823,6 +878,7 @@ class DualSessionLog:
 
     def close(self):
         self._close_active()
+        self._turn_event_path = None
         self.active_sensor = None
         self._has_menu_context = False
         self._streaming = True

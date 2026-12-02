@@ -296,6 +296,36 @@ def main():
         assert log.last_saved_path == ta1
         assert log.write("TURN_CSV,ms=40,kind=0,dir=1,phase=2,target_cd=9000,yaw_cd=1200,err_cd=7800,gz_cd=15000,dist10=210,v10=1800,w10=1500,ref_l=1000,ref_r=4200,sp_l=980,sp_r=4150,pwm_l=200,pwm_r=520,dl=120,dr=510,imu=1", host_time=t2) is None
 
+        # Sensor-trigger test writes phase/IR/MPU observations and lifecycle events
+        # next to the motion data, synchronized by the firmware timestamp.
+        turn_start = "TURN,START,kind=0,name=SS90E,dir=1,feature=1,side=0,landmark10=0,lead10=0,fl_ref=1458,fr_ref=1372"
+        obs = ("TURN_OBS,ms=400,stage=1,run_dist10=720,l0=61,r0=690,l45=100,r45=120,l90=110,"
+               "r90=101,scan=523,ir=1,gyro_enc_cd=-35,peak_resid_cd=165,peak_dgz_cd=76,"
+               "front_pk_l=190,front_pk_r=200,event=1,side=1,mark10=435,trig10=933")
+        assert classify_spp_line(obs) == "data"
+        log.write(turn_start, host_time=t2)
+        ta2 = log.write("TURN_CSV,ms=400,kind=0,dir=1,phase=0,target_cd=9000,yaw_cd=10,err_cd=8990,gz_cd=26,dist10=0,v10=1800,w10=0,ref_l=2410,ref_r=2410,sp_l=2411,sp_r=2405,pwm_l=400,pwm_r=400,dl=963,dr=965,imu=1", host_time=t2)
+        assert ta2
+        obs_path = ta2.with_suffix(".observations.csv")
+        log.write("TURN,EDGE,ms=260,feature=1,side=1,event10=435,trig10=933", host_time=t2)
+        log.write(obs, host_time=t2)
+        log.write("TURN,TRIGGER,ms=520,feature=1,side=1,event10=435,trig10=933,run_dist10=934", host_time=t2)
+        log.write("TURN,RESULT,reason=FRONT_NEAR,kind=0,name=SS90E,dir=1,ms=670,locked=1,run_dist10=1110,triggered=1", host_time=t2)
+        assert ta2 != ta1 and log.last_saved_path == ta2
+        with obs_path.open(newline="", encoding="utf-8") as stream:
+            observations = list(csv.DictReader(stream))
+        assert len(observations) == 1 and observations[0]["ms"] == "400"
+        assert observations[0]["run_dist10"] == "720"
+        assert observations[0]["peak_resid_cd"] == "165"
+        assert observations[0]["trig10"] == "933"
+        events = ta2.with_suffix(".events.txt").read_text(encoding="utf-8").splitlines()
+        assert len(events) == 4
+        for event, text in zip(("START", "EDGE", "TRIGGER", "RESULT"), events):
+            assert f"TURN,{event}," in text
+        assert "reason=FRONT_NEAR" in events[-1]
+        log.write(obs, host_time=t3)
+        assert len(read_csv(obs_path)) == 2
+
         # Diagonal Straight session creates CSV under mode 7 - motion turn/DIAG_<N>hc.
         assert classify_spp_line("DIAG_CSV,ms=20,hcells=2,yaw_cd=15,err_cd=15,gz_cd=100,l45=120,r45=110,steer_h=12,steer_p=0,u=12,ref_l=5512,ref_r=5488,sp_l=5400,sp_r=5390,pwm_l=560,pwm_r=555,dl=110,dr=109,rem=3299,imu=1") == "data"
         log.write("TURN,MENU,page=9,focus=8,active=8", host_time=t0)
