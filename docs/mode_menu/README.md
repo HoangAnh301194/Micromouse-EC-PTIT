@@ -1,12 +1,26 @@
 # Safe 7-mode menu and passive System Test over Classic SPP
 
-**Branch:** `giomuadongbacv2`  
+**Branch:** `giomuadongbac` (Solve Maze); phần hướng dẫn legacy bên dưới mô tả v2.  
 **Firmware thống nhất (24/11/2026):** `mode_menu_96m` là bản Build/Upload
 mặc định trong VS Code. Một firmware chứa toàn bộ menu và driver encoder,
 MPU, IR, motor. Các tài nguyên được cấp quyền theo chế độ **ở runtime**.
 Motor **bị khóa lúc khởi động**, chỉ `Mode 7 → Encoder Test →
 1 Box Forward → Start test` mới mở khóa để chạy thử có giới hạn.
 `encoder_1box_96m` là alias tương thích có cùng chức năng.
+
+## Solve Maze — Mode 2 Run Slow và Mode 6 Reset Map (02/12/2026, giomuadongbac)
+
+**Mặc định:** `base_pps = 5000` (~373.44 mm/s theo 180 mm / 2410 counts); PWM trần 500‰; ramp và steering vẫn điều chỉnh tốc độ từng bánh. 5000 PPS là setpoint, chưa phải vận tốc đo. Không dùng Turn Arc. Mode 3–5 chưa triển khai coordinator, lệnh G bị từ chối.
+
+### Quy trình nghiệm thu trên sa bàn
+1. Pull nhánh, build `python -m platformio run -e mode_menu_96m -e genericSTM32F411CE`. Kiểm tra CI tại [Solve Maze regression](https://github.com/HoangAnh301194/Micromouse-EC-PTIT/actions/runs/46825417384).
+2. Ngắt nguồn VM trước khi nạp/kiểm tra cảm biến. Thực hiện Mode 1 WALL/OPEN, lưu Flash; Front Align Calibration ở đúng tâm ô, lưu Flash; MPU đứng yên cho tới READY. Kiểm tra độc lập khả năng cắt nguồn 2S VM, thử PA0/Stop với bánh được kê chắc chắn trước khi thả sàn.
+3. Chạy `python tools/classic_spp_dashboard.py --port COMxx` (COM Bluetooth Outgoing), mở Maze viewer, chọn 2. Run Slow. Đợi `MAZE,ARMED` và `MAZE,VALUES`. Chọn size/goal, End 0 (đích rồi dừng) hoặc 1 (quay về gốc, mặc định), Base PPS và Apply. Khuyến nghị lượt vật lý đầu tiên giảm Base PPS xuống 1200–2000 để xác nhận phanh, rồi tăng có kiểm soát lên mặc định 5000. Đổi kích thước làm mất map RAM cũ; Reset Map Mode 6 + Start/Confirm xóa map có xác nhận.
+4. Đặt tâm trục bánh tại tâm (0,0), hướng Bắc, giữa hai vách bên đã biết; nếu không có DW center lưu từ Flash thì cần lấy mẫu L0/R0 tĩnh ở đây. Đợi IR/MPU ổn định. Start (G), hoặc nhấn-nhả PA0, hoặc gesture gần rồi rút tay khỏi hai mắt trước. Countdown 3 s, giữ xe đứng yên và rút tay. Bất kỳ nhấn PA0/lệnh P đang countdown/run đều dừng. Không tự chạy lại từ vị trí đã dừng; đặt robot lại gốc.
+5. Chạy thử mục tiêu cách 1 ô; kiểm tra `CELL`, `MAZE,SEG_DONE`, `MAZE,LC`, `MAZE,RESULT`. Tiếp theo thử 5×5: hành lang, rẽ trái/phải, ngõ cụt, vùng đích, lượt về. Chỉ tăng tốc khi từng phép thử đạt. Đo sai số tâm ô và yaw bằng mốc ngoài/ảnh, không suy diễn từ encoder. Kiểm tra khoảng phanh, wall classification, tỉ lệ tới đích, lỗi, PWM saturation, độ trễ vòng điều khiển.
+6. CSV 20 Hz và sidecar `.events.txt` được ghi theo mỗi `MAZE,START` đến `MAZE,RESULT`, dưới `logs/spp_runs/maze_runs/`. Gửi cả hai file cùng sơ đồ maze thực tế, tốc độ, ảnh/video và kết quả đo ngoài. `st`: 0 idle, 1 countdown, 2 observe, 3 straight, 4 pivot, 5 align, 6 brake, 7 arrived, 8 turned, 9 aligned, 10 premove, 11 complete, 12 failed. `dl/dr/target` là counts từ đầu segment; `sp_l/sp_r` PPS, `pwm_l/pwm_r` permille, yaw/gz centidegrees. LC edge 1=post, 2=wall disappear, 3=wall enter; dx100/cum100 đơn vị 0.01 mm. Chỉ kết luận đã lưu khi có `MAZE,FLASH,status=OK`; Flash MZP1 v2 thêm hai PPS little-endian ở cuối payload v1. Không ghi sau từng ô.
+
+**Acceptance:** workflow commit `761e7e1` native/regression/py_compile PASS; PlatformIO genericSTM32F411CE PASS (7,428 B RAM / 50,280 B Flash), mode_menu_96m PASS (15,876 B RAM / 109,096 B Flash). Chưa chạy firmware trên MCU/sa bàn; chưa đo WCET TIM11, khoảng phanh, sai số tư thế, độ tin cậy IR hay tốc độ thực tế. Các ngưỡng an toàn, LC clamp ±15 mm, giới hạn PWM và pivot cần hiệu chỉnh từ log vật lý. Chưa có chứng minh hội tụ Adachi cho mọi maze.
 
 ## Chế độ điều khiển
 
@@ -41,7 +55,7 @@ Main menu:
                      5. Back
 ```
 
-Ở menu chính, chọn các mode 1–6 **chỉ phát trạng thái**, không thực hiện hành động nào.
+Ở menu chính, chọn mode chỉ arm; Mode 2 và Mode 6 thực hiện khi Start/Confirm theo mục Solve Maze ở trên. Mode 3–5 chưa điều khiển tự hành.
 Chọn Mode 7 để vào menu con (ban đầu chưa focus mục nào).
 Nhấn Chuyển lần đầu focus IR, lần lượt Encoder, MPU, Back và quay vòng.
 Nhấn Chọn để kích hoạt IR/MPU và bắt đầu truyền luồng đo thụ động. **Encoder Test bây giờ chỉ mở thêm một cấp menu**, không phát `ENC` và không tạo file CSV ngay khi chọn. Trong Encoder Test, nhấn Chuyển để duyệt `Log Receive`, sáu bài thử di chuyển và `Back`; nhấn Chọn tại `Log Receive` **chỉ vào trạng thái chờ**. Phải nhấn nút **Start test** trên giao diện SPP mới phát encoder 20 Hz và tạo một file CSV mới. Nhấn **Stop test** sẽ ngừng phát, flush và đóng file; Start lần kế tiếp tạo **file mới**. Duyệt sang mục khác sẽ ngừng truyền. `Back` của Encoder Test trở lại System Test; `Back` của System Test trở lại menu chính.
