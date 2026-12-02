@@ -405,7 +405,7 @@ static void ModeMenu_Report(const ModeMenu *menu, ModeMenuEvent event)
             BT_Printf("CALH,MENU,focus=%u,active=%u\r\n",menu->encoder_focus,menu->active_encoder_option);
             if(menu->active_encoder_option==MENU_CAL_IR)BT_SendString("Selected mode 1: Calibration\r\n");
             else BT_SendString("CAL,EXIT\r\n");
-        }else BT_SendString("CAL,EXIT\r\n");
+        }else {BT_SendString("CAL,EXIT\r\n");BT_SendString("CALH,EXIT\r\n");}
         break;
     case MODE_MENU_EVENT_SELECT:
         if(menu->page==MODE_MENU_PAGE_CAL){
@@ -861,7 +861,7 @@ int Main_Runtime(void)
             ModeMenuEvent remote = MODE_MENU_EVENT_NONE;
             if (mode_menu.page==MODE_MENU_PAGE_CAL && (command=='G'||command=='P'||command=='R'||command=='C')) {
                 if(command=='P')CalHub_Abort(&ir_calibration);
-                else if(command=='R') {CalHub_Abort(&ir_calibration);CalHub_Start(&mode_menu,&ir_calibration,mpu_status==MPU6050_OK?&mpu:0,now);}
+                else if(command=='R') CalHub_Retake(&mode_menu,&ir_calibration,mpu_status==MPU6050_OK?&mpu:0,now);
                 else if(command=='G'||mode_menu.active_encoder_option==MENU_CAL_MPU)CalHub_Start(&mode_menu,&ir_calibration,mpu_status==MPU6050_OK?&mpu:0,now);
             } else if (MazeRun_Consume(command,&mode_menu,mpu_status==MPU6050_OK?&mpu:0,test_resource_mask,now,(DW_Busy() || FA_Busy() || TA_Busy() || DIAG_Busy() || EncoderOneBox_IsRunning() || IRC_IsMotionActive(&ir_calibration))) || DW_Consume(command,&mode_menu,now) || FA_Consume(command,&mode_menu,now) || TA_Consume(command,&mode_menu,now) || DIAG_Consume(command,&mode_menu,now) || MultiMenu_Consume(command,&mode_menu,now) || PidMenu_Consume(command, &mode_menu, now)) {
                 /* gain configuration never enters the single-byte command dispatcher */
@@ -1081,7 +1081,6 @@ int Main_Runtime(void)
                                         &test_resource_mask);
                 if(remote==MODE_MENU_EVENT_CAL_START)CalHub_Start(&mode_menu,&ir_calibration,mpu_status==MPU6050_OK?&mpu:0,now);
                 if(mode_menu.page==MODE_MENU_PAGE_CAL||remote==MODE_MENU_EVENT_CAL_CHANGE){
-                    ModeMenu_ReportSnapshot(&mode_menu,&ir_calibration);
                     if(remote!=MODE_MENU_EVENT_CAL_START)CalHub_Report(mpu_status==MPU6050_OK?&mpu:0);
                 }
                 ModeMenu_Draw(&mode_menu, remote == MODE_MENU_EVENT_SELECT);
@@ -1136,7 +1135,6 @@ int Main_Runtime(void)
                                         &test_resource_mask);
                 if(event==MODE_MENU_EVENT_CAL_START)CalHub_Start(&mode_menu,&ir_calibration,mpu_status==MPU6050_OK?&mpu:0,now);
                 if(mode_menu.page==MODE_MENU_PAGE_CAL||event==MODE_MENU_EVENT_CAL_CHANGE){
-                    ModeMenu_ReportSnapshot(&mode_menu,&ir_calibration);
                     if(event!=MODE_MENU_EVENT_CAL_START)CalHub_Report(mpu_status==MPU6050_OK?&mpu:0);
                 }
                 ModeMenu_Draw(&mode_menu, event == MODE_MENU_EVENT_SELECT);
