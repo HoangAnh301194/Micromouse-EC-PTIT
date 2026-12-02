@@ -64,6 +64,31 @@ int main(void)
     DriveWheel_Reset(&wheels);
     assert(wheels.left.last_dir == 0 && wheels.right.last_dir == 0);
 
+    /* Run Slow: 90% nominal, reserve only on the faster-reference wheel.
+       Use deliberately large positive speed errors to exercise real limits. */
+    DriveWheel_Config slow = DriveWheel_CorridorDefault;
+    slow.max_pwm = 900.0f;
+    DriveWheel_Reset(&wheels);
+    DriveWheel_StepForwardReserve(&wheels,&slow,100.0f,5000,5000,-5000,-5000,&pwm_l,&pwm_r);
+    assert(pwm_l==900 && pwm_r==900);
+    assert(wheels.left.integral==0.0f && wheels.right.integral==0.0f);
+    DriveWheel_StepForwardReserve(&wheels,&slow,100.0f,5500,4500,-5000,-5000,&pwm_l,&pwm_r);
+    assert(pwm_l==1000 && pwm_r==900);
+    DriveWheel_StepForwardReserve(&wheels,&slow,100.0f,4500,5500,-5000,-5000,&pwm_l,&pwm_r);
+    assert(pwm_l==900 && pwm_r==1000);
+    DriveWheel_StepForwardReserve(&wheels,&slow,100.0f,5250,4750,-5000,-5000,&pwm_l,&pwm_r);
+    assert(pwm_l==950 && pwm_r==900);
+    DriveWheel_StepForwardReserve(&wheels,&slow,100.0f,5000,5000,-5000,-5000,&pwm_l,&pwm_r);
+    assert(pwm_l==900 && pwm_r==900);
+    assert(wheels.left.integral==0.0f && wheels.right.integral==0.0f);
+    DriveWheel_StepForwardReserve(&wheels,&slow,500.0f,5500,4500,-5000,-5000,&pwm_l,&pwm_r);
+    assert(pwm_l==1000 && pwm_r==900);
+    DriveWheel_StepForwardReserve(&wheels,&slow,100.0f,5000,5000,5000,5000,&pwm_l,&pwm_r);
+    assert(pwm_l==520 && pwm_r==520); /* setpoint is not a fixed duty */
+    DriveWheel_StepForwardReserve(&wheels,&slow,100.0f,NAN,5000,5000,5000,&pwm_l,&pwm_r);
+    assert(pwm_l==0 && pwm_r==0);
+    puts("PASS Run Slow 90% nominal / 10% differential reserve and anti-windup");
+
     /* 4. Debounced hysteresis wall presence and 2-bit wall mask. */
     assert(DriveWall_Mask(500U, 100U, 300U, 300U) == 1U);
     assert(DriveWall_Mask(100U, 500U, 300U, 300U) == 2U);
