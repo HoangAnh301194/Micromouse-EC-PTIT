@@ -4,6 +4,13 @@
 
 **Nguyên tắc:** trạng thái *đã bàn giao* chỉ áp dụng trong phạm vi đã kiểm tra; CI PASS không thay thế phép đo trên MCU và encoder có xung không chứng minh đã đo được điện áp/dòng điện. Khi có kết quả mới, cập nhật hồ sơ này và giữ nguyên các log gốc.
 
+## Unified Calibration Hub — Mode 1 (02/12/2026)
+
+- Mode 1 is now a submenu: IR WALL/OPEN, MPU Bias, Side Center, Front Center, Post Sweep, Wall Lost Sweep, Wall Enter Sweep, Save LC, Cal Status, Back. All hub options keep motor locked; Mode 7 legacy motion tests remain available.
+- Manual LC captures three 180 mm passes per geometry with raw L0/R0; validates coverage, heading, encoder disagreement, signal separation, event class and repeatability; fits separate left/right ADC thresholds and landmark positions; explicit Save LC writes a versioned CRC record bound to IR sequence. Baseline 120 mm wall-enter retained only as fallback, saved fit uses measured crossings. Run Slow and DW consume saved LC, disable stale/invalid LC.
+- SPP terminal Calibration panel and per-sweep CSV/events files under calibration/longitudinal. Encoder scale remains 2410 counts/180 mm, boot gyro still recalibrates; front reference should be redone after IR because existing FA record lacks IR sequence.
+- [Procedure and limitations](docs/mode_menu/calibration_hub.md). [CI](https://github.com/HoangAnh301194/Micromouse-EC-PTIT/actions/runs/46828254382) at 4dbf05a: native regression and both firmware builds PASS, including synthetic fit and logging tests. No physical capture or MCU Flash write verified.
+
 ## Solve Maze Stage 2 — Run Slow + Reset Map, 5000 PPS (02/12/2026)
 
 - Đã tích hợp `maze_run.c/.h` vào TIM11 / main runtime / menu resources, chạy từng ô 180 mm, default 5000 PPS, cap PWM danh định 900‰ + reserve lái 100‰ cho bánh có PPS tham chiếu cao hơn (pivot giữ 500‰, Front Align giữ 350‰), DW/heading fallback, LC raw L0/R0 (gồm WALL_ENTER từ baseline), Front Align, pivot góc lưới, Flood-Fill ngoài ISR. Countdown 3 s, PA0 / G / hand, guard stale/timeout/stall/yaw/pose, Stop khóa motor. Mode 6 reset map, Flash MZP1 v2 lưu config và PPS; Mode 3–5 chưa triển khai runtime, từ chối G.
