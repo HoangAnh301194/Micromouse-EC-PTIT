@@ -11,6 +11,7 @@ void MazeRun_Tick(void);
 uint8_t MazeRun_Busy(void);
 uint8_t MazeRun_SuppressKey(void);
 void MazeRun_Abort(void);
+void MazeRun_StartKey(const ModeMenu *m, MPU6050_Handle_t *mpu, uint8_t resources, uint32_t now, uint8_t other_busy);
 void MazeRun_Start(const ModeMenu *m, MPU6050_Handle_t *mpu, uint8_t resources, uint32_t now, uint8_t other_busy);
 uint8_t MazeRun_Consume(char c,const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t resources,uint32_t now,uint8_t other_busy);
 void MazeRun_Report(void);
