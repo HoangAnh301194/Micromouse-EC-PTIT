@@ -210,13 +210,17 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
     center_n=center_sum_l=center_sum_r=center_scan=0U;center_ms=now;
     center_min_l=center_min_r=4095U;center_max_l=center_max_r=0U;
     center_l=saved_l;center_r=saved_r;last_countdown=0U;failure=0;
-    map_tx=0U;queue_map("RUN_START");
+    map_tx=0U;
     phase=COUNTDOWN;
     irq_unlock(p);
+    queue_map("RUN_START");
     BT_Printf("MAZE,COUNTDOWN,seconds=3,trigger=%s\r\n",trigger);last_countdown=3U;
 }
 void MazeRun_Start(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t resources,uint32_t now,uint8_t other_busy){
     start_with_trigger(m,mpu,resources,now,other_busy,"SPP");
+}
+void MazeRun_StartKey(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t resources,uint32_t now,uint8_t other_busy){
+    start_with_trigger(m,mpu,resources,now,other_busy,"PA0");
 }
 static void set_wait(uint8_t expect,uint8_t next,uint32_t now){
     uint32_t p=irq_lock();if(phase==expect){phase_ms=now;obs_n=0U;last_scan=0U;phase=next;}irq_unlock(p);
@@ -240,6 +244,7 @@ void MazeRun_Tick(void){
     if(Board_ButtonPressed()){key_latch=1U;fail("STOP");return;}
     if(Board_GetClockFault()){fail("CLOCK_FAULT");return;}
     if(st==BRAKE){
+        dl=Encoder_GetLeftCount()-start_l;dr=Encoder_GetRightCount()-start_r;
         if(++ticks>=100U){Motor_LockOutputs();phase=brake_next;}
         return;
     }
@@ -388,8 +393,10 @@ static void countdown(uint32_t now){
         uint16_t l=s.ema10_adc[IR_WALL_L0],r=s.ema10_adc[IR_WALL_R0];
         if(l>=ir_cal.wall_on_l0 && r>=ir_cal.wall_on_r0 && l<4095U && r<4095U){
             center_n++;center_sum_l+=l;center_sum_r+=r;
-            if(l<center_min_l)center_min_l=l;if(l>center_max_l)center_max_l=l;
-            if(r<center_min_r)center_min_r=r;if(r>center_max_r)center_max_r=r;
+            if(l<center_min_l)center_min_l=l;
+            if(l>center_max_l)center_max_l=l;
+            if(r<center_min_r)center_min_r=r;
+            if(r>center_max_r)center_max_r=r;
         }
     }
     if(elapsed<3000U)return;
@@ -404,7 +411,7 @@ static void countdown(uint32_t now){
 }
 static void hand_service(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t resources,uint32_t now,uint8_t other_busy){
     IR_WallSnapshot s;
-    if(!arm_cal_ok || Control_GetWallIRSnapshot(&s)!=IR_WALL_VALID || other_busy || Board_ButtonPressed()){
+    if(frame_active || !arm_cal_ok || Control_GetWallIRSnapshot(&s)!=IR_WALL_VALID || other_busy || Board_ButtonPressed()){
         hand_state=hand_timing=0U;return;
     }
     uint8_t condition=hand_state?
@@ -438,6 +445,8 @@ void MazeRun_Service(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t resources,u
     if(st==COUNTDOWN){map_service(now);countdown(now);return;}
     if(st!=FAILED && st!=COMPLETE)telemetry(now);
     if(st==ARRIVED){
+        if(!stopped()){if(now-phase_ms>9000U)fail("NOT_SETTLED");return;}
+        dl=Encoder_GetLeftCount()-start_l;dr=Encoder_GetRightCount()-start_r;
         if(labs((dl+dr)/2L-target_counts)>CENTER_TOL_COUNTS){fail("CENTER_OVERSHOOT");return;}
         int nx=px+dx[dir],ny=py+dy[dir];
         if(nx<0 || ny<0 || nx>=grid.size || ny>=grid.size || !Maze_CanMove(&grid,px,py,dir,MAZE_FLOOD_VERIFIED)){fail("POSE_INVALID");return;}
@@ -500,7 +509,8 @@ uint8_t MazeRun_Consume(char c,const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
     if(MazeRun_Busy()){
         frame_active=0U;
         if(c=='N' || c=='K'){MazeRun_Abort();return 1U;}
-        return c!='?';
+        if(c=='?')values();
+        return 1U;
     }
     if(frame_active){
         if(now-frame_start>=1000U || c=='?' || c=='N' || c=='K' || c=='G'){
