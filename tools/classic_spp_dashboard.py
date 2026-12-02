@@ -25,7 +25,7 @@ import time
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from classic_spp_protocol import LineFramer, MazeState, numeric_fields
+from classic_spp_protocol import LineFramer, MazeState, numeric_fields, kv_fields
 from classic_spp_handshake import SPPHandshake
 from classic_spp_ports import classify_port
 from spp_dual_log import (DualSessionLog, classify_spp_line,
@@ -664,6 +664,32 @@ class Dashboard:
         return text
 
     def _maze_widgets(self):
+        self.maze_armed = 0
+        self.maze_running = False
+        self.maze_size = tk.StringVar(value="16")
+        self.maze_goal = [tk.StringVar(value=v) for v in ("7","7","8","8")]
+        self.maze_end = tk.StringVar(value="1")
+        self.maze_speed = tk.StringVar(value="5000")
+        self.maze_fast = tk.StringVar(value="7000")
+        self.maze_note = tk.StringVar(value="Select Run Slow; keep wheels lifted for first test.")
+        cfg = ttk.Frame(self.maze_tab)
+        cfg.pack(fill="x")
+        for label,var,w in (("Size",self.maze_size,3),("gx1",self.maze_goal[0],3),("gy1",self.maze_goal[1],3),
+                             ("gx2",self.maze_goal[2],3),("gy2",self.maze_goal[3],3),
+                             ("Base PPS",self.maze_speed,6),("Fast PPS",self.maze_fast,6)):
+            ttk.Label(cfg,text=label).pack(side="left",padx=(4,1))
+            ttk.Entry(cfg,textvariable=var,width=w).pack(side="left")
+        ttk.Button(cfg,text="Center goal",command=self._maze_center).pack(side="left",padx=4)
+        ttk.Button(cfg,text="Apply",command=self._maze_apply_config).pack(side="left")
+        controls=ttk.Frame(self.maze_tab)
+        controls.pack(fill="x",pady=4)
+        ttk.Label(controls,text="End (0=Goal / 1=Return):").pack(side="left")
+        ttk.Combobox(controls,textvariable=self.maze_end,values=("0","1"),state="readonly",width=3).pack(side="left")
+        ttk.Button(controls,text="2. Run Slow",command=lambda:self._maze_select("RUN_SLOW")).pack(side="left",padx=3)
+        ttk.Button(controls,text="6. Reset Map",command=lambda:self._maze_select("RESET_MAP")).pack(side="left",padx=3)
+        ttk.Button(controls,text="Start / Confirm",command=self._maze_start).pack(side="left",padx=3)
+        ttk.Button(controls,text="Stop (P)",command=lambda:self.reader.send_menu(b"P")).pack(side="left",padx=3)
+        ttk.Label(self.maze_tab,textvariable=self.maze_note).pack(anchor="w")
         row = ttk.Frame(self.maze_tab)
         row.pack(fill="x")
         ttk.Label(row, textvariable=self.map_status).pack(side="left")
@@ -671,6 +697,87 @@ class Dashboard:
         self.map_canvas = tk.Canvas(self.maze_tab, bg="#080e16", highlightthickness=0)
         self.map_canvas.pack(fill="both", expand=True, pady=(8, 0))
         self.map_canvas.bind("<Configure>", lambda event: self._mark_maze())
+        self.map_canvas.bind("<Button-1>", lambda e:self._maze_click(e,bool(e.state&1)))
+        self.map_canvas.bind("<Button-3>", lambda e:self._maze_click(e,True))
+
+    def _maze_select(self, target):
+        if self.maze_running:
+            self.maze_note.set("Stop the current maze run first.")
+            return
+        self.maze_armed=0
+        self.quick_select_mode(target)
+
+    def _maze_center(self):
+        try:
+            n=int(self.maze_size.get())
+            if not 2<=n<=16: raise ValueError()
+            for var,v in zip(self.maze_goal,((n-1)//2,(n-1)//2,n//2,n//2)):
+                var.set(str(v))
+            self._mark_maze()
+        except ValueError:
+            self.maze_note.set("Size must be 2..16.")
+
+    def _maze_click(self,event,extend=False):
+        try:
+            n=int(self.maze_size.get())
+            if n!=self.maze.n:
+                self.maze_note.set("Apply the new size first, then click the map.")
+                return
+            w,h=self.map_canvas.winfo_width(),self.map_canvas.winfo_height()
+            side=min(w-40,h-40)
+            if side<=20:return
+            step=side/n
+            x=int((event.x-(w-side)/2)//step)
+            y=n-1-int((event.y-(h-side)/2)//step)
+            if not 0<=x<n or not 0<=y<n:return
+            if extend:
+                a,b=int(self.maze_goal[0].get()),int(self.maze_goal[1].get())
+                goal=(min(a,x),min(b,y),max(a,x),max(b,y))
+            else:goal=(x,y,x,y)
+            for var,v in zip(self.maze_goal,goal):var.set(str(v))
+            self.maze_note.set("Goal draft — click Apply before Start.")
+            self._mark_maze()
+        except ValueError:pass
+
+    def _maze_apply_config(self):
+        if self.maze_running or not self.menu_ready or self.maze_armed not in (2,6):
+            self.maze_note.set("Select Run Slow or Reset Map and stop before Apply.")
+            return
+        try:
+            v=[int(self.maze_size.get()),*[int(x.get()) for x in self.maze_goal],
+               int(self.maze_end.get()),int(self.maze_speed.get()),int(self.maze_fast.get())]
+            n,a,b,c,d,e,exp,fast=v
+            if not (2<=n<=16 and 0<=a<=c<n and 0<=b<=d<n and (c or d) and e in (0,1)
+                    and 1200<=exp<=6000 and 2000<=fast<=8000):raise ValueError()
+        except ValueError:
+            self.maze_note.set("Invalid configuration: size 2..16, valid goal, base 1200..6000 PPS.")
+            return
+        if self.reader._enqueue(("z"+"".join(f"{x:05d}" for x in v)+";").encode("ascii")):
+            self.maze_note.set("Waiting for firmware configuration acknowledgement.")
+
+    def _maze_start(self):
+        if not self.menu_ready or self.maze_running or self.maze_armed not in (2,6):
+            self.maze_note.set("Select an available Maze mode first.")
+            return
+        if self.maze_armed==6:
+            if not messagebox.askyesno("Reset Map","Erase the discovered map and save an empty map to Flash?"):
+                return
+        else:
+            try:
+                draft=[int(self.maze_size.get()),*[int(x.get()) for x in self.maze_goal],
+                       int(self.maze_end.get()),int(self.maze_speed.get()),int(self.maze_fast.get())]
+                ack=[self.maze.config[k] for k in ("size","gx1","gy1","gx2","gy2","end_mode","exp_pps","fast_pps")]
+                if draft!=ack:
+                    self.maze_note.set("Apply the configuration and wait for acknowledgement before Start.")
+                    return
+            except (ValueError,KeyError):
+                self.maze_note.set("No valid firmware configuration received.")
+                return
+            if not messagebox.askyesno("Run Slow","Robot at (0,0), facing north, centered and stationary? Motor will move after 3 seconds."):
+                return
+        if self.reader.send_menu(b"G"):
+            self.maze_running=True
+            self.maze_note.set("Waiting for firmware acknowledgement.")
 
     def _telemetry_widgets(self):
         self.motion_panel.pack(fill="x", pady=(0,4))
@@ -994,6 +1101,8 @@ class Dashboard:
         "MPU Test": ("MPU Log", "Pivot 90 Left", "Pivot 90 Right", "Pivot 180 Left", "Pivot 180 Right", "MPU PID Tuning", "MPU Heading Hold", "Back"),
     }
     _QUICK_PATHS = {
+        "RUN_SLOW": [("Main","Run Slow")],
+        "RESET_MAP": [("Main","Reset Map")],
         "CAL": [("Main", "Calibration")],
         "IR_LOG": [("Main", "System Test"), ("System Test", "IR Test"), ("IR Test", "IR Log")],
         "DW": [("Main", "System Test"), ("System Test", "IR Test"), ("IR Test", "Double Wall")],
@@ -1322,6 +1431,24 @@ class Dashboard:
         widget.configure(state="disabled")
 
     def handle_line(self, line: str):
+        if line.startswith("Menu snapshot: "):
+            p=[part.strip() for part in line[len("Menu snapshot: "):].split("|")]
+            kv=dict(x.split("=",1) for x in p[1:] if "=" in x)
+            self.maze_armed={"Run Slow":2,"Reset Map":6}.get(kv.get("selected"),0) if p[0]=="Main" and kv.get("selected")==kv.get("focus") else 0
+        elif line.startswith(("Mode ","Selected mode ","Selected test ","Selected encoder option ","Selected mpu option ")):
+            self.maze_armed=0
+        if line.startswith("MAZE,ARMED,"):
+            try:self.maze_armed=int(kv_fields(line)["mode"])
+            except (ValueError,KeyError):self.maze_armed=0
+            self.maze_note.set(line)
+        elif line.startswith(("MAZE,COUNTDOWN,","MAZE,START,")):
+            self.maze_running=True
+            self.maze_note.set(line)
+        elif line.startswith(("MAZE,RESULT,","MAZE,REJECT,","MAZE,RESET,")):
+            self.maze_running=False
+            self.maze_note.set(line)
+        elif line.startswith(("MAZE,GOAL_REACHED,","MAZE,FLASH,")):
+            self.maze_note.set(line)
         if line.startswith("Menu snapshot: ") and self.quick_target:
             try:
                 parts = [p.strip() for p in line[len("Menu snapshot: "):].split("|")]
@@ -1990,6 +2117,14 @@ class Dashboard:
                     self._update_test_controls()
         self._append(line, ts, category, host_time=host_time)
         changed = self.maze.apply(line)
+        if line.startswith("MAZE,VALUES,") and self.maze.config and changed and not changed.startswith("MAZE config ignored"):
+            cfg=self.maze.config
+            self.maze_size.set(str(cfg["size"]))
+            for var,k in zip(self.maze_goal,("gx1","gy1","gx2","gy2")):var.set(str(cfg[k]))
+            self.maze_end.set(str(cfg["end_mode"]))
+            self.maze_speed.set(str(cfg["exp_pps"]))
+            self.maze_fast.set(str(cfg["fast_pps"]))
+            self.maze_running=kv_fields(line).get("busy")=="1"
         if changed:
             self.map_status.set(changed)
             self.maze_dirty = True
@@ -2433,15 +2568,22 @@ class Dashboard:
         step = side / m.n
         sx = (width - side) / 2
         sy = (height - side) / 2
-        goal = {m.n // 2 - 1, m.n // 2} if m.n % 2 == 0 else {m.n // 2}
+        a,b,d,e = m.goal_rect or m._center_goal(m.n)
+        try:
+            draft=tuple(int(v.get()) for v in self.maze_goal)
+        except ValueError: draft=None
         for y in range(m.n):
             for x in range(m.n):
                 left = sx + x * step
                 top = sy + (m.n - y - 1) * step
-                fill = ("#24462e" if x in goal and y in goal
+                fill = ("#24462e" if a<=x<=d and b<=y<=e
                         else "#1c3a43" if (x, y) in m.visited else "#151e2a")
                 c.create_rectangle(left, top, left + step, top + step,
                                    fill=fill, outline="#2b3542", width=1)
+                if draft and draft!=(a,b,d,e) and draft[0]<=x<=draft[2] and draft[1]<=y<=draft[3]:
+                    c.create_rectangle(left+2,top+2,left+step-2,top+step-2,outline="#ffb65c",dash=(3,2))
+                if x==0 and y==0:
+                    c.create_text(left+step/2,top+step/2,text="S",fill="#b7d8f3")
                 w = m.walls[y][x]
                 line = {"fill": "#ff6767", "width": max(2, int(step / 8))}
                 if w & 1:
