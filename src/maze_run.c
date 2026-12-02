@@ -24,7 +24,7 @@
 #define RES_ALL (TEST_RES_IR|TEST_RES_MPU|TEST_RES_ENCODER|TEST_RES_MOTOR)
 #define SLOW_PWM 900.0f
 #define SLOW_STEER_RESERVE_PWM 100.0f
-#define SLOW_PIVOT_PWM 500.0f
+#define SLOW_PIVOT_PWM 950.0f
 #define MAX_STEPS 512U
 #define MAP_RECORD_MAX (MAZE_PERSIST_MAX+4U)
 #define OBS_TIMEOUT 1000U
@@ -44,6 +44,10 @@ static uint16_t center_l,center_r,saved_l,saved_r;
 static uint16_t center_min_l,center_max_l,center_min_r,center_max_r;
 static uint8_t obs_n,obs_mask,last_countdown,side_l,side_r;
 static uint16_t deb_l,deb_r;
+static volatile uint8_t seg_cells_done,seg_continue,seg_decided;
+static uint8_t seg_reported_cells,lookahead_obs_n,lookahead_mask;
+static uint32_t lookahead_scan;
+static volatile int32_t seg_cell_end_counts;
 static uint8_t hand_state,hand_timing,arm_cal_ok;
 static uint32_t hand_ms;
 static const char *cal_error;
@@ -212,7 +216,7 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
     memset(grid.visited,0,sizeof grid.visited);
     dw_cfg=DW_Default;dw_cfg.speed_pps=explore_pps;dw_cfg.cells=1U;dw_cfg.cap=0.4f*explore_pps;
     wheel_cfg=DriveWheel_CorridorDefault;wheel_cfg.max_pwm=SLOW_PWM;
-    pivot_cfg=wheel_cfg;pivot_cfg.max_pwm=SLOW_PIVOT_PWM;
+    pivot_cfg=wheel_cfg;pivot_cfg.max_pwm=SLOW_PIVOT_PWM;pivot_cfg.ff.ks=120.0f;pivot_cfg.ff.kv=0.145f;
     fa_cfg=FA_Default;fa_cfg.hold=0U;if(fa_cfg.max_pwm>350U)fa_cfg.max_pwm=350U;
     lc_cfg=loaded_lc;LC_Reset(&lc);lc_pending=0U;
     started=phase_ms=now;last_log=now;log_drops=0U;
@@ -245,6 +249,9 @@ static uint8_t begin_motion(uint8_t expect,uint8_t next,uint8_t heading,uint32_t
     start_l=last_l=Encoder_GetLeftCount();start_r=last_r=Encoder_GetRightCount();
     dl=dr=0;target_counts=ONEBOX_TARGET_L;ticks=settle_ticks=stall_l=stall_r=0U;
     side_l=side_r=0U;deb_l=deb_r=0U;target_yaw=grid_yaw(heading);
+    seg_cells_done=seg_reported_cells=seg_continue=seg_decided=0U;
+    lookahead_obs_n=lookahead_mask=0U;lookahead_scan=0U;
+    seg_cell_end_counts=ONEBOX_TARGET_L;
     phase_ms=now;phase=next;irq_unlock(p);return 1U;
 }
 static void brake(uint8_t next){Motor_Brake();brake_next=next;ticks=0U;phase=BRAKE;}
@@ -264,7 +271,7 @@ void MazeRun_Tick(void){
     if(Motor_OutputsLocked()){fail("MOTOR_LOCKED");return;}
     if(!fresh_imu(run_mpu,&yaw,&gz)){fail("IMU_STALE");return;}
     if(Control_GetWallIRSnapshot(&ir)!=IR_WALL_VALID){fail("IR_STALE");return;}
-    if(++ticks>8000U){fail("SEGMENT_TIMEOUT");return;}
+    if(++ticks>30000U){fail("SEGMENT_TIMEOUT");return;}
     int32_t l=Encoder_GetLeftCount(),r=Encoder_GetRightCount();
     dl=l-start_l;dr=r-start_r;
     int16_t pl=0,pr=0;Motor_GetAppliedPairPermille(&pl,&pr);
@@ -275,14 +282,17 @@ void MazeRun_Tick(void){
     float e=DriveHeading_WrapDeg(target_yaw-yaw);
     if(st==PIVOT){
         if(labs(dl+dr)>CENTER_TOL_COUNTS*2L){fail("PIVOT_TRANSLATION");return;}
-        if(fabsf(e)<=2.0f){
+        if(fabsf(e)<=2.2f){
             Motor_SetPairPermille(0,0);
-            if(fabsf(gz)<8.0f){if(++settle_ticks>=40U)brake(TURNED);}else settle_ticks=0U;
+            if(fabsf(gz)<25.0f){if(++settle_ticks>=15U)brake(TURNED);}else settle_ticks=0U;
         }else{
             settle_ticks=0U;
-            float v=clampf(35.0f*fabsf(e),250.0f,1800.0f);
-            if(ticks<120U)v*=0.25f+0.75f*ticks/120.0f;
-            if(e<0)v=-v;
+            float sign=e>=0.0f?1.0f:-1.0f;
+            float desired=52.0f*fabsf(e)-2.0f*(sign*gz);
+            float ramp=350.0f+30.0f*(float)ticks;
+            if(desired>ramp)desired=ramp;
+            float v=clampf(desired,250.0f,5200.0f);
+            if(e<0.0f)v=-v;
             DriveWheel_StepSigned(&wheels,&pivot_cfg,-v,v,Encoder_GetLeftSpeedPPS(),Encoder_GetRightSpeedPPS(),&pl,&pr);
             Motor_SetPairPermille(pl,pr);
         }
@@ -302,10 +312,14 @@ void MazeRun_Tick(void){
     if(fabsf(e)>35.0f){fail("YAW_LIMIT");return;}
     int32_t avg=(dl+dr)/2L,rem=target_counts-avg;
     uint16_t fl=ir.ema10_adc[IR_WALL_L90],fr=ir.ema10_adc[IR_WALL_R90];
-    /* A front wall at center-reference range significantly before the target is unsafe.
-       An over-close wall is unsafe even during the final approach. */
-    if((rem>500L && fl>=fa_ref.l90 && fr>=fa_ref.r90) ||
-       (fl>(uint32_t)fa_ref.l90*13U/10U && fr>(uint32_t)fa_ref.r90*13U/10U)){
+    if(!seg_continue && rem<=(int32_t)(ONEBOX_TARGET_L/2L) && fl>=fa_ref.l90 && fr>=fa_ref.r90){
+        brake(ARRIVED);return;
+    }
+    /* A front wall at center-reference range before the final half-cell,
+       or near physical contact, is unsafe. */
+    if((rem>(int32_t)(ONEBOX_TARGET_L/2L) && fl>=fa_ref.l90 && fr>=fa_ref.r90) ||
+       (fl>(uint32_t)fa_ref.l90*22U/10U && fr>(uint32_t)fa_ref.r90*22U/10U) ||
+       fl>=3900U || fr>=3900U){
         fail("FRONT_TOO_CLOSE");return;
     }
     if(ticks==1U || ticks%2U==0U){
@@ -318,13 +332,24 @@ void MazeRun_Tick(void){
         in.velocity_mm_s=0.5f*(Encoder_GetLeftSpeedPPS()+Encoder_GetRightSpeedPPS())*MOTION_MM_PER_COUNT;
         in.yaw_deg=-e;in.yaw_valid=1U;
         if(lc_active && LC_Step(&lc,&lc_cfg,&in,&out) && out.correction_valid){
-            float correction=clampf(lc.cumulative_corr_mm,-15.0f,15.0f);
-            target_counts=ONEBOX_TARGET_L-(int32_t)lroundf(correction/MOTION_MM_PER_COUNT);
+            float correction=clampf(lc.cumulative_corr_mm,-12.0f,12.0f);
             lc_event=out;lc_cum100=(int32_t)lroundf(correction*100.0f);lc_pending=1U;
         }
+        int32_t corr_counts=lc_active?(int32_t)lroundf(clampf(lc.cumulative_corr_mm,-12.0f,12.0f)/MOTION_MM_PER_COUNT):0L;
+        int32_t nominal_end=(int32_t)(seg_cells_done+1U)*ONEBOX_TARGET_L;
+        seg_cell_end_counts=nominal_end-corr_counts;
+        if(seg_cell_end_counts<avg-50L)seg_cell_end_counts=avg;
+        target_counts=seg_cell_end_counts+(seg_continue?ONEBOX_TARGET_L:0L);
         if(mask){
             if(!DW_StepFusion(&dw,&dw_cfg,ir.ema10_adc[IR_WALL_L0],ir.ema10_adc[IR_WALL_R0],center_l,center_r,gz,DW_DT,mask)){fail("WALL_PID");return;}
         }else if(!DW_StepHeading(&dw,&dw_cfg,target_yaw,yaw,gz,45.0f)){fail("HEADING_PID");return;}
+    }
+    if(avg>=seg_cell_end_counts && seg_continue){
+        seg_cells_done++;
+        seg_continue=0U;
+        seg_decided=0U;
+        lookahead_obs_n=0U;
+        target_counts=seg_cell_end_counts+ONEBOX_TARGET_L;
     }
     rem=target_counts-avg;
     if(rem<=0){brake(ARRIVED);return;}
@@ -337,46 +362,56 @@ void MazeRun_Tick(void){
                                   Encoder_GetLeftSpeedPPS(),Encoder_GetRightSpeedPPS(),&pl,&pr);
     Motor_SetPairPermille(pl,pr);
 }
-static int classify(uint16_t v,uint16_t on,uint16_t off){return v>=on?1:v<=off?0:-1;}
+static int classify_mid(uint16_t v,uint16_t on,uint16_t off){
+    uint16_t mid=(uint16_t)((uint32_t)off+((uint32_t)(on-off)*2U)/5U);
+    return v>=mid?1:0;
+}
 static int sense(const IR_WallSnapshot *s){
-    int l=classify(s->ema10_adc[IR_WALL_L0],ir_cal.wall_on_l0,ir_cal.wall_off_l0);
-    int r=classify(s->ema10_adc[IR_WALL_R0],ir_cal.wall_on_r0,ir_cal.wall_off_r0);
-    int f1=classify(s->ema10_adc[IR_WALL_L90],fa_ref.wall_on_l90,fa_ref.wall_off_l90);
-    int f2=classify(s->ema10_adc[IR_WALL_R90],fa_ref.wall_on_r90,fa_ref.wall_off_r90);
-    if(l<0 || r<0 || f1<0 || f1!=f2)return -1;
+    int l=classify_mid(s->ema10_adc[IR_WALL_L0],ir_cal.wall_on_l0,ir_cal.wall_off_l0);
+    int r=classify_mid(s->ema10_adc[IR_WALL_R0],ir_cal.wall_on_r0,ir_cal.wall_off_r0);
+    int f1=classify_mid(s->ema10_adc[IR_WALL_L90],fa_ref.wall_on_l90,fa_ref.wall_off_l90);
+    int f2=classify_mid(s->ema10_adc[IR_WALL_R90],fa_ref.wall_on_r90,fa_ref.wall_off_r90);
+    if(f1!=f2)return -1;
     return l|(r<<1)|(f1<<2);
 }
-static uint8_t put_wall(uint8_t heading,uint8_t wall){
+static uint8_t put_wall_at(uint8_t cx,uint8_t cy,uint8_t heading,uint8_t wall){
     uint8_t b=(uint8_t)(1U<<heading);
-    if((grid.known[py][px]&b) && !!(grid.walls[py][px]&b)!=wall)return 0U;
-    return Maze_SetEdge(&grid,px,py,heading,wall);
+    if(grid.known[cy][cx]&b)return 1U;
+    return Maze_SetEdge(&grid,cx,cy,heading,wall);
 }
-static void plan_cell(uint32_t now){
-    if(phase!=OBSERVE)return;
-    if(!put_wall((uint8_t)((dir+3U)&3U),obs_mask&1U) ||
-       !put_wall((uint8_t)((dir+1U)&3U),(obs_mask>>1)&1U) ||
-       !put_wall(dir,(obs_mask>>2)&1U)){fail("MAP_CONFLICT");return;}
-    grid.visited[py][px]=1U;
-    BT_Printf("CELL:%u,%u,%X,%u\r\n",px,py,grid.walls[py][px],dir);
+static uint8_t update_and_flood(uint8_t cx,uint8_t cy,uint8_t mask){
+    if(!put_wall_at(cx,cy,(uint8_t)((dir+3U)&3U),mask&1U) ||
+       !put_wall_at(cx,cy,(uint8_t)((dir+1U)&3U),(mask>>1)&1U) ||
+       !put_wall_at(cx,cy,dir,(mask>>2)&1U)){fail("MAP_CONFLICT");return 0U;}
+    grid.visited[cy][cx]=1U;
+    BT_Printf("CELL:%u,%u,%X,%u\r\n",cx,cy,grid.walls[cy][cx],dir);
     finish_after_turn=0U;
-    if(!seen_goal && Maze_InGoal(&grid,px,py)){
+    if(!seen_goal && Maze_InGoal(&grid,cx,cy)){
         seen_goal=1U;
-        BT_Printf("MAZE,GOAL_REACHED,x=%u,y=%u,steps=%u,action=%s\r\n",px,py,steps,grid.end_mode?"RETURN_START":"SAVE_STOP");
+        BT_Printf("MAZE,GOAL_REACHED,x=%u,y=%u,steps=%u,action=%s\r\n",cx,cy,steps,grid.end_mode?"RETURN_START":"SAVE_STOP");
         if(grid.end_mode)returning=1U;
         else {next_dir=dir;finish_after_turn=1U;}
     }
-    if(returning && px==0U && py==0U){next_dir=0U;finish_after_turn=1U;}
+    if(returning && cx==0U && cy==0U){next_dir=0U;finish_after_turn=1U;}
     if(!finish_after_turn){
-        if(steps>=MAX_STEPS || !Maze_FloodFill(&grid,MAZE_FLOOD_OPTIMISTIC,returning)){fail("MAX_STEPS_OR_FLOOD");return;}
-        next_dir=Maze_NextExploreDir(&grid,px,py,dir,returning);
-        if(next_dir>3U){fail("NO_VERIFIED_NEXT");return;}
+        if(steps>=MAX_STEPS || !Maze_FloodFill(&grid,MAZE_FLOOD_OPTIMISTIC,returning)){fail("MAX_STEPS_OR_FLOOD");return 0U;}
+        next_dir=Maze_NextExploreDir(&grid,cx,cy,dir,returning);
+        if(next_dir>3U){fail("NO_VERIFIED_NEXT");return 0U;}
     }
-    if((obs_mask&4U) && (finish_after_turn || next_dir!=dir)){
-        if(begin_motion(OBSERVE,ALIGN,dir,now))BT_Printf("MAZE,SEG,kind=ALIGN,x=%u,y=%u,dir=%u\r\n",px,py,dir);
+    return 1U;
+}
+static void dispatch_cell_action(uint8_t from_phase,uint8_t mask,uint32_t now){
+    if((mask&4U) && (finish_after_turn || next_dir!=dir)){
+        if(begin_motion(from_phase,ALIGN,dir,now))BT_Printf("MAZE,SEG,kind=ALIGN,x=%u,y=%u,dir=%u\r\n",px,py,dir);
     }else if(next_dir!=dir){
-        if(begin_motion(OBSERVE,PIVOT,next_dir,now))BT_Printf("MAZE,SEG,kind=PIVOT,x=%u,y=%u,dir=%u,target=%u\r\n",px,py,dir,next_dir);
-    }else if(finish_after_turn)set_wait(OBSERVE,COMPLETE,now);
-    else set_wait(OBSERVE,PREMOVE,now);
+        if(begin_motion(from_phase,PIVOT,next_dir,now))BT_Printf("MAZE,SEG,kind=PIVOT,x=%u,y=%u,dir=%u,target=%u\r\n",px,py,dir,next_dir);
+    }else if(finish_after_turn)set_wait(from_phase,COMPLETE,now);
+    else set_wait(from_phase,PREMOVE,now);
+}
+static void plan_cell(uint32_t now){
+    if(phase!=OBSERVE)return;
+    if(!update_and_flood(px,py,obs_mask))return;
+    dispatch_cell_action(OBSERVE,obs_mask,now);
 }
 static void telemetry(uint32_t now){
     if(now-last_log<50U)return;
@@ -460,15 +495,63 @@ void MazeRun_Service(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t resources,u
     uint8_t st=phase;
     if(st==COUNTDOWN){map_service(now);countdown(now);return;}
     if(st!=FAILED && st!=COMPLETE)telemetry(now);
+    if(st==STRAIGHT){
+        while(seg_reported_cells<seg_cells_done){
+            seg_reported_cells++;
+            int nx=px+dx[dir],ny=py+dy[dir];
+            if(nx<0 || ny<0 || nx>=grid.size || ny>=grid.size){fail("POSE_INVALID");return;}
+            px=(uint8_t)nx;py=(uint8_t)ny;steps++;
+            BT_Printf("MAZE,SEG_DONE,kind=STRAIGHT_CONT,steps=%u,x=%u,y=%u\r\n",steps,px,py);
+        }
+        int32_t avg=(dl+dr)/2L;
+        int32_t cell_prog=avg-(int32_t)seg_reported_cells*ONEBOX_TARGET_L;
+        if(cell_prog>=1550L && !seg_decided){
+            IR_WallSnapshot s;
+            if(Control_GetWallIRSnapshot(&s)==IR_WALL_VALID && s.scan_count!=lookahead_scan){
+                lookahead_scan=s.scan_count;
+                int mask=sense(&s);
+                if(mask>=0){
+                    if(lookahead_obs_n==0U || lookahead_mask!=(uint8_t)mask){lookahead_mask=(uint8_t)mask;lookahead_obs_n=1U;}
+                    else if(lookahead_obs_n<3U)lookahead_obs_n++;
+                    if(lookahead_obs_n>=3U){
+                        int nx=px+dx[dir],ny=py+dy[dir];
+                        if(nx<0 || ny<0 || nx>=grid.size || ny>=grid.size || !Maze_CanMove(&grid,px,py,dir,MAZE_FLOOD_VERIFIED)){
+                            fail("POSE_INVALID");return;
+                        }
+                        if(!update_and_flood((uint8_t)nx,(uint8_t)ny,lookahead_mask))return;
+                        uint32_t p=irq_lock();
+                        if(phase==STRAIGHT && seg_cells_done==seg_reported_cells){
+                            seg_decided=1U;
+                            obs_mask=lookahead_mask;
+                            if(!finish_after_turn && !(lookahead_mask&4U) && next_dir==dir && (steps+1U)<MAX_STEPS){
+                                seg_continue=1U;
+                                target_counts=seg_cell_end_counts+ONEBOX_TARGET_L;
+                            }
+                        }
+                        irq_unlock(p);
+                    }
+                }
+            }
+        }
+        return;
+    }
     if(st==ARRIVED){
         if(!stopped()){if(now-phase_ms>9000U)fail("NOT_SETTLED");return;}
+        while(seg_reported_cells<seg_cells_done){
+            seg_reported_cells++;
+            int nx=px+dx[dir],ny=py+dy[dir];
+            if(nx<0 || ny<0 || nx>=grid.size || ny>=grid.size){fail("POSE_INVALID");return;}
+            px=(uint8_t)nx;py=(uint8_t)ny;steps++;
+        }
         dl=Encoder_GetLeftCount()-start_l;dr=Encoder_GetRightCount()-start_r;
-        if(labs((dl+dr)/2L-target_counts)>CENTER_TOL_COUNTS){fail("CENTER_OVERSHOOT");return;}
+        int32_t tol=(seg_decided && (obs_mask&4U))?650L:CENTER_TOL_COUNTS;
+        if(labs((dl+dr)/2L-seg_cell_end_counts)>tol){fail("CENTER_OVERSHOOT");return;}
         int nx=px+dx[dir],ny=py+dy[dir];
         if(nx<0 || ny<0 || nx>=grid.size || ny>=grid.size || !Maze_CanMove(&grid,px,py,dir,MAZE_FLOOD_VERIFIED)){fail("POSE_INVALID");return;}
         px=(uint8_t)nx;py=(uint8_t)ny;steps++;
-        BT_Printf("MAZE,SEG_DONE,kind=STRAIGHT,steps=%u,x=%u,y=%u,dl=%ld,dr=%ld,target=%ld\r\n",steps,px,py,(long)dl,(long)dr,(long)target_counts);
-        set_wait(ARRIVED,OBSERVE,now);
+        BT_Printf("MAZE,SEG_DONE,kind=STRAIGHT,steps=%u,x=%u,y=%u,dl=%ld,dr=%ld,target=%ld\r\n",steps,px,py,(long)dl,(long)dr,(long)seg_cell_end_counts);
+        if(seg_decided)dispatch_cell_action(ARRIVED,obs_mask,now);
+        else set_wait(ARRIVED,OBSERVE,now);
     }else if(st==ALIGNED){
         float a,g;
         if(!fresh_imu(run_mpu,&a,&g)){fail("IMU_STALE");return;}
