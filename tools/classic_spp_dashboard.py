@@ -1460,11 +1460,25 @@ class Dashboard:
                 self.cal_hub_panel.pack_forget()
         elif line.startswith(("Mode ","Selected mode ","Selected test ","Selected encoder option ","Selected mpu option ")):
             self.maze_armed=0
+        if line.startswith("CALH,MENU,"):
+            if not self.cal_hub_panel.winfo_manager():
+                self.cal_hub_panel.pack(fill="x",before=self.status_text,pady=4)
+            f=kv_fields(line)
+            try:
+                idx=int(f.get("active","255"))
+                names=self._MENU_OPTIONS["Calibration"]
+                if 0<=idx<len(names):
+                    self.cal_hub_choice.set(names[idx])
+                    self.cal_hub_status.set("Selected: "+names[idx])
+            except ValueError:pass
+        elif line=="CALH,EXIT":
+            if self.cal_hub_panel.winfo_manager():
+                self.cal_hub_panel.pack_forget()
         if line.startswith("CALH,STATUS,"):
             f=kv_fields(line)
             self.cal_hub_progress.set(" / ".join(k.upper()+(": OK" if f.get(k)=="1" else ": NEED CAL") for k in ("ir","mpu","dw","fa","lc"))+
                 " | Sweeps: "+"/".join(f.get(k,"0")+"/3" for k in ("post","lost","enter")))
-        elif line.startswith(("CALH,START,","CALH,RESULT,","CALH,REJECT,","CALH,LC_SAVE,","LC_CAL,START,","LC_CAL,RESULT,","LC_CAL,END,")):
+        elif line.startswith(("CALH,START,","CALH,RESULT,","CALH,REJECT,","CALH,LC_SAVE,","CALH,RETAKE,","LC_CAL,START,","LC_CAL,RESULT,","LC_CAL,END,")):
             self.cal_hub_status.set(line)
         if line.startswith("MAZE,ARMED,"):
             try:self.maze_armed=int(kv_fields(line)["mode"])
