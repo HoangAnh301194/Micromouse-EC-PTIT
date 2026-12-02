@@ -90,7 +90,8 @@ uint8_t Maze_FloodFill(MazeGrid *g,MazeFloodMode m,uint8_t to_start) {
             uint8_t nx=(uint8_t)(x+dx[d]),ny=(uint8_t)(y+dy[d]);
             if(g->flood[ny][nx]==MAZE_INF) {
                 g->flood[ny][nx]=(uint16_t)(g->flood[y][x]+1u);
-                q[tail]=(tail+1u)&255u;
+                q[tail]=(uint16_t)(16*ny+nx);
+                tail=(tail+1u)&255u;
                 count++;
             }
         }
