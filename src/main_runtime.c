@@ -35,6 +35,7 @@
 #endif
 #include "mode_menu.h"
 #include "mode_test_resources.h"
+#include "maze_run.h"
 #include "encoder_onebox.h"
 #include "double_wall.h"
 #include "front_align.h"
@@ -166,6 +167,11 @@ static void ModeMenu_Draw(const ModeMenu *menu, uint8_t confirmed)
     if (!menu) return;
 
     SSD1306_Fill(SSD1306_BLACK);
+    if(MazeRun_Selected(menu)){
+        SSD1306_SetCursor(0,0);SSD1306_WriteString((char*)ModeMenu_Name(menu->selected),&Font_7x10,SSD1306_WHITE);
+        SSD1306_SetCursor(0,20);SSD1306_WriteString((char*)MazeRun_StateText(),&Font_7x10,SSD1306_WHITE);
+        SSD1306_SetCursor(0,40);SSD1306_WriteString("Hold: menu",&Font_7x10,SSD1306_WHITE);return;
+    }
     if(menu->page==MODE_MENU_PAGE_IR||menu->page==MODE_MENU_PAGE_DW||menu->page==MODE_MENU_PAGE_FA){
         const char *hdr = menu->page==MODE_MENU_PAGE_IR ? "IR TEST" :
                           (menu->page==MODE_MENU_PAGE_FA ? "FRONT ALIGN" : "DOUBLE WALL");
@@ -790,6 +796,7 @@ int Main_Runtime(void)
     Control_Init(&mpu);
 #if defined(MODE_MENU_ONLY)
     EncoderOneBox_Init(); /* motor remains locked until guarded Start */
+    MazeRun_Init();
     IRC_Init(&ir_calibration);
 #endif
     Control_Start();
@@ -824,7 +831,7 @@ int Main_Runtime(void)
              * Motors remain locked regardless of Bluetooth traffic. */
             char command = BT_ReceiveChar();
             ModeMenuEvent remote = MODE_MENU_EVENT_NONE;
-            if (DW_Consume(command,&mode_menu,now) || FA_Consume(command,&mode_menu,now) || TA_Consume(command,&mode_menu,now) || DIAG_Consume(command,&mode_menu,now) || MultiMenu_Consume(command,&mode_menu,now) || PidMenu_Consume(command, &mode_menu, now)) {
+            if (MazeRun_Consume(command,&mode_menu,mpu_status==MPU6050_OK?&mpu:0,test_resource_mask,now,(DW_Busy() || FA_Busy() || TA_Busy() || DIAG_Busy() || EncoderOneBox_IsRunning() || IRC_IsMotionActive(&ir_calibration))) || DW_Consume(command,&mode_menu,now) || FA_Consume(command,&mode_menu,now) || TA_Consume(command,&mode_menu,now) || DIAG_Consume(command,&mode_menu,now) || MultiMenu_Consume(command,&mode_menu,now) || PidMenu_Consume(command, &mode_menu, now)) {
                 /* gain configuration never enters the single-byte command dispatcher */
             } else if (command == '?') {
                 BT_SendString("SPP CONNECTED\r\n");
@@ -841,6 +848,7 @@ int Main_Runtime(void)
                 BT_SendString("ONEBOX,PROFILE,ENABLED\r\n");
                 BT_SendString("TEST,PROFILE,UNIFIED,IR,MPU,ENC,MOTOR\r\n");
                 ModeMenu_ReportSnapshot(&mode_menu, &ir_calibration);
+                if (MazeRun_Selected(&mode_menu)) MazeRun_Report();
                 if(mode_menu.page==MODE_MENU_PAGE_IR||mode_menu.page==MODE_MENU_PAGE_DW||mode_menu.page==MODE_MENU_PAGE_FA)
                     ModeMenu_Report(&mode_menu,MODE_MENU_EVENT_IR_CHANGE);
                 if(mode_menu.page==MODE_MENU_PAGE_TURN)
@@ -1045,10 +1053,25 @@ int Main_Runtime(void)
 #if defined(MODE_MENU_ONLY)
         {
             uint8_t menu_key = Board_ButtonPressed();
-            if (EncoderOneBox_SuppressMenuButton() || DW_SuppressKey() || FA_SuppressKey() || TA_SuppressKey() || DIAG_SuppressKey()) menu_key = 0U;
+            if (MazeRun_SuppressKey() || EncoderOneBox_SuppressMenuButton() || DW_SuppressKey() || FA_SuppressKey() || TA_SuppressKey() || DIAG_SuppressKey()) menu_key = 0U;
             uint8_t was_calibration = mode_menu.page == MODE_MENU_PAGE_MAIN &&
                                       mode_menu.selected == 0U;
+            uint8_t was_maze=MazeRun_Selected(&mode_menu);
+            uint8_t maze_selected_before=mode_menu.selected;
             ModeMenuEvent event = ModeMenu_Poll(&mode_menu, menu_key, now);
+            if (was_maze && event==MODE_MENU_EVENT_FOCUS) {
+                mode_menu.focus=mode_menu.selected=maze_selected_before;
+                MazeRun_StartKey(&mode_menu,mpu_status==MPU6050_OK?&mpu:0,test_resource_mask,now,(DW_Busy() || FA_Busy() || TA_Busy() || DIAG_Busy() || EncoderOneBox_IsRunning() || IRC_IsMotionActive(&ir_calibration)));
+                event=MODE_MENU_EVENT_NONE;
+            } else if (was_maze && event==MODE_MENU_EVENT_SELECT) {
+                MazeRun_Abort();
+                mode_menu.selected=MODE_MENU_NO_SELECTION;
+                mode_menu.focus=maze_selected_before;
+                ModeMenu_ApplyResources(&mode_menu,&mpu,mpu_status,&test_resource_mask);
+                ModeMenu_ReportSnapshot(&mode_menu,&ir_calibration);
+                ModeMenu_Draw(&mode_menu,0U);
+                event=MODE_MENU_EVENT_NONE;
+            }
             if (was_calibration && event == MODE_MENU_EVENT_FOCUS) {
                 mode_menu.focus = mode_menu.selected = 0U;
                 if (IRC_IsMotionActive(&ir_calibration)) IRC_Abort(&ir_calibration,"RESTART");
@@ -1194,6 +1217,13 @@ int Main_Runtime(void)
             FA_Service(now,mpu_status==MPU6050_OK?&mpu:0);
             TA_Service(now,mpu_status==MPU6050_OK?&mpu:0);
             DIAG_Service(now,mpu_status==MPU6050_OK?&mpu:0);
+            MazeRun_Service(&mode_menu,mpu_status==MPU6050_OK?&mpu:0,test_resource_mask,now,(DW_Busy() || FA_Busy() || TA_Busy() || DIAG_Busy() || EncoderOneBox_IsRunning() || IRC_IsMotionActive(&ir_calibration)));
+            {
+                static uint32_t maze_oled_ms;
+                if(MazeRun_Selected(&mode_menu) && now-maze_oled_ms>=200U){
+                    maze_oled_ms=now;ModeMenu_Draw(&mode_menu,0U);
+                }
+            }
             /* Live dashboard after completed run: no CSV write, does not
              * change the per-run CAL_IR capture or its START/STOP lifetime. */
             if (mode_menu.page==MODE_MENU_PAGE_MAIN &&
