@@ -16,6 +16,7 @@
 #include "turn_arc.h"
 #include "diag_straight.h"
 #include "mode_test_resources.h"
+#include "maze_run.h"
 #endif
 #include "stm32f4xx.h"
 #include "system_timer.h"
@@ -296,6 +297,7 @@ void TIM1_TRG_COM_TIM11_IRQHandler(void)
     FA_Tick();
     TA_Tick();
     DIAG_Tick();
+    MazeRun_Tick();
 #endif
 #if !defined(MODE_MENU_ONLY)
     /* In sensor-only mode, only encoder/IR/MPU acquisition runs in TIM11.
