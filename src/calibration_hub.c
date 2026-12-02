@@ -93,6 +93,20 @@ void CalHub_Start(const ModeMenu *m,IRC_Context *irc,MPU6050_Handle_t *mpu,uint3
     active=opt;stage=0;start_ms=now;last_ms=now;scan=0;n=0;stationary_ms=0;
     BT_Printf("CALH,START,option=%u,locked=1,wait_ms=1000\r\n",opt);
 }
+void CalHub_Retake(const ModeMenu *m, IRC_Context *irc, MPU6050_Handle_t *mpu, uint32_t now){
+    if(!m||m->page!=MODE_MENU_PAGE_CAL)return;
+    CalHub_Abort(irc);
+    if(m->active_encoder_option>=MENU_CAL_POST&&m->active_encoder_option<=MENU_CAL_ENTER){
+        unsigned k=m->active_encoder_option-MENU_CAL_POST;
+        data.count[k]=0;
+        BT_Printf("CALH,RETAKE,kind=%u,remaining=3\r\n",k+1U);
+        CalHub_Report(mpu);
+        return;
+    }
+    if(m->active_encoder_option==MENU_CAL_IR||m->active_encoder_option==MENU_CAL_MPU||
+       m->active_encoder_option==MENU_CAL_DW||m->active_encoder_option==MENU_CAL_FA)
+        CalHub_Start(m,irc,mpu,now);
+}
 static uint8_t complete_trace(void){
     for(unsigned s=0;s<2;s++){
         if(trace[s][0]==MISSING||trace[s][90]==MISSING)return 0;
