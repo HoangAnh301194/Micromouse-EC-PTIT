@@ -15,6 +15,8 @@ uint8_t ModeTest_Resources(const ModeMenu *menu)
      * the IR acquisition path; MPU, encoder and motor remain inactive. */
     if (menu->page == MODE_MENU_PAGE_MAIN && menu->selected == 0U && menu->focus == 0U)
         return TEST_RES_IR;
+    if (menu->page==MODE_MENU_PAGE_MAIN && menu->selected==1U && menu->focus==menu->selected)
+        return TEST_RES_IR|TEST_RES_MPU|TEST_RES_ENCODER|TEST_RES_MOTOR;
     if (menu->page==MODE_MENU_PAGE_IR) return menu->active_test==MODE_MENU_TEST_IR?TEST_RES_IR:0U;
     if (menu->page==MODE_MENU_PAGE_DW) {
         if(menu->active_encoder_option==0U)return TEST_RES_IR|TEST_RES_MPU|TEST_RES_ENCODER|TEST_RES_MOTOR;
