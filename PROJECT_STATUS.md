@@ -4,6 +4,13 @@
 
 **Nguyên tắc:** trạng thái *đã bàn giao* chỉ áp dụng trong phạm vi đã kiểm tra; CI PASS không thay thế phép đo trên MCU và encoder có xung không chứng minh đã đo được điện áp/dòng điện. Khi có kết quả mới, cập nhật hồ sơ này và giữ nguyên các log gốc.
 
+## Solve Maze Stage 2 — Run Slow + Reset Map, 5000 PPS (02/12/2026)
+
+- Đã tích hợp `maze_run.c/.h` vào TIM11 / main runtime / menu resources, chạy từng ô 180 mm, default 5000 PPS, cap PWM 500‰, DW/heading fallback, LC raw L0/R0 (gồm WALL_ENTER từ baseline), Front Align, pivot góc lưới, Flood-Fill ngoài ISR. Countdown 3 s, PA0 / G / hand, guard stale/timeout/stall/yaw/pose, Stop khóa motor. Mode 6 reset map, Flash MZP1 v2 lưu config và PPS; Mode 3–5 chưa triển khai runtime, từ chối G.
+- SPP Maze viewer: size/goal động, click chọn goal, End mode, PPS, Apply, Start/Stop, Map CRC, pose; logger `logs/spp_runs/maze_runs/` CSV 20 Hz + events sidecar. Hướng dẫn [Mode Menu](docs/mode_menu/README.md).
+- **Native/host:** [CI Solve Maze regression](https://github.com/HoangAnh301194/Micromouse-EC-PTIT/actions/runs/46825417384) tại `761e7e1`: 8 script regression và py_compile PASS. **Build** genericSTM32F411CE SUCCESS, RAM 7,428 B / Flash 50,280 B; mode_menu_96m SUCCESS, RAM 15,876 B / Flash 109,096 B. Không sửa pinout, motor, MPU, I2C.
+- **Chưa nghiệm thu vật lý:** chưa nạp MCU, chưa đo TIM11 timing, chưa đo tốc độ/phanh/yaw/center/IR thực tế. Kiểm tra kê bánh, ngắt nguồn VM độc lập, calib IR+FA+MPU; bắt đầu 1 ô ở tốc độ giảm, sau đó 5×5 và tăng lên 5000. Không dùng CI PASS để xác nhận an toàn vận hành. Tiếp theo thu log thật và kiểm chứng Run Slow trước Mode 3–5.
+
 ## Solve Maze Stage 1 — Lõi C99 độc lập (02/12/2026)
 
 - Đã bổ sung `include/maze_core.h`, `src/maze_core.c`, `tests/regression/maze_solver_native_test.py`. Flood-Fill optimistic/verified, hội tụ theo khoảng cách ô, Corridor Dijkstra có chi phí pivot/front align, xuất MAP1 và serialize MZP1.
