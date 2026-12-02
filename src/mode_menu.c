@@ -109,9 +109,20 @@ const char *ModeMenu_TurnName(uint8_t option)
     };
     return option < MODE_MENU_TURN_COUNT ? names[option] : "None";
 }
+const char *ModeMenu_CalName(uint8_t option)
+{
+    static const char *const names[]={"IR WALL/OPEN","MPU Bias","Side Center","Front Center",
+        "Post Sweep","Wall Lost Sweep","Wall Enter Sweep","Save LC","Cal Status","Back"};
+    return option < MENU_CAL_COUNT ? names[option] : "None";
+}
 ModeMenuEvent ModeMenu_Next(ModeMenu *menu)
 {
     if (!menu) return MODE_MENU_EVENT_NONE;
+    if (menu->page == MODE_MENU_PAGE_CAL) {
+        menu->active_encoder_option=MODE_MENU_NO_SELECTION;
+        menu->encoder_focus=menu->encoder_focus==MODE_MENU_NO_SELECTION?0U:(menu->encoder_focus+1U)%MENU_CAL_COUNT;
+        return MODE_MENU_EVENT_CAL_CHANGE;
+    }
     if (menu->page == MODE_MENU_PAGE_TURN) {
         menu->active_test = menu->active_encoder_option = MODE_MENU_NO_SELECTION;
         menu->stream_running = 0U;
@@ -163,6 +174,17 @@ ModeMenuEvent ModeMenu_Next(ModeMenu *menu)
 ModeMenuEvent ModeMenu_Select(ModeMenu *menu)
 {
     if (!menu) return MODE_MENU_EVENT_NONE;
+    if (menu->page == MODE_MENU_PAGE_CAL) {
+        if(menu->encoder_focus>=MENU_CAL_COUNT)return MODE_MENU_EVENT_NONE;
+        if(menu->encoder_focus==MENU_CAL_BACK){
+            menu->page=MODE_MENU_PAGE_MAIN;menu->selected=MODE_MENU_NO_SELECTION;
+            menu->encoder_focus=menu->active_encoder_option=MODE_MENU_NO_SELECTION;
+            return MODE_MENU_EVENT_CAL_CHANGE;
+        }
+        if(menu->active_encoder_option==menu->encoder_focus)return MODE_MENU_EVENT_CAL_START;
+        menu->active_encoder_option=menu->encoder_focus;
+        return MODE_MENU_EVENT_CAL_CHANGE;
+    }
     if (menu->page == MODE_MENU_PAGE_TURN) {
         if (menu->encoder_focus == MODE_MENU_NO_SELECTION) return MODE_MENU_EVENT_NONE;
         menu->active_test = menu->active_encoder_option = MODE_MENU_NO_SELECTION;
@@ -290,6 +312,12 @@ ModeMenuEvent ModeMenu_Select(ModeMenu *menu)
     }
     if (menu->focus == MODE_MENU_NO_SELECTION) return MODE_MENU_EVENT_NONE;
     menu->selected = menu->focus;
+    if (menu->selected == 0U) {
+        menu->page=MODE_MENU_PAGE_CAL;
+        menu->encoder_focus=menu->active_encoder_option=MODE_MENU_NO_SELECTION;
+        menu->stream_running=0U;menu->active_test=MODE_MENU_NO_SELECTION;
+        return MODE_MENU_EVENT_SELECT;
+    }
     if (menu->selected == 6U) {
         menu->page = MODE_MENU_PAGE_TEST;
         menu->test_focus = MODE_MENU_NO_SELECTION;
