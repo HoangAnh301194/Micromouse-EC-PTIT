@@ -1248,8 +1248,11 @@ int Main_Runtime(void)
             }
             IRC_Update(&ir_calibration,now);
             CalHub_Service(&mode_menu,mpu_status==MPU6050_OK?&mpu:0,now);
-            if(mode_menu.page==MODE_MENU_PAGE_CAL && now-last_cal_live_ms>=200U){
-                ModeMenu_Draw(&mode_menu,0U);
+            {
+                static uint32_t cal_oled_ms;
+                if(mode_menu.page==MODE_MENU_PAGE_CAL && now-cal_oled_ms>=200U){
+                    cal_oled_ms=now;ModeMenu_Draw(&mode_menu,0U);
+                }
             }
             DW_Service(now,mpu_status==MPU6050_OK?&mpu:0);
             FA_Service(now,mpu_status==MPU6050_OK?&mpu:0);
