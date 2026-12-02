@@ -1,4 +1,4 @@
-"""Compile and run the C99 maze core on the host; no STM32 SDK required."""
+"""Hardware-independent maze regression; gcc and libm required."""
 from pathlib import Path
 import subprocess
 import tempfile
