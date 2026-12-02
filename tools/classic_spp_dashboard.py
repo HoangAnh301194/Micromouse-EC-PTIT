@@ -633,6 +633,18 @@ class Dashboard:
         self.diag_post_chk.grid(row=4,column=0,columnspan=4,sticky="w",pady=(2,2))
         self.diag_apply=ttk.Button(self.diag_panel,text="Apply Diag Straight",command=self.apply_diag);self.diag_apply.grid(row=5,column=0,columnspan=4)
         ttk.Label(self.diag_panel,textvariable=self.diag_note,wraplength=350).grid(row=6,column=0,columnspan=4)
+        self.cal_hub_panel=ttk.LabelFrame(right,text="Mode 1 — Calibration (motor locked)",padding=5)
+        self.cal_hub_choice=tk.StringVar(value="IR WALL/OPEN")
+        self.cal_hub_status=tk.StringVar(value="Select calibration item")
+        self.cal_hub_progress=tk.StringVar(value="IR / MPU / DW / FA / LC")
+        ttk.Combobox(self.cal_hub_panel,textvariable=self.cal_hub_choice,state="readonly",
+                     values=("IR WALL/OPEN","MPU Bias","Side Center","Front Center","Post Sweep","Wall Lost Sweep","Wall Enter Sweep","Save LC","Cal Status"),width=20).grid(row=0,column=0,columnspan=2,sticky="ew")
+        ttk.Button(self.cal_hub_panel,text="Select",command=lambda:self.quick_select_mode("CAL_"+self.cal_hub_choice.get())).grid(row=0,column=2)
+        ttk.Button(self.cal_hub_panel,text="Start / Save",command=lambda:self.reader.send_menu(b"G") if self.menu_ready else None).grid(row=1,column=0)
+        ttk.Button(self.cal_hub_panel,text="Stop",command=lambda:self.reader.send_menu(b"P") if self.menu_ready else None).grid(row=1,column=1)
+        ttk.Button(self.cal_hub_panel,text="Retake",command=lambda:self.reader.send_menu(b"R") if self.menu_ready else None).grid(row=1,column=2)
+        ttk.Label(self.cal_hub_panel,textvariable=self.cal_hub_progress,wraplength=350).grid(row=2,column=0,columnspan=3,sticky="w")
+        ttk.Label(self.cal_hub_panel,textvariable=self.cal_hub_status,wraplength=350).grid(row=3,column=0,columnspan=3,sticky="w")
         self.status_text = self._make_log_text(right, "word")
         self._sync_sensor_panels()
 
@@ -1089,6 +1101,7 @@ class Dashboard:
             b.configure(state=q_state)
 
     _MENU_OPTIONS = {
+        "Calibration": ("IR WALL/OPEN","MPU Bias","Side Center","Front Center","Post Sweep","Wall Lost Sweep","Wall Enter Sweep","Save LC","Cal Status","Back"),
         "Main": ("Calibration", "Run Slow", "Run Faster", "A* Run", "Speedrun", "Reset Map", "System Test"),
         "System Test": ("IR Test", "Encoder Test", "MPU Test", "All Sensors Test", "Motion Turn", "Back"),
         "IR Test": ("IR Log", "Double Wall", "Front Align", "Back"),
@@ -1104,6 +1117,7 @@ class Dashboard:
         "RUN_SLOW": [("Main","Run Slow")],
         "RESET_MAP": [("Main","Reset Map")],
         "CAL": [("Main", "Calibration")],
+        **{"CAL_"+n:[("Main","Calibration"),("Calibration",n)] for n in ("IR WALL/OPEN","MPU Bias","Side Center","Front Center","Post Sweep","Wall Lost Sweep","Wall Enter Sweep","Save LC","Cal Status")},
         "IR_LOG": [("Main", "System Test"), ("System Test", "IR Test"), ("IR Test", "IR Log")],
         "DW": [("Main", "System Test"), ("System Test", "IR Test"), ("IR Test", "Double Wall")],
         "FA": [("Main", "System Test"), ("System Test", "IR Test"), ("IR Test", "Front Align")],
@@ -1151,6 +1165,9 @@ class Dashboard:
             return
         path = self._QUICK_PATHS[target]
         final_page, final_opt = path[-1]
+        if target=="CAL" and page=="Calibration":
+            self.quick_target=None
+            return
         if (target == "DW" and page == "Double Wall" and selected == "Calibrate + Run") or (
             target == "FA" and page == "Front Align" and selected == "Calibrate + Run"
         ) or (
@@ -1435,8 +1452,20 @@ class Dashboard:
             p=[part.strip() for part in line[len("Menu snapshot: "):].split("|")]
             kv=dict(x.split("=",1) for x in p[1:] if "=" in x)
             self.maze_armed={"Run Slow":2,"Reset Map":6}.get(kv.get("selected"),0) if p[0]=="Main" and kv.get("selected")==kv.get("focus") else 0
+            if p[0]=="Calibration":
+                if not self.cal_hub_panel.winfo_manager():
+                    self.cal_hub_panel.pack(fill="x",before=self.status_text,pady=4)
+                self.cal_hub_status.set("Selected: "+kv.get("selected","None"))
+            elif self.cal_hub_panel.winfo_manager():
+                self.cal_hub_panel.pack_forget()
         elif line.startswith(("Mode ","Selected mode ","Selected test ","Selected encoder option ","Selected mpu option ")):
             self.maze_armed=0
+        if line.startswith("CALH,STATUS,"):
+            f=kv_fields(line)
+            self.cal_hub_progress.set(" / ".join(k.upper()+(": OK" if f.get(k)=="1" else ": NEED CAL") for k in ("ir","mpu","dw","fa","lc"))+
+                " | Sweeps: "+"/".join(f.get(k,"0")+"/3" for k in ("post","lost","enter")))
+        elif line.startswith(("CALH,START,","CALH,RESULT,","CALH,REJECT,","CALH,LC_SAVE,","LC_CAL,START,","LC_CAL,RESULT,","LC_CAL,END,")):
+            self.cal_hub_status.set(line)
         if line.startswith("MAZE,ARMED,"):
             try:self.maze_armed=int(kv_fields(line)["mode"])
             except (ValueError,KeyError):self.maze_armed=0
