@@ -4,6 +4,13 @@
 
 **Nguyên tắc:** trạng thái *đã bàn giao* chỉ áp dụng trong phạm vi đã kiểm tra; CI PASS không thay thế phép đo trên MCU và encoder có xung không chứng minh đã đo được điện áp/dòng điện. Khi có kết quả mới, cập nhật hồ sơ này và giữ nguyên các log gốc.
 
+## Solve Maze Stage 1 — Lõi C99 độc lập (02/12/2026)
+
+- Đã bổ sung `include/maze_core.h`, `src/maze_core.c`, `tests/regression/maze_solver_native_test.py`. Flood-Fill optimistic/verified, hội tụ theo khoảng cách ô, Corridor Dijkstra có chi phí pivot/front align, xuất MAP1 và serialize MZP1.
+- Native C99 host PASS: mê cung 5×5 (18 bước) và 16×16 (30 bước) đi/về có U-turn; đối xứng tường, từ chối cạnh chưa xác minh, lựa chọn hành lang theo thời gian, persistence và corruption rejection. MazeGrid 1.290 B; workspace Dijkstra 10.240 B riêng.
+- Chưa tích hợp MazeRun, TIM11, Mode 2–6, Flash runtime, Dashboard/SPP; chưa chạy PlatformIO hai môi trường hoặc nghiệm thu vật lý. Không thay đổi pinout, motor, MPU, I2C. Không nạp để chạy Solve Maze từ Stage 1.
+- Hướng dẫn và kết quả: [Solve Maze Stage 1](docs/mode_menu/solve_maze_stage1.md). Tiếp theo: coordinator với motion primitives và interlock, xác định deadline phanh Mode 3, lưu tham số PPS và xử lý frontier khi chưa hội tụ.
+
 ## Tối ưu bộ Preset `Turn Arc` cho Sa bàn `180 mm` (`wall=12 mm`, `width=85 mm`, `63/42 mm`) — 02/12/2026 (`giomuadongbac`)
 
 - **Firmware & UI (`src/turn_arc_core.c`, `tools/classic_spp_dashboard.py`):**
