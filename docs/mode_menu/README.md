@@ -10,7 +10,7 @@ Motor **bị khóa lúc khởi động**, chỉ `Mode 7 → Encoder Test →
 
 ## Solve Maze — Mode 2 Run Slow và Mode 6 Reset Map (02/12/2026, giomuadongbac)
 
-**Mặc định:** `base_pps = 5000` (~373.44 mm/s theo 180 mm / 2410 counts); PWM trần 500‰; ramp và steering vẫn điều chỉnh tốc độ từng bánh. 5000 PPS là setpoint, chưa phải vận tốc đo. Không dùng Turn Arc. Mode 3–5 chưa triển khai coordinator, lệnh G bị từ chối.
+**Mặc định:** `base_pps = 5000` (~373.44 mm/s theo 180 mm / 2410 counts); PWM danh định 900‰; dự trữ 100‰ dành riêng cho bánh có PPS tham chiếu cao hơn (nội suy tới toàn bộ dự trữ khi chênh lệch PPS hai bánh đạt 1000). PWM tuyệt đối ≤1000‰; pivot giữ trần 500‰, Front Align giữ trần 350‰. Ramp và steering vẫn điều chỉnh tốc độ từng bánh. Anti-windup dùng giới hạn thực tế của từng bánh; không bảo đảm loại bỏ bão hòa khi tải quá lớn. 5000 PPS là setpoint, chưa phải vận tốc đo. Không dùng Turn Arc. Mode 3–5 chưa triển khai coordinator, lệnh G bị từ chối.
 
 ### Quy trình nghiệm thu trên sa bàn
 1. Pull nhánh, build `python -m platformio run -e mode_menu_96m -e genericSTM32F411CE`. Kiểm tra CI tại [Solve Maze regression](https://github.com/HoangAnh301194/Micromouse-EC-PTIT/actions/runs/46825417384).
