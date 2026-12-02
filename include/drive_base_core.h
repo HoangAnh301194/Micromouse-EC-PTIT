@@ -60,6 +60,17 @@ void DriveWheel_StepForward(DriveWheel_Pair *wheels,
                             int16_t *pwm_left_out,
                             int16_t *pwm_right_out);
 
+/* Nominal forward PWM cap plus differential-only headroom. The higher
+ * speed-reference wheel gets a smoothly increasing reserve (full at
+ * 1000 PPS reference difference); the other remains at the nominal cap.
+ * Each PID integrates against its own actual cap, at most 1000 permille. */
+void DriveWheel_StepForwardReserve(DriveWheel_Pair *wheels,
+                                    const DriveWheel_Config *cfg,
+                                    float reserve_pwm,
+                                    float ref_left_pps, float ref_right_pps,
+                                    float meas_left_pps, float meas_right_pps,
+                                    int16_t *pwm_left_out, int16_t *pwm_right_out);
+
 /* Step signed bidirectional inner wheel PIDs (+FF, clamped to [-max_pwm, max_pwm]). */
 void DriveWheel_StepSigned(DriveWheel_Pair *wheels,
                            const DriveWheel_Config *cfg,
