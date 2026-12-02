@@ -16,8 +16,9 @@ ONEBOX_CELL_MM = 180.0
 ONEBOX_CELL_COUNTS = 2410
 ONEBOX_MM_PER_COUNT = ONEBOX_CELL_MM / ONEBOX_CELL_COUNTS
 
+LC_CAL_KEYS = ('ms','kind','repeat','x100','enc_l','enc_r','L0','R0','L45','R45','L90','R90','yaw_cd')
 MAZE_KEYS = ('ms','mode','st','x','y','dir','l0','r0','l90','r90','wl','wr','wf','dl','dr','sp_l','sp_r','pwm_l','pwm_r','yaw_cd','gz_cd','target')
-DATA_PREFIXES = ("MAZE_CSV,", "DW_CSV,", "DW,CAL_SAMPLE,", "FA_CSV,", "FA,CAL_SAMPLE,", "TURN_CSV,", "DIAG_CSV,", "CAL_IR,", "PIVOT_CSV,", "MPU,", "IR,", "ENC,", "ALL,", "ONEBOX_CSV,", "ENC_CSV,", "CSV,", "DATA,", "MW,", "WI,", "WS,")
+DATA_PREFIXES = ("LC_CAL_CSV,", "MAZE_CSV,", "DW_CSV,", "DW,CAL_SAMPLE,", "FA_CSV,", "FA,CAL_SAMPLE,", "TURN_CSV,", "DIAG_CSV,", "CAL_IR,", "PIVOT_CSV,", "MPU,", "IR,", "ENC,", "ALL,", "ONEBOX_CSV,", "ENC_CSV,", "CSV,", "DATA,", "MW,", "WI,", "WS,")
 MENU_NAVIGATION_PREFIXES = (
     "Mode ", "Selected mode ", "System Test ", "System Test:",
     "Selected test ", "Encoder Test:", "Encoder Test option ",
@@ -31,7 +32,7 @@ MENU_NAVIGATION_PREFIXES = (
 def is_menu_navigation_line(line):
     """Menu navigation and discrete calibration events; never sensor samples."""
     return line.strip().startswith(MENU_NAVIGATION_PREFIXES + (
-        "MAZE,", "CELL:", "DW,MENU,", "DW,VALUES,", "DW,START,", "DW,RESULT,", "DW,REJECT,",
+        "CALH,", "LC_CAL,", "MAZE,", "CELL:", "DW,MENU,", "DW,VALUES,", "DW,START,", "DW,RESULT,", "DW,REJECT,",
         "DW,CAL_START,", "DW,CAL_RESULT,", "DW,CAL_STAGE,", "DW,COUNTDOWN,", "DW,GUARD,", "DW,GUARD_WAIT,",
         "DW,FA_BEGIN,", "DW,FA_END,", "DW,LC,",
         "FA,VALUES,", "FA,START,", "FA,RESULT,", "FA,REJECT,", "FA,CAL_START,", "FA,CAL_RESULT,",
@@ -87,6 +88,7 @@ def classify_spp_line(line):
 # sensor metadata (valid) is retained only for IR/MPU diagnostics.
 TEST_CSV_COLUMNS = {
     "MAZE": MAZE_KEYS,
+    "LC_CAL": LC_CAL_KEYS,
     "CAL": ("t_ms","stage","L0","L45","L90","R0","R45","R90"),
     "ENC": ("timestamp", "ENC_L", "ENC_R"),
     "ONEBOX": ("timestamp", "t_ms", "ENC_L", "ENC_R", "PWM_L", "PWM_R",
@@ -155,6 +157,21 @@ def sensor_test_csv(line, host_time=None):
     time in ISO 8601 local time; it is not MCU millis or a synchronization
     guarantee. No speed/IR/MPU fields leak into an encoder CSV row.
     """
+    if line.startswith("LC_CAL_CSV,"):
+        fields = {}
+        for item in line.strip().split(",")[1:]:
+            k, sep, v = item.partition("=")
+            if not sep or k in fields:
+                return None
+            fields[k] = v
+        if not all(_DECIMAL.fullmatch(fields.get(k, "")) for k in LC_CAL_KEYS):
+            return None
+        d = {k:int(fields[k]) for k in LC_CAL_KEYS}
+        if (d["kind"] not in (1,2,3) or d["repeat"] not in (1,2,3)
+                or d["ms"]<0 or not -200<=d["x100"]<=18500
+                or any(not 0<=d[k]<=4095 for k in ("L0","R0","L45","R45","L90","R90"))):
+            return None
+        return ("LC_CAL", LC_CAL_KEYS, tuple(fields[k] for k in LC_CAL_KEYS))
     if line.startswith("MAZE_CSV,"):
         fields = {}
         for item in line.strip().split(",")[1:]:
@@ -412,6 +429,26 @@ class DualSessionLog:
 
     def _observe_status(self, line, host_time=None):
         """Status is used ONLY as in-memory routing metadata, never logged."""
+        if line.startswith("LC_CAL,START,"):
+            f = dict(x.split("=",1) for x in line.split(",")[2:] if "=" in x)
+            if f.get("kind") not in ("1","2","3") or f.get("repeat") not in ("1","2","3"):
+                return
+            self._has_menu_context=True
+            self._close_active()
+            self.active_sensor="LC_CAL"
+            self._streaming=True
+            self.lc_kind=int(f["kind"])
+            self._open_run("LC_CAL", LC_CAL_KEYS, host_time)
+            self._maze_event_file=self.paths["LC_CAL"].with_suffix(".events.txt").open("x",encoding="utf-8",buffering=1)
+            self._maze_event_file.write((host_time or datetime.now().isoformat())+" "+line+"\n")
+            return
+        if line.startswith("LC_CAL,"):
+            if self.active_sensor=="LC_CAL" and self._maze_event_file:
+                self._maze_event_file.write((host_time or datetime.now().isoformat())+" "+line+"\n")
+                if line.startswith("LC_CAL,END,"):
+                    self._streaming=False
+                    self._close_active()
+            return
         if line.startswith("MAZE,START,"):
             self._has_menu_context=True
             self._close_active()
@@ -680,8 +717,10 @@ class DualSessionLog:
             sample = datetime.now()
         stamp = sample.strftime("%Y%m%d_%H%M%S_%f")
 
-        if sensor in ("MAZE","DW","DW_CAL","FA","FA_CAL","TURN","DIAG","ENC", "ONEBOX", "HEADING", "CAL","MULTI","MULTI_ENC"):
-            if sensor=="MAZE":
+        if sensor in ("LC_CAL","MAZE","DW","DW_CAL","FA","FA_CAL","TURN","DIAG","ENC", "ONEBOX", "HEADING", "CAL","MULTI","MULTI_ENC"):
+            if sensor=="LC_CAL":
+                folder=self.root/"calibration"/"longitudinal"/("post","wall_lost","wall_enter")[self.lc_kind-1]
+            elif sensor=="MAZE":
                 folder=self.root/"maze_runs"
             elif sensor in ("DW","DW_CAL"):
                 folder=self.root/"mode 7 - ir test - double wall"/("center_calibration" if sensor=="DW_CAL" else "multi_box_forward")
@@ -751,7 +790,7 @@ class DualSessionLog:
             return None
         sensor, headers, values = record
         if self.active_sensor is None:
-            if self._has_menu_context or sensor in ("ENC", "ONEBOX", "HEADING", "MPU", "PIVOT", "CAL","MULTI","MULTI_ENC","DW","DW_CAL","FA","FA_CAL","TURN","DIAG","MAZE"):
+            if self._has_menu_context or sensor in ("ENC", "ONEBOX", "HEADING", "MPU", "PIVOT", "CAL","MULTI","MULTI_ENC","DW","DW_CAL","FA","FA_CAL","TURN","DIAG","MAZE","LC_CAL"):
                 # Encoder and MPU angle log is STRICTLY opt-in via Log Receive even after
                 # reconnect; never infer it from an unsolicited ENC frame.
                 return None
