@@ -2,6 +2,7 @@
 #define FLASH_STORAGE_H
 #include <stdint.h>
 #include "flash_legacy_types.h"
+#include "longitudinal_cal_core.h"
 
 /* F411CEUx 512 KiB flash; Sectors 0..5 = app (linker 256 KiB),
  * 6 = calibration data, 7 = maze data. The first 1024 bytes of
@@ -59,6 +60,9 @@ typedef struct { uint32_t ir_sequence; uint16_t left, right; } Flash_DWCenter;
 Flash_Status_t Flash_SaveDWCenter(const Flash_DWCenter *center);
 Flash_Status_t Flash_LoadDWCenter(Flash_DWCenter *center);
 Flash_Status_t Flash_IRSequence(uint32_t *sequence);
+/* LC record tied to the IR calibration revision, never silently reused after recalibration. */
+Flash_Status_t Flash_SaveLCConfig(const LC_Config *cfg);
+Flash_Status_t Flash_LoadLCConfig(LC_Config *cfg);
 typedef struct {
     uint16_t l90, r90;
     uint16_t wall_on_l90, wall_off_l90;
