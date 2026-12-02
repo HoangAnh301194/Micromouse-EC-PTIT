@@ -242,6 +242,7 @@ def main():
         assert is_menu_navigation_line("DW,FA_BEGIN,round=1,leg=1,l90=1200,r90=1210,ref_l90=1800,ref_r90=1750")
         assert is_menu_navigation_line("DW,FA_END,reason=SETTLED,round=1,leg=1,aligned=1,l90=1800,r90=1750,ed=0,ey=0")
         assert is_menu_navigation_line("DW,LC,round=1,leg=1,cell=0,edge=POST,side=L,dx100=320,cum100=320")
+        assert is_menu_navigation_line("DW,LC,round=1,leg=1,cell=0,edge=WALL_ENTER,side=L,dx100=-800,cum100=-800")
         assert classify_spp_line("FA_IR,valid=1,L0=0,L45=0,L90=1800,R0=0,R45=0,R90=1750") == "status"
         fa_cal = "FA,CAL_SAMPLE,ms=20,scan=5,n=1,l90_raw=1810,r90_raw=1760,l90=1805,r90=1755,age=400"
         fa_run = "FA_CSV,ms=50,l90_ref=1805,r90_ref=1755,lraw=1600,rraw=1580,l90=1605,r90=1585,ed=580,ey=12,v=920,w=17,ref_l=903,ref_r=937,sp_l=890,sp_r=910,pwm_l=210,pwm_r=218,aligned=0,settle=0,age=420,imu=1,yaw=120,gz=45"

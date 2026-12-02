@@ -38,11 +38,13 @@ static uint8_t SideConfigValid(const LC_SideConfig *sc, float cell_length_mm)
         sc->t_post >= sc->t_wall || sc->t_wall > LC_ADC_MAX) {
         return 0U;
     }
-    if (!isfinite(sc->x_edge_post_mm) || !isfinite(sc->x_edge_wall_mm)) {
+    if (!isfinite(sc->x_edge_post_mm) || !isfinite(sc->x_edge_wall_mm) ||
+        !isfinite(sc->x_edge_wall_enter_mm)) {
         return 0U;
     }
     if (sc->x_edge_post_mm < 0.0f || sc->x_edge_post_mm >= cell_length_mm ||
-        sc->x_edge_wall_mm < 0.0f || sc->x_edge_wall_mm >= cell_length_mm) {
+        sc->x_edge_wall_mm < 0.0f || sc->x_edge_wall_mm >= cell_length_mm ||
+        sc->x_edge_wall_enter_mm < 0.0f || sc->x_edge_wall_enter_mm >= cell_length_mm) {
         return 0U;
     }
     return 1U;
@@ -71,18 +73,25 @@ static LC_EdgeKind StepSideStateMachine(LC_SideRuntime *rt,
 
     if (!sc->enabled) {
         rt->state = LC_STATE_IDLE;
+        rt->seen_open = 0U;
         return LC_EDGE_NONE;
     }
 
     if (sig > sc->t_wall) {
+        if (rt->state != LC_STATE_SEEN_WALL && rt->seen_open) {
+            fired = LC_EDGE_WALL_ENTER;
+        }
         rt->state = LC_STATE_SEEN_WALL;
     } else if (sig > sc->t_post && rt->state == LC_STATE_IDLE) {
         rt->state = LC_STATE_SEEN_POST;
     }
 
-    if (sig < sc->t_fall && rt->state != LC_STATE_IDLE) {
-        fired = (rt->state == LC_STATE_SEEN_WALL) ? LC_EDGE_WALL : LC_EDGE_POST;
-        rt->state = LC_STATE_IDLE;
+    if (sig < sc->t_fall) {
+        if (rt->state != LC_STATE_IDLE) {
+            fired = (rt->state == LC_STATE_SEEN_WALL) ? LC_EDGE_WALL : LC_EDGE_POST;
+            rt->state = LC_STATE_IDLE;
+        }
+        rt->seen_open = 1U;
     }
     return fired;
 }
@@ -123,7 +132,13 @@ static LC_SideCandidate EvaluateSideCandidate(const LC_Config *cfg,
         return cand;
     }
 
-    x_target = (edge == LC_EDGE_WALL) ? sc->x_edge_wall_mm : sc->x_edge_post_mm;
+    if (edge == LC_EDGE_WALL_ENTER) {
+        x_target = sc->x_edge_wall_enter_mm;
+    } else if (edge == LC_EDGE_WALL) {
+        x_target = sc->x_edge_wall_mm;
+    } else {
+        x_target = sc->x_edge_post_mm;
+    }
 
     /* Map cumulative x_est_mm onto the nearest physical cell landmark >= 0. */
     n_f = floorf((x_est_mm - x_target) / cfg->cell_length_mm + 0.5f);
@@ -194,6 +209,7 @@ void LC_GetDefaultConfig(LC_Config *cfg)
     cfg->left.t_wall = 282U;
     cfg->left.x_edge_post_mm = 134.67f;
     cfg->left.x_edge_wall_mm = 133.33f;
+    cfg->left.x_edge_wall_enter_mm = 120.0f;
     cfg->left.enabled = 1U;
 
     cfg->right.t_fall = 85U;
@@ -201,6 +217,7 @@ void LC_GetDefaultConfig(LC_Config *cfg)
     cfg->right.t_wall = 395U;
     cfg->right.x_edge_post_mm = 133.89f;
     cfg->right.x_edge_wall_mm = 134.95f;
+    cfg->right.x_edge_wall_enter_mm = 120.0f;
     cfg->right.enabled = 1U;
 }
 

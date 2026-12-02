@@ -36,7 +36,8 @@ typedef enum {
 typedef enum {
     LC_EDGE_NONE = 0,
     LC_EDGE_POST = 1,
-    LC_EDGE_WALL = 2
+    LC_EDGE_WALL = 2,
+    LC_EDGE_WALL_ENTER = 3
 } LC_EdgeKind;
 
 typedef enum {
@@ -64,6 +65,7 @@ typedef struct {
     uint16_t t_wall;
     float x_edge_post_mm;
     float x_edge_wall_mm;
+    float x_edge_wall_enter_mm;
     uint8_t enabled;
 } LC_SideConfig;
 
@@ -86,6 +88,7 @@ typedef struct {
     uint16_t med_ring[3];
     uint8_t med_count;
     uint8_t med_index;
+    uint8_t seen_open;
     uint16_t last_signal;
 } LC_SideRuntime;
 

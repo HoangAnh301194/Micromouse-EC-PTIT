@@ -575,7 +575,7 @@ class Dashboard:
                   style="Muted.TLabel").pack(side="left")
         ttk.Button(status_bar, text="Clear", command=self.clear_status).pack(side="right")
         self.dw_panel=ttk.LabelFrame(right,text="Wall PID + Gyro Fusion (RAM)",padding=5)
-        self.dw_vars=[tk.StringVar(value=v) for v in ("3000.0","0.0","25.0","2500","7000","2","3","5.0")]
+        self.dw_vars=[tk.StringVar(value=v) for v in ("3000.0","0.0","25.0","3500","7500","6","3","6.5")]
         self.dw_front_align=tk.BooleanVar(value=True)
         self.dw_gyro_fb=tk.BooleanVar(value=True)
         self.dw_entries=[];self.dw_ack=None;self.dw_pending=False;self.dw_valid=False

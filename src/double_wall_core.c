@@ -2,7 +2,7 @@
 #include "drive_base_core.h"
 #include "encoder_onebox_core.h"
 #include <math.h>
-const DW_Config DW_Default = {3000.0f, 0.0f, 25.0f, 2500.0f, 7000U, 2U, 5.0f};
+const DW_Config DW_Default = {3000.0f, 0.0f, 25.0f, 3500.0f, 7500U, 6U, 6.5f};
 static float clip(float v, float a, float b) { return v < a ? a : v > b ? b : v; }
 uint8_t DW_ConfigValid(const DW_Config *c) {
     return c && c->kp >= 0 && c->kp <= 3000 && c->ki >= 0 && c->ki <= 1000 &&

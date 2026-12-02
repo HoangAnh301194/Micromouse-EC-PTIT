@@ -19,7 +19,7 @@
 #include <math.h>
 #include <stdlib.h>
 
-static DW_Config cfg = {3000.0f, 0.0f, 25.0f, 2500.0f, 7000U, 2U, 5.0f};
+static DW_Config cfg = {3000.0f, 0.0f, 25.0f, 3500.0f, 7500U, 6U, 6.5f};
 static uint8_t dw_rounds = 3U;
 static MPU6050_Handle_t *dw_mpu = 0;
 static DriveWheel_Pair dw_wheels;
@@ -617,7 +617,9 @@ void DW_Service(uint32_t now, MPU6050_Handle_t *mpu) {
         c_idx = lc_ev_cell; edge_k = lc_ev_edge; side_m = lc_ev_side;
         dx100 = lc_ev_dx100; cum100 = lc_ev_cum100;
         unlock(x);
-        const char *edge_s = (edge_k == LC_EDGE_POST) ? "POST" : (edge_k == LC_EDGE_WALL) ? "WALL" : "NONE";
+        const char *edge_s = (edge_k == LC_EDGE_POST) ? "POST" :
+                             (edge_k == LC_EDGE_WALL) ? "WALL" :
+                             (edge_k == LC_EDGE_WALL_ENTER) ? "WALL_ENTER" : "NONE";
         const char *side_s = (side_m == LC_SIDE_BOTH) ? "BOTH" : (side_m == LC_SIDE_LEFT) ? "L" : (side_m == LC_SIDE_RIGHT) ? "R" : "NONE";
         BT_Printf("DW,LC,round=%u,leg=%u,cell=%ld,edge=%s,side=%s,dx100=%ld,cum100=%ld\r\n",
                   (unsigned)r_id, (unsigned)l_id, (long)c_idx, edge_s, side_s, (long)dx100, (long)cum100);

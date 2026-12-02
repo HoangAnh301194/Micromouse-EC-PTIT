@@ -223,6 +223,75 @@ int main(void)
     assert(res.correction_valid == 1U && res.cell_index == 1 && fabsf(res.dx_err_mm - 2.0f) < 0.02f);
     assert(fabsf(st.cumulative_corr_mm - 5.0f) < 0.02f);
 
+    /* 8. Rising-edge Open -> Wall (LC_EDGE_WALL_ENTER) at 120.0 mm */
+    LC_GetDefaultConfig(&cfg);
+    assert(fabsf(cfg.left.x_edge_wall_enter_mm - 120.0f) < 0.01f);
+    assert(fabsf(cfg.right.x_edge_wall_enter_mm - 120.0f) < 0.01f);
+    assert(cfg.left.t_wall == 282U && cfg.right.t_wall == 395U);
+    cfg.right.enabled = 0U;
+    cfg.t_delay_s = 0.0f;
+
+    /* 8a. Open -> Wall with encoder over-estimate (128 mm vs 120 mm -> dx_err = -8 mm) */
+    LC_Reset(&st);
+    in = (LC_Input){ 30U, 0U, 110.0f, 0.0f, 0.0f, 1U, 0.0f, 0.0f };
+    assert(LC_Step(&st, &cfg, &in, &res) == 1U && res.correction_valid == 0U);
+    assert(res.left_state == LC_STATE_IDLE);
+    in.x_enc_mm = 128.0f;
+    in.s_left = 400U; /* > t_wall=282 */
+    assert(LC_Step(&st, &cfg, &in, &res) == 1U);
+    assert(res.correction_valid == 1U && res.edge_kind == LC_EDGE_WALL_ENTER);
+    assert(res.cell_index == 0 && fabsf(res.dx_err_mm - (-8.0f)) < 0.02f);
+    assert(fabsf(st.cumulative_corr_mm - (-8.0f)) < 0.02f);
+
+    /* 8b. Sustained high signal fires only once; falling edge in same cell blocked by 1-per-cell */
+    in.x_enc_mm = 132.0f;
+    in.s_left = 450U;
+    assert(LC_Step(&st, &cfg, &in, &res) == 1U && res.correction_valid == 0U && res.edge_kind == LC_EDGE_NONE);
+    in.x_enc_mm = 134.0f;
+    in.s_left = 40U;
+    assert(LC_Step(&st, &cfg, &in, &res) == 1U);
+    assert(res.correction_valid == 0U && res.rejected_reason == LC_REJECT_ALREADY_APPLIED);
+
+    /* 8c. Open -> SEEN_POST -> SEEN_WALL with encoder under-estimate (114 mm vs 120 mm -> dx_err = +6 mm) */
+    LC_Reset(&st);
+    in = (LC_Input){ 30U, 0U, 100.0f, 0.0f, 0.0f, 1U, 0.0f, 0.0f };
+    assert(LC_Step(&st, &cfg, &in, &res) == 1U && res.correction_valid == 0U);
+    in.x_enc_mm = 110.0f;
+    in.s_left = 150U; /* SEEN_POST */
+    assert(LC_Step(&st, &cfg, &in, &res) == 1U && res.left_state == LC_STATE_SEEN_POST && res.correction_valid == 0U);
+    in.x_enc_mm = 114.0f;
+    in.s_left = 350U; /* > t_wall=282 */
+    assert(LC_Step(&st, &cfg, &in, &res) == 1U);
+    assert(res.correction_valid == 1U && res.edge_kind == LC_EDGE_WALL_ENTER);
+    assert(res.cell_index == 0 && fabsf(res.dx_err_mm - 6.0f) < 0.02f);
+
+    /* 8d. Start already in wall -> init SEEN_WALL, no WALL_ENTER until open (< t_fall) observed */
+    LC_Reset(&st);
+    in = (LC_Input){ 450U, 0U, 95.0f, 0.0f, 0.0f, 1U, 0.0f, 0.0f };
+    assert(LC_Step(&st, &cfg, &in, &res) == 1U);
+    assert(res.left_state == LC_STATE_SEEN_WALL && res.correction_valid == 0U && res.edge_kind == LC_EDGE_NONE);
+    in.x_enc_mm = 120.0f;
+    in.s_left = 500U; /* still high */
+    assert(LC_Step(&st, &cfg, &in, &res) == 1U && res.correction_valid == 0U && res.edge_kind == LC_EDGE_NONE);
+    /* Drop below t_fall in cell 0 (fires falling WALL) -> now seen_open=1 */
+    in.x_enc_mm = 133.33f;
+    in.s_left = 30U;
+    assert(LC_Step(&st, &cfg, &in, &res) == 1U && res.correction_valid == 1U && res.edge_kind == LC_EDGE_WALL);
+    /* Rise above t_wall in cell 1 (180 + 120 = 300 mm) -> now WALL_ENTER fires */
+    in.x_enc_mm = 302.0f;
+    in.s_left = 350U;
+    assert(LC_Step(&st, &cfg, &in, &res) == 1U);
+    assert(res.correction_valid == 1U && res.edge_kind == LC_EDGE_WALL_ENTER && res.cell_index == 1);
+
+    /* 8e. Out-of-window rising edge rejected by WINDOW_GATE */
+    LC_Reset(&st);
+    in = (LC_Input){ 30U, 0U, 50.0f, 0.0f, 0.0f, 1U, 0.0f, 0.0f };
+    assert(LC_Step(&st, &cfg, &in, &res) == 1U);
+    in.x_enc_mm = 60.0f; /* 60 mm vs 120 mm -> |err| = 60 >= 20 */
+    in.s_left = 350U;
+    assert(LC_Step(&st, &cfg, &in, &res) == 1U);
+    assert(res.correction_valid == 0U && res.rejected_reason == LC_REJECT_WINDOW_GATE);
+
     puts("LONGITUDINAL_CAL_NATIVE_PASS");
     return 0;
 }
