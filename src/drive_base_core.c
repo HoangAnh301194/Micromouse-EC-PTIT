@@ -134,6 +134,34 @@ void DriveWheel_StepForward(DriveWheel_Pair *wheels,
                     pwm_left_out, pwm_right_out);
 }
 
+void DriveWheel_StepForwardReserve(DriveWheel_Pair *wheels,
+                                    const DriveWheel_Config *cfg,
+                                    float reserve_pwm,
+                                    float ref_left_pps, float ref_right_pps,
+                                    float meas_left_pps, float meas_right_pps,
+                                    int16_t *pwm_left_out, int16_t *pwm_right_out)
+{
+    int16_t pl = 0, pr = 0;
+    if (wheels && cfg && isfinite(cfg->max_pwm) && cfg->max_pwm > 0.0f &&
+        isfinite(reserve_pwm) && reserve_pwm >= 0.0f &&
+        isfinite(ref_left_pps) && isfinite(ref_right_pps)) {
+        float nominal = clamp_f(cfg->max_pwm, 0.0f, 1000.0f);
+        float reserve = clamp_f(reserve_pwm, 0.0f, 1000.0f - nominal);
+        float diff = ref_left_pps - ref_right_pps;
+        float extra = reserve * clamp_f(fabsf(diff) / 1000.0f, 0.0f, 1.0f);
+        float cap_l = nominal + (diff > 0.0f ? extra : 0.0f);
+        float cap_r = nominal + (diff < 0.0f ? extra : 0.0f);
+        pl = OneBoxSpeedPid_StepFFCap(&wheels->left, &cfg->gains, &cfg->ff,
+                                     ref_left_pps, meas_left_pps, cap_l);
+        pr = OneBoxSpeedPid_StepFFCap(&wheels->right, &cfg->gains, &cfg->ff,
+                                     ref_right_pps, meas_right_pps, cap_r);
+    } else if (wheels) {
+        DriveWheel_Reset(wheels);
+    }
+    if (pwm_left_out) *pwm_left_out = pl;
+    if (pwm_right_out) *pwm_right_out = pr;
+}
+
 void DriveWheel_StepSigned(DriveWheel_Pair *wheels,
                            const DriveWheel_Config *cfg,
                            float ref_left_pps,
