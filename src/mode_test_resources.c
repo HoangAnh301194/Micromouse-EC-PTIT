@@ -11,10 +11,16 @@ uint8_t ModeTest_OneBoxArmed(const ModeMenu *menu)
 uint8_t ModeTest_Resources(const ModeMenu *menu)
 {
     if (!menu) return 0U;
-    /* Mode 1 is a stationary, two-condition IR calibration. It owns only
-     * the IR acquisition path; MPU, encoder and motor remain inactive. */
-    if (menu->page == MODE_MENU_PAGE_MAIN && menu->selected == 0U && menu->focus == 0U)
-        return TEST_RES_IR;
+    /* All calibration options are motor-locked, including manual sweeps. */
+    if (menu->page == MODE_MENU_PAGE_CAL) {
+        switch(menu->active_encoder_option){
+        case MENU_CAL_IR: case MENU_CAL_DW: case MENU_CAL_FA:return TEST_RES_IR;
+        case MENU_CAL_MPU:return TEST_RES_MPU;
+        case MENU_CAL_POST:case MENU_CAL_LOST:case MENU_CAL_ENTER:
+            return TEST_RES_IR|TEST_RES_MPU|TEST_RES_ENCODER;
+        default:return 0U;
+        }
+    }
     if (menu->page==MODE_MENU_PAGE_MAIN && menu->selected==1U && menu->focus==menu->selected)
         return TEST_RES_IR|TEST_RES_MPU|TEST_RES_ENCODER|TEST_RES_MOTOR;
     if (menu->page==MODE_MENU_PAGE_IR) return menu->active_test==MODE_MENU_TEST_IR?TEST_RES_IR:0U;
