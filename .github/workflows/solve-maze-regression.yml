@@ -1,0 +1,59 @@
+name: Solve Maze regression
+on:
+  push:
+    branches: [giomuadongbac]
+    paths:
+      - 'include/**'
+      - 'src/**'
+      - 'tools/**'
+      - 'tests/regression/**'
+      - 'platformio.ini'
+      - '.github/workflows/solve-maze-regression.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Regression tests
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p acceptance
+          failed=0
+          for t in maze_solver_native_test maze_spp_test mode_menu_native_test classic_spp_protocol_test spp_dual_log_test longitudinal_cal_native_test front_align_native_test drive_base_native_test; do
+            python "tests/regression/$t.py" 2>&1 | tee "acceptance/$t.log" || failed=1
+          done
+          python -m py_compile tools/classic_spp_protocol.py tools/classic_spp_dashboard.py tools/spp_dual_log.py || failed=1
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: maze-native-results
+          path: acceptance/
+  firmware:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install platformio
+      - name: Compile both firmware profiles
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p acceptance
+          python -m platformio run -e mode_menu_96m -e genericSTM32F411CE 2>&1 | tee acceptance/build.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: maze-build-results
+          path: acceptance/
