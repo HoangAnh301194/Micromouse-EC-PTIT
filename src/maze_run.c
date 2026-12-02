@@ -55,6 +55,7 @@ static FA_Config fa_cfg;
 static DW_Core dw;
 static FA_Core fa;
 static LC_Config lc_cfg;
+static uint8_t lc_active;
 static LC_State lc;
 static DriveWheel_Config wheel_cfg, pivot_cfg;
 static DriveWheel_Pair wheels;
@@ -201,6 +202,11 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
     if(resources!=RES_ALL || !fresh_imu(mpu,&a,&g) || fabsf(g)>3.0f || !stopped()){reject("MPU_OR_NOT_STILL");return;}
     if(Control_GetWallIRSnapshot(&s)!=IR_WALL_VALID){reject("IR_NOT_READY");return;}
     const char *why=load_cal();if(why){reject(why);return;}
+    LC_Config loaded_lc;
+    LC_GetDefaultConfig(&loaded_lc);
+    Flash_Status_t lc_st=Flash_LoadLCConfig(&loaded_lc);
+    lc_active=(lc_st==FLASH_OK||lc_st==FLASH_ERR_NOT_FOUND);
+    BT_Printf("MAZE,LC_CONFIG,src=%s,status=%u\r\n",lc_st==FLASH_OK?"FLASH":lc_active?"BASELINE":"DISABLED",lc_st);
     uint32_t p=irq_lock();
     run_mpu=mpu; mode=sm; returning=seen_goal=finish_after_turn=0U;px=py=dir=0U;steps=0U;
     memset(grid.visited,0,sizeof grid.visited);
@@ -208,7 +214,7 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
     wheel_cfg=DriveWheel_CorridorDefault;wheel_cfg.max_pwm=SLOW_PWM;
     pivot_cfg=wheel_cfg;pivot_cfg.max_pwm=SLOW_PIVOT_PWM;
     fa_cfg=FA_Default;fa_cfg.hold=0U;if(fa_cfg.max_pwm>350U)fa_cfg.max_pwm=350U;
-    LC_GetDefaultConfig(&lc_cfg);LC_Reset(&lc);lc_pending=0U;
+    lc_cfg=loaded_lc;LC_Reset(&lc);lc_pending=0U;
     started=phase_ms=now;last_log=now;log_drops=0U;
     center_n=center_sum_l=center_sum_r=center_scan=0U;center_ms=now;
     center_min_l=center_min_r=4095U;center_max_l=center_max_r=0U;
@@ -311,7 +317,7 @@ void MazeRun_Tick(void){
         in.x_enc_mm=(float)avg*MOTION_MM_PER_COUNT+90.0f;
         in.velocity_mm_s=0.5f*(Encoder_GetLeftSpeedPPS()+Encoder_GetRightSpeedPPS())*MOTION_MM_PER_COUNT;
         in.yaw_deg=-e;in.yaw_valid=1U;
-        if(LC_Step(&lc,&lc_cfg,&in,&out) && out.correction_valid){
+        if(lc_active && LC_Step(&lc,&lc_cfg,&in,&out) && out.correction_valid){
             float correction=clampf(lc.cumulative_corr_mm,-15.0f,15.0f);
             target_counts=ONEBOX_TARGET_L-(int32_t)lroundf(correction/MOTION_MM_PER_COUNT);
             lc_event=out;lc_cum100=(int32_t)lroundf(correction*100.0f);lc_pending=1U;
