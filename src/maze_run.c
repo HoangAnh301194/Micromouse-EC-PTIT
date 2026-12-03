@@ -1364,7 +1364,8 @@ void MazeRun_Service(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t resources,u
             px=(uint8_t)nx;py=(uint8_t)ny;steps++;
         }
         dl=Encoder_GetLeftCount()-start_l;dr=Encoder_GetRightCount()-start_r;
-        int32_t tol=((seg_decided && (obs_mask&4U)) || (mode==3U && fast_end_front))?650L:CENTER_TOL_COUNTS;
+        int32_t tol=((seg_decided && (obs_mask&4U)) || (mode==3U && fast_end_front) ||
+                     (ir.ema10_adc[IR_WALL_L90]>=fa_ref.l90 && ir.ema10_adc[IR_WALL_R90]>=fa_ref.r90))?650L:CENTER_TOL_COUNTS;
         if(labs(straight_position()-seg_cell_end_counts)>tol){fail("CENTER_OVERSHOOT");return;}
         int nx=px+dx[dir],ny=py+dy[dir];
         if(nx<0 || ny<0 || nx>=grid.size || ny>=grid.size || !Maze_CanMove(&grid,px,py,dir,MAZE_FLOOD_VERIFIED)){fail("POSE_INVALID");return;}
