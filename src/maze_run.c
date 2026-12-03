@@ -674,8 +674,14 @@ static void step_smooth_path(void){
         float change=PATH_ACCEL_MM_S2*TURN_ARC_DT_S;
         path_ref_speed+=clampf(target-path_ref_speed,-change,change);
         float base=path_ref_speed*TURN_ARC_COUNTS_PER_MM;
+        float ir_bias=0.0f;
+        if((leg->heading&1U)!=0U){
+            uint16_t l0=ir.ema10_adc[IR_WALL_L0],r0=ir.ema10_adc[IR_WALL_R0];
+            if(l0>420U && l0>r0+120U)ir_bias=clampf((float)(l0-420U)*0.015f,0.0f,5.0f);
+            else if(r0>420U && r0>l0+120U)ir_bias=-clampf((float)(r0-420U)*0.015f,0.0f,5.0f);
+        }
         float correction=clampf(cross*0.4f,-5.0f,5.0f);
-        float steer=DriveHeading_Steer(north_yaw-heading+correction,yaw,gz,45.0f,5.0f,0.4f*base);
+        float steer=DriveHeading_Steer(north_yaw-heading+correction+ir_bias,yaw,gz,45.0f,5.0f,0.4f*base);
         DriveBase_DesaturateDiff(base,steer,TURN_ARC_WHEEL_MAX_PPS,0.0f,&left,&right);
     }
     int16_t pl=0,pr=0;

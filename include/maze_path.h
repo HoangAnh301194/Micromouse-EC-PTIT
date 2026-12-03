@@ -4,7 +4,7 @@
 #include "maze_core.h"
 #include "turn_arc_core.h"
 
-#define MAZE_PATH_MAX_CELLS 6U
+#define MAZE_PATH_MAX_CELLS 16U
 #define MAZE_PATH_MAX_LEGS 7U
 #define MAZE_PATH_STRAIGHT UINT8_MAX
 

@@ -173,8 +173,8 @@ static void fit(Search *search,const Pattern *p){
     if(fabsf(det)<0.5f)return;
     for(uint8_t i=0;i<=p->arcs;i++)if(i!=a && i!=b)free_index[free_count++]=i;
     uint8_t ha=p->h[a],hb=p->h[b];
-    unsigned samples=p->arcs==3U?10U:18U;
-    float spacing=p->arcs==3U?24.0f:12.0f;
+    float spacing=p->arcs==3U?24.0f:16.0f;
+    unsigned samples=p->arcs==3U?10U:(unsigned)fmaxf(18.0f,(search->max_distance-min_length[free_index[0]])/spacing);
     for(unsigned i=0;i<=samples;i++)for(unsigned j=0;j<=(free_count==2U?samples:0U);j++){
         uint8_t u=free_index[0];
         float lens[MAX_ARCS+1U]={0.0f};
@@ -250,7 +250,7 @@ uint8_t MazePath_Plan(const MazeGrid *grid,uint8_t x,uint8_t y,uint8_t dir,
         x=(uint8_t)(x+(int)vx[2U*d]);y=(uint8_t)(y+(int)vy[2U*d]);
         changes+=(i>0U && route[i-1U]!=d);
         if(changes<2U)continue;
-        if(changes>4U)break;
+        if(changes>4U && !(changes<=16U && i>=2U && route[i]==route[i-2U]))break;
         MazePath candidate={0};
         search.goal_x=x*ONEBOX_CELL_MM;search.goal_y=y*ONEBOX_CELL_MM;
         search.max_distance=(i+1U)*ONEBOX_CELL_MM+25.0f;
