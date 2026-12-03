@@ -34,6 +34,12 @@ Xe chạy liền qua các ô thẳng và giảm tốc trước ô cuối hành l
 
 Log dùng `mode=3`, `MAZE,PLAN`, `MAZE,SEG,kind=ARC,preset=SS90F`, `MAZE,SEG_DONE,kind=ARC,preset=SS90F` và `MAZE,RESULT`. Trạng thái `st=13` trong CSV ghi phần chạy cung.
 
+## Quỹ đạo nhiều cung trong Mode 2 và Mode 3
+
+- `SS90E` vẫn xử lý cua 90° đơn trong Run Slow và `SS90F` xử lý cua 90° đơn trong Run Faster. Khi tuyến có ít nhất hai lần đổi hướng, firmware thử nối `SD45/SD135` → đoạn chéo → `DS45/DS135`. Nó có thể chèn `DD90` giữa hai đoạn chéo. `SS180` dùng khi tuyến quay sang làn song song liền kề. Phiên bản `SS180` trong Maze tăng tốc độ tham chiếu theo mô hình động học để khớp khoảng cách hai tim làn 180 mm. Quay đầu trong chính hành lang cũ vẫn dùng pivot.
+- Bộ lập quỹ đạo thử tối đa sáu ô từ điểm dừng hiện tại, kiểm tra thân xe 85 mm, tường và trụ 12 mm, và coi cạnh chưa đo là tường. Khi không có quỹ đạo đủ khoảng hở hoặc tốc độ cấu hình không đủ, xe đi theo luồng từng ô. Run Slow luôn giữ ô cần đo tường tiếp theo làm điểm dừng. Chỉ sau khi dừng ở tâm ô theo kiểm tra encoder/MPU, firmware mới cập nhật tọa độ ô và hướng trên map. Lỗi trong lúc chạy khóa motor.
+- `MAZE,PATH` ghi số đoạn và ô đích. Hai bản tin `MAZE,SEG` và `MAZE,SEG_DONE` ghi preset đang chạy và hướng vào theo đơn vị 45°. CSV dùng `st=14` khi chạy quỹ đạo và `st=15` khi đã phanh, đang kiểm tra tư thế cuối. Trước khi nghiệm thu trên xe, cần đo độ lệch ở mốc đầu/cuối cung, khoảng hở với trụ, khoảng phanh và thời gian thực thi TIM11.
+
 ## Mode 7 · Motion Turn theo cạnh tường hoặc trụ
 
 1. Lưu hiệu chuẩn **Front Align** ở tâm ô, chờ MPU báo **READY**. Đặt tâm trục bánh tại mốc xuất phát của đường thử, nằm trên tim làn và đúng hướng vào. Bố trí cửa ra rộng cho cả thân và bánh. Kiểm tra **Stop** / PA0 và ngắt nguồn motor độc lập trước lượt thử có motor.

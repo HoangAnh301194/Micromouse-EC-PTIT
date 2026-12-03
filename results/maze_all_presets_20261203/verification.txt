@@ -1,0 +1,126 @@
+Eight-preset maze integration based on 027292560bee8736e78d8b4f963687ded5d5fedb
+
+$ python tests/regression/calibration_hub_native_test.py
+PASS calibration navigation and motor-free resources
+PASS LC fit post=133.34 lost=133.83 enter=119.25
+PASS rejection of missing, saturated, mislabeled and inconsistent sweeps
+
+$ python tests/regression/calibration_hub_spp_test.py
+PASS manual calibration CSV schema, separate folders and lifecycle
+
+$ python tests/regression/maze_solver_native_test.py
+PASS boundaries, symmetry, unknown-edge rejection
+PASS explore/return 5x5, steps=18, U-turns=1
+PASS explore/return 16x16, steps=30, U-turns=1
+PASS verified Dijkstra, corridor merging, output capacity
+PASS longer corridor beats shorter zig-zag
+PASS front-align ordering and exact estimated cost
+PASS MZP1, MAP1 conservative fallback, corruption rejection
+MazeGrid=1290 bytes; planner scratch=10240 bytes
+
+$ python tests/regression/maze_arc_native_test.py
+PASS all eight presets in automatic routes, both directions, map clearance and pivot fallback
+
+$ python tests/regression/maze_spp_test.py
+PASS Maze SPP configuration, MAP1, pose, strict CSV, run lifecycle and event sidecar
+
+$ python tests/regression/mode_menu_native_test.py
+Mode menu native tests: PASS
+
+$ python tests/regression/classic_spp_protocol_test.py
+..........
+----------------------------------------------------------------------
+Ran 10 tests in 0.001s
+
+OK
+
+$ python tests/regression/spp_dual_log_test.py
+spp_dual_log: PASS — Encoder Start/Stop creates independent timestamped CSV files
+
+$ python tests/regression/longitudinal_cal_native_test.py
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.278s
+
+OK
+
+$ python tests/regression/front_align_native_test.py
+Front align native tests: PASS
+
+$ python tests/regression/drive_base_native_test.py
+PASS Run Slow 90% nominal / 10% differential reserve and anti-windup
+Drive base native tests: PASS
+
+$ python tests/regression/turn_arc_native_test.py
+Turn arc native tests: PASS
+
+$ python tests/regression/turn_arc_approach_native_test.py
+Turn arc approach native tests: PASS
+
+$ python -m py_compile tools/classic_spp_protocol.py tools/classic_spp_dashboard.py tools/spp_dual_log.py
+PASS Python compilation
+
+$ python -m platformio run -e mode_menu_96m -e genericSTM32F411CE
+Processing genericSTM32F411CE (platform: ststm32; board: genericSTM32F411CE; framework: cmsis)
+--------------------------------------------------------------------------------
+Verbose mode can be enabled via `-v, --verbose` option
+CONFIGURATION: https://docs.platformio.org/page/boards/ststm32/genericSTM32F411CE.html
+PLATFORM: ST STM32 (20.1.0) > STM32F411CE (128k RAM. 512k Flash)
+HARDWARE: STM32F411CEU6 100MHz, 128KB RAM, 256KB Flash
+DEBUG: Current (blackmagic) External (blackmagic, jlink, stlink)
+PACKAGES:
+ - framework-cmsis @ 2.50501.200527 (5.5.1)
+ - framework-cmsis-stm32f4 @ 2.6.11
+ - tool-ldscripts-ststm32 @ 0.3.0
+ - toolchain-gccarmnoneeabi @ 1.70201.0 (7.2.1)
+LDF: Library Dependency Finder -> https://bit.ly/configure-pio-ldf
+LDF Modes: Finder ~ chain, Compatibility ~ soft
+Found 0 compatible libraries
+Scanning dependencies...
+No dependencies
+Building in release mode
+Compiling .pio/build/genericSTM32F411CE/src/maze_path.o
+Compiling .pio/build/genericSTM32F411CE/src/maze_run.o
+Linking .pio/build/genericSTM32F411CE/firmware.elf
+Checking size .pio/build/genericSTM32F411CE/firmware.elf
+Advanced Memory Usage is available via "PlatformIO Home > Project Inspect"
+RAM:   [=         ]   5.7% (used 7428 bytes from 131072 bytes)
+Flash: [==        ]  19.2% (used 50280 bytes from 262144 bytes)
+========================= [SUCCESS] Took 1.16 seconds =========================
+
+Processing mode_menu_96m (platform: ststm32; board: genericSTM32F411CE; framework: cmsis)
+--------------------------------------------------------------------------------
+Verbose mode can be enabled via `-v, --verbose` option
+CONFIGURATION: https://docs.platformio.org/page/boards/ststm32/genericSTM32F411CE.html
+PLATFORM: ST STM32 (20.1.0) > STM32F411CE (128k RAM. 512k Flash)
+HARDWARE: STM32F411CEU6 100MHz, 128KB RAM, 256KB Flash
+DEBUG: Current (blackmagic) External (blackmagic, jlink, stlink)
+PACKAGES:
+ - framework-cmsis @ 2.50501.200527 (5.5.1)
+ - framework-cmsis-stm32f4 @ 2.6.11
+ - tool-ldscripts-ststm32 @ 0.3.0
+ - toolchain-gccarmnoneeabi @ 1.70201.0 (7.2.1)
+LDF: Library Dependency Finder -> https://bit.ly/configure-pio-ldf
+LDF Modes: Finder ~ chain, Compatibility ~ soft
+Found 0 compatible libraries
+Scanning dependencies...
+No dependencies
+Building in release mode
+Compiling .pio/build/mode_menu_96m/src/maze_path.o
+Compiling .pio/build/mode_menu_96m/src/maze_run.o
+Linking .pio/build/mode_menu_96m/firmware.elf
+Checking size .pio/build/mode_menu_96m/firmware.elf
+Advanced Memory Usage is available via "PlatformIO Home > Project Inspect"
+RAM:   [====      ]  42.6% (used 55856 bytes from 131072 bytes)
+Flash: [=====     ]  53.2% (used 139364 bytes from 262144 bytes)
+Building .pio/build/mode_menu_96m/firmware.bin
+========================= [SUCCESS] Took 1.48 seconds =========================
+
+Environment         Status    Duration
+------------------  --------  ------------
+genericSTM32F411CE  SUCCESS   00:00:01.162
+mode_menu_96m       SUCCESS   00:00:01.484
+========================= 2 succeeded in 00:00:02.646 =========================
+
+$ Maze native regression with GCC AddressSanitizer and UndefinedBehaviorSanitizer
+PASS all eight presets in automatic routes, both directions, map clearance and pivot fallback

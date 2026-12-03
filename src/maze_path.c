@@ -1,0 +1,265 @@
+#include "maze_path.h"
+#include "encoder_onebox_core.h"
+
+#include <math.h>
+
+#define DEG_RAD 0.01745329252f
+#define WALL_HALF_MM 6.0f
+#define PLAN_MARGIN_MM 5.0f
+#define SAMPLE_MM 2.0f
+#define ARC_SAMPLES 184U
+#define MAX_ARCS 3U
+
+static const float vx[8]={0.0f,0.70710678f,1.0f,0.70710678f,0.0f,-0.70710678f,-1.0f,-0.70710678f};
+static const float vy[8]={1.0f,0.70710678f,0.0f,-0.70710678f,-1.0f,-0.70710678f,0.0f,0.70710678f};
+
+typedef struct { float forward, left, angle; } ArcPoint;
+typedef struct { ArcPoint points[ARC_SAMPLES]; float length, speed; uint8_t count; } ArcModel;
+static ArcModel models[TURN_ARC_KIND_COUNT];
+
+typedef struct {
+    float x,y,fx,fy,half_length,half_width,hx,hy;
+} Footprint;
+
+static uint8_t overlaps(const Footprint *p,float x,float y,float hx,float hy){
+    float dx=x-p->x,dy=y-p->y,ax=fabsf(p->fx),ay=fabsf(p->fy);
+    return fabsf(dx)<p->hx+hx && fabsf(dy)<p->hy+hy &&
+           fabsf(dx*p->fx+dy*p->fy)<p->half_length+hx*ax+hy*ay &&
+           fabsf(dx*p->fy-dy*p->fx)<p->half_width+hx*ay+hy*ax;
+}
+
+uint8_t MazePath_ClearPose(const MazeGrid *grid,float x,float y,float heading_deg,float margin_mm){
+    if(!grid || grid->size<2U || grid->size>MAZE_MAX_SIZE || !isfinite(x) ||
+       !isfinite(y) || !isfinite(heading_deg) || !isfinite(margin_mm) || margin_mm<0.0f)return 0U;
+    float fx=sinf(heading_deg*DEG_RAD),fy=cosf(heading_deg*DEG_RAD);
+    float length=52.5f+margin_mm,width=42.5f+margin_mm;
+    Footprint p={x+10.5f*fx,y+10.5f*fy,fx,fy,length,width,
+                 length*fabsf(fx)+width*fabsf(fy),length*fabsf(fy)+width*fabsf(fx)};
+    float pitch=ONEBOX_CELL_MM,half=0.5f*pitch;
+    float edge=half-WALL_HALF_MM;
+    if(p.x-p.hx<-edge || p.y-p.hy<-edge ||
+       p.x+p.hx>(grid->size-1U)*pitch+edge || p.y+p.hy>(grid->size-1U)*pitch+edge)return 0U;
+    int min_x=(int)floorf((p.x-p.hx+half-WALL_HALF_MM)/pitch);
+    int max_x=(int)floorf((p.x+p.hx+half+WALL_HALF_MM)/pitch);
+    int min_y=(int)floorf((p.y-p.hy+half-WALL_HALF_MM)/pitch);
+    int max_y=(int)floorf((p.y+p.hy+half+WALL_HALF_MM)/pitch);
+    if(min_x<0)min_x=0;
+    if(min_y<0)min_y=0;
+    if(max_x>=grid->size)max_x=grid->size-1;
+    if(max_y>=grid->size)max_y=grid->size-1;
+    for(int j=min_y;j<=max_y;j++){
+        for(int i=min_x;i<=max_x;i++){
+            float cx=i*pitch,cy=j*pitch;
+            if(overlaps(&p,cx-half,cy-half,WALL_HALF_MM,WALL_HALF_MM))return 0U;
+            /* Treat unmeasured edges as solid. North/east duplicates are
+             * unnecessary because the persisted map stores reciprocal edges. */
+            uint8_t open=grid->known[j][i]&~grid->walls[j][i];
+            if(!(open&WALL_W) && overlaps(&p,cx-half,cy,WALL_HALF_MM,half))return 0U;
+            if(!(open&WALL_S) && overlaps(&p,cx,cy-half,half,WALL_HALF_MM))return 0U;
+        }
+    }
+    return 1U;
+}
+
+static uint8_t model_arc(uint8_t kind,float speed,ArcModel *model){
+    TurnArc_Config cfg;
+    TurnArc_GetPreset(kind,1,&cfg);
+    if(speed>0.0f)cfg.speed_mm_s=speed;
+    TurnArc_State arc;
+    TurnArc_Start(&arc,&cfg,0.0f);
+    float traveled=0.0f,yaw=0.0f,forward=0.0f,left=0.0f;
+    model->count=0U;
+    model->speed=cfg.speed_mm_s;
+    model->points[model->count++]=(ArcPoint){0.0f,0.0f,0.0f};
+    float next_sample=SAMPLE_MM;
+    const float dt=0.002f;
+    for(unsigned i=0;i<2000U;i++){
+        if(!TurnArc_Step(&arc,&cfg,traveled,yaw,arc.w_target_dps,dt) || arc.timed_out)break;
+        if(arc.done){
+            model->points[model->count++]=(ArcPoint){forward,left,yaw};
+            model->length=traveled;
+            return 1U;
+        }
+        float delta=arc.w_target_dps*dt;
+        float angle=(yaw+0.5f*delta)*DEG_RAD;
+        float ds=cfg.speed_mm_s*dt;
+        forward+=ds*cosf(angle);left+=ds*sinf(angle);
+        yaw+=delta;traveled+=ds;
+        if(traveled>=next_sample){
+            if(model->count>=ARC_SAMPLES-1U)break;
+            model->points[model->count++]=(ArcPoint){forward,left,yaw};
+            next_sample+=SAMPLE_MM;
+        }
+    }
+    model->count=0U;
+    return 0U;
+}
+
+static void arc_point(float x,float y,uint8_t heading,int8_t turn,ArcPoint point,float *out_x,float *out_y){
+    *out_x=x+vx[heading]*point.forward-turn*vy[heading]*point.left;
+    *out_y=y+vy[heading]*point.forward+turn*vx[heading]*point.left;
+}
+
+typedef struct { uint8_t h[MAX_ARCS+1U],kind[MAX_ARCS]; int8_t turn[MAX_ARCS]; uint8_t arcs; } Pattern;
+typedef struct {
+    const MazeGrid *grid;
+    float x,y,goal_x,goal_y,max_distance,speed,best;
+    MazePath *out;
+} Search;
+
+static uint8_t trace(const Search *search,const Pattern *p,const float *straight,MazePath *plan){
+    float x=search->x,y=search->y;
+    plan->count=0U;
+    for(uint8_t i=0;i<=p->arcs;i++){
+        uint8_t h=p->h[i];
+        float nx=x+straight[i]*vx[h],ny=y+straight[i]*vy[h];
+        for(float s=0.0f;s<straight[i];s+=SAMPLE_MM){
+            if(!MazePath_ClearPose(search->grid,x+s*vx[h],y+s*vy[h],h*45.0f,PLAN_MARGIN_MM))return 0U;
+        }
+        if(!MazePath_ClearPose(search->grid,nx,ny,h*45.0f,PLAN_MARGIN_MM))return 0U;
+        float speed=0.0f;
+        if(i<p->arcs)speed=models[p->kind[i]].speed;
+        if(i>0U && models[p->kind[i-1U]].speed>speed)speed=models[p->kind[i-1U]].speed;
+        plan->legs[plan->count++]=(MazePathLeg){nx,ny,straight[i],speed,h,MAZE_PATH_STRAIGHT,0};
+        x=nx;y=ny;
+        if(i==p->arcs)break;
+        const ArcModel *model=&models[p->kind[i]];
+        for(uint8_t j=1U;j<model->count;j++){
+            ArcPoint point=model->points[j];
+            arc_point(x,y,h,p->turn[i],point,&nx,&ny);
+            if(!MazePath_ClearPose(search->grid,nx,ny,h*45.0f-p->turn[i]*point.angle,PLAN_MARGIN_MM))return 0U;
+        }
+        plan->legs[plan->count++]=(MazePathLeg){nx,ny,model->length,model->speed,h,p->kind[i],p->turn[i]};
+        x=nx;y=ny;
+    }
+    return 1U;
+}
+
+static void fit(Search *search,const Pattern *p){
+    float rx=search->goal_x-search->x,ry=search->goal_y-search->y;
+    float arc_distance=0.0f;
+    float min_length[MAX_ARCS+1U];
+    for(uint8_t i=0;i<p->arcs;i++){
+        const ArcModel *model=&models[p->kind[i]];
+        if(!model->count || model->speed>search->speed)return;
+        float x,y;
+        arc_point(0.0f,0.0f,p->h[i],p->turn[i],model->points[model->count-1U],&x,&y);
+        rx-=x;ry-=y;arc_distance+=model->length;
+    }
+    for(uint8_t i=0;i<=p->arcs;i++)min_length[i]=(i==0U || i==p->arcs)?45.0f:12.0f;
+    /* Parallel U-turn lanes leave one free straight distance. The arc model
+     * already matches one cell of lateral displacement. */
+    if(p->arcs==1U){
+        uint8_t h=p->h[0];
+        if(fabsf(rx*vy[h]-ry*vx[h])>0.8f)return;
+        float along=rx*vx[h]+ry*vy[h];
+        for(float lead=45.0f+fmaxf(along,0.0f);lead<=search->max_distance;lead+=22.5f){
+            float lens[2]={lead,lead-along};
+            float cost=arc_distance+lens[0]+lens[1];
+            if(cost>=search->best || cost>search->max_distance)break;
+            MazePath candidate={0};
+            if(trace(search,p,lens,&candidate)){*search->out=candidate;search->best=cost;break;}
+        }
+        return;
+    }
+    /* Solve two independent straight directions exactly. Search the free
+     * lengths more finely when a diagonal-to-diagonal arc sweeps a post. */
+    uint8_t a=0U,b=0U,free_index[2],free_count=0U;
+    float det=0.0f;
+    for(uint8_t i=0U;i<p->arcs;i++)for(uint8_t j=i+1U;j<=p->arcs;j++){
+        float d=vx[p->h[i]]*vy[p->h[j]]-vy[p->h[i]]*vx[p->h[j]];
+        if(fabsf(d)>fabsf(det)){det=d;a=i;b=j;}
+    }
+    if(fabsf(det)<0.5f)return;
+    for(uint8_t i=0;i<=p->arcs;i++)if(i!=a && i!=b)free_index[free_count++]=i;
+    uint8_t ha=p->h[a],hb=p->h[b];
+    unsigned samples=p->arcs==3U?24U:8U;
+    float spacing=p->arcs==3U?15.0f:45.0f;
+    for(unsigned i=0;i<=samples;i++)for(unsigned j=0;j<=(free_count==2U?samples:0U);j++){
+        uint8_t u=free_index[0];
+        float lens[MAX_ARCS+1U]={0.0f};
+        lens[u]=min_length[u]+i*spacing;
+        float x=rx-lens[u]*vx[p->h[u]],y=ry-lens[u]*vy[p->h[u]];
+        if(free_count==2U){
+            uint8_t v=free_index[1];
+            lens[v]=min_length[v]+j*spacing;
+            x-=lens[v]*vx[p->h[v]];y-=lens[v]*vy[p->h[v]];
+        }
+        lens[a]=(x*vy[hb]-y*vx[hb])/det;
+        lens[b]=(vx[ha]*y-vy[ha]*x)/det;
+        if(lens[a]<min_length[a] || lens[b]<min_length[b])continue;
+        float cost=arc_distance;
+        for(uint8_t n=0;n<=p->arcs;n++)cost+=lens[n];
+        if(cost>=search->best || cost>search->max_distance)continue;
+        MazePath candidate={0};
+        if(trace(search,p,lens,&candidate)){*search->out=candidate;search->best=cost;}
+    }
+}
+
+static void route_patterns(Search *search,uint8_t from,uint8_t to){
+    if(((to+8U-from)&7U)==4U){
+        for(int8_t sign=-1;sign<=1;sign+=2){
+            Pattern p={{from,to},{TURN_ARC_SS180},{sign},1U};
+            fit(search,&p);
+        }
+    }
+    for(uint8_t d=1U;d<8U;d+=2U){
+        uint8_t entry=(uint8_t)((d+8U-from)&7U);
+        for(uint8_t e=1U;e<8U;e+=2U){
+            uint8_t delta=(uint8_t)((e+8U-d)&7U);
+            if(delta==4U)continue;
+            uint8_t exit=(uint8_t)((to+8U-e)&7U);
+            Pattern p={
+                {from,d,e,to},
+                {entry==1U||entry==7U?TURN_ARC_SD45:TURN_ARC_SD135,
+                 TURN_ARC_DD90, exit==1U||exit==7U?TURN_ARC_DS45:TURN_ARC_DS135},
+                {entry<4U?-1:1,delta<4U?-1:1,exit<4U?-1:1},
+                3U
+            };
+            if(!delta){
+                p.h[2]=to;p.kind[1]=p.kind[2];p.turn[1]=p.turn[2];p.arcs=2U;
+            }
+            fit(search,&p);
+        }
+    }
+}
+
+uint8_t MazePath_Plan(const MazeGrid *grid,uint8_t x,uint8_t y,uint8_t dir,
+                      const uint8_t *route,uint8_t cells,float speed_limit,MazePath *out){
+    if(!out)return 0U;
+    out->count=0U;
+    if(!grid || !route || cells<2U || cells>MAZE_PATH_MAX_CELLS || dir>3U ||
+       route[0]!=dir || !isfinite(speed_limit) || speed_limit<200.0f)return 0U;
+    uint8_t corners=0U;
+    for(uint8_t i=1U;i<cells;i++)corners+=route[i]!=route[i-1U];
+    if(corners<2U)return 0U;
+    if(!models[TURN_ARC_DD90].count){
+        for(uint8_t k=TURN_ARC_SS180;k<TURN_ARC_KIND_COUNT;k++)(void)model_arc(k,0.0f,&models[k]);
+        ArcModel *u=&models[TURN_ARC_SS180];
+        if(u->count){
+            float lane_speed=u->speed*ONEBOX_CELL_MM/u->points[u->count-1U].left;
+            if(!model_arc(TURN_ARC_SS180,lane_speed,u) ||
+               fabsf(u->points[u->count-1U].left-ONEBOX_CELL_MM)>0.8f)u->count=0U;
+        }
+    }
+    Search search={grid,x*ONEBOX_CELL_MM,y*ONEBOX_CELL_MM,0.0f,0.0f,0.0f,speed_limit,0.0f,out};
+    uint8_t changes=0U;
+    for(uint8_t i=0U;i<cells;i++){
+        uint8_t d=route[i];
+        if(!Maze_CanMove(grid,x,y,d,MAZE_FLOOD_VERIFIED))break;
+        x=(uint8_t)(x+(int)vx[2U*d]);y=(uint8_t)(y+(int)vy[2U*d]);
+        changes+=(i>0U && route[i-1U]!=d);
+        if(changes<2U)continue;
+        MazePath candidate={0};
+        search.goal_x=x*ONEBOX_CELL_MM;search.goal_y=y*ONEBOX_CELL_MM;
+        search.max_distance=(i+1U)*ONEBOX_CELL_MM+25.0f;
+        search.best=search.max_distance+1.0f;
+        search.out=&candidate;
+        route_patterns(&search,dir*2U,d*2U);
+        if(candidate.count){
+            candidate.x=x;candidate.y=y;candidate.dir=d;candidate.cells=i+1U;
+            *out=candidate;
+        }
+    }
+    return out->count!=0U;
+}

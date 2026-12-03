@@ -4,10 +4,15 @@
 
 **Nguyên tắc:** trạng thái *đã bàn giao* chỉ áp dụng trong phạm vi đã kiểm tra; CI PASS không thay thế phép đo trên MCU và encoder có xung không chứng minh đã đo được điện áp/dòng điện. Khi có kết quả mới, cập nhật hồ sơ này và giữ nguyên các log gốc.
 
+## Solve Maze — Tích hợp đủ tám preset vào tuyến tự động (03/12/2026)
+
+- Run Slow và Run Faster dùng quỹ đạo tám hướng cho các đoạn liên tiếp đủ khoảng hở trên map. Cua 90° đơn dùng `SS90E` ở Mode 2 và `SS90F` ở Mode 3. Bộ lập quỹ đạo có thể ghép `SD45`, `SD135`, `DD90`, `DS45` và `DS135`. `SS180` chuyển sang làn liền kề với tốc độ tham chiếu tính theo mô hình để khớp khoảng cách tim làn 180 mm. Cạnh chưa đo được coi là tường.
+- Native mô phỏng đủ tám preset và hai chiều, có map thực thi qua cả Flood-Fill và Dijkstra, kiểm tra tường/trụ, dừng PA0 và cập nhật pose ở ô cuối. 13 script hồi quy, ASan/UBSan và hai profile PlatformIO PASS. Chưa nạp STM32, đo quỹ đạo trên sa bàn hoặc đo thời gian thực thi TIM11. [Log xác minh](results/maze_all_presets_20261203/verification.txt) · [Hướng dẫn](docs/mode_menu/README.md#quỹ-đạo-nhiều-cung-trong-mode-2-và-mode-3).
+
 ## Solve Maze — SS90F cho Run Faster (03/12/2026)
 
 - Mode 3 dùng preset `SS90F` (230 mm/s) cho rẽ 90° có mốc L0/R0. Firmware giảm tốc theo tốc độ vào cung mới và ghi tên preset ở đầu và cuối cung. Mode 2 dùng `SS90E` (180 mm/s). Native kiểm tra cả hai chiều và pivot dự phòng dưới ngưỡng Fast PPS. Hai profile firmware build PASS. Chưa chạy bản tích hợp trên STM32. [Log xác minh](results/maze_ss90f_20261203/verification.txt).
-- `SS180`, `SD45`, `DS45`, `SD135`, `DS135` và `DD90` chưa tham gia tuyến tự động. Pose mê cung hiện dùng bốn hướng giữa tâm ô. Mode 7 dùng mốc vào cung theo đường thử đo riêng cho các preset này. Mô phỏng động học preset `SS180` cho độ dịch ngang khoảng 146 mm, thấp hơn 34 mm so với khoảng cách hai tim làn 180 mm. Cần xác định quỹ đạo nối làn và mốc vào/ra cho các đoạn chéo trên lưới. [Thiết lập đường thử Mode 7](docs/mode_menu/README.md#mode-7--motion-turn-theo-cạnh-tường-hoặc-trụ).
+- Trước khi bổ sung quỹ đạo tám hướng, sáu preset còn lại chạy trong Mode 7 với mốc vào cung đo riêng. Mô phỏng preset `SS180` ở tốc độ gốc cho độ dịch ngang khoảng 146 mm so với khoảng cách hai tim làn 180 mm. [Thiết lập đường thử Mode 7](docs/mode_menu/README.md#mode-7--motion-turn-theo-cạnh-tường-hoặc-trụ).
 
 ## Solve Maze — Run Faster trên map đã xác minh (03/12/2026)
 

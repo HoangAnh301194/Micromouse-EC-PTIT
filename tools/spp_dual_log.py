@@ -199,7 +199,7 @@ def sensor_test_csv(line, host_time=None):
         if not all(_DECIMAL.fullmatch(fields.get(k, "")) for k in MAZE_KEYS):
             return None
         d = {k: int(fields[k]) for k in MAZE_KEYS}
-        if (d["mode"] not in (2, 3, 4, 5) or not 0 <= d["st"] <= 13
+        if (d["mode"] not in (2, 3, 4, 5) or not 0 <= d["st"] <= 15
                 or not 0 <= d["x"] < 16 or not 0 <= d["y"] < 16 or not 0 <= d["dir"] < 4
                 or any(not 0 <= d[k] <= 4095 for k in ("l0","r0","l90","r90"))
                 or any(d[k] not in (0,1) for k in ("wl","wr","wf"))

@@ -22,17 +22,18 @@ HARNESS = r"""
 
 static int32_t count_l, count_r;
 static float speed_l, speed_r, imu_yaw, imu_gz;
+static float ref_left, ref_right;
 static uint8_t locked, key;
 static IR_WallSnapshot sensors;
 static MPU6050_Handle_t mpu;
 
 uint32_t Board_GetClockFault(void) { return 0U; }
 uint8_t Board_ButtonPressed(void) { return key; }
-void Motor_LockOutputs(void) { locked = 1U; }
+void Motor_LockOutputs(void) { locked = 1U; ref_left=ref_right=0.0f; }
 uint8_t Motor_OutputsLocked(void) { return locked; }
 uint8_t Motor_OneBoxUnlockOutputs(void) { locked = 0U; return 1U; }
 uint8_t Control_IsRunning(void) { return 1U; }
-void Motor_Brake(void) {}
+void Motor_Brake(void) { ref_left=ref_right=0.0f; }
 void Motor_SetPairPermille(int16_t left, int16_t right) { (void)left; (void)right; }
 void Motor_GetAppliedPairPermille(int16_t *left, int16_t *right) { *left = *right = 0; }
 int32_t Encoder_GetLeftCount(void) { return count_l; }
@@ -49,6 +50,12 @@ void DriveBase_StepFrontAlign(DriveWheel_Pair *pair, float l, float r, float pwm
     (void)pair; (void)l; (void)r; (void)pwm;
 }
 void DriveBase_ResetWheels(DriveWheel_Pair *pair) { DriveWheel_Reset(pair); }
+void __wrap_DriveWheel_StepSigned(DriveWheel_Pair *pair, const DriveWheel_Config *cfg,
+                                float left, float right, float measured_l, float measured_r,
+                                int16_t *pwm_l, int16_t *pwm_r) {
+    (void)pair; (void)cfg; (void)measured_l; (void)measured_r;
+    ref_left=left; ref_right=right; *pwm_l=*pwm_r=250;
+}
 
 static void setup(uint8_t turn) {
     uint8_t gx = turn == 1U ? 3U : 1U;
@@ -164,12 +171,111 @@ static void fast_corridor(void) {
     assert(phase==COMPLETE && !grid.visited[3][0]);
 }
 
+static void open_course(void) {
+    setup(1U);
+    assert(Maze_Init(&grid,16U,15U,15U,15U,15U,0U));
+    for(uint8_t y=0U;y<16U;y++)for(uint8_t x=0U;x<16U;x++){
+        if(x<15U)assert(Maze_SetEdge(&grid,x,y,1U,0U));
+        if(y<15U)assert(Maze_SetEdge(&grid,x,y,0U,0U));
+    }
+    px=py=7U;
+    mode=3U;
+    dw_cfg.speed_pps=7000U;
+    phase=PREMOVE;
+    locked=1U;
+    speed_l=speed_r=ref_left=ref_right=0.0f;
+}
+
+static unsigned run_planned_course(void) {
+    assert(phase==SMOOTH_PATH && !locked);
+    unsigned presets=0U;
+    for(uint8_t i=0U;i<path.count;i++){
+        uint8_t kind=path.legs[i].kind;
+        if(kind!=MAZE_PATH_STRAIGHT)presets|=1U<<kind;
+    }
+    float left=0.0f,right=0.0f;
+    for(unsigned tick=0U;tick<15000U && MazeRun_Busy() && phase!=FAILED;tick++){
+        speed_l=ref_left;speed_r=ref_right;
+        left+=speed_l*TURN_ARC_DT_S;right+=speed_r*TURN_ARC_DT_S;
+        count_l=lroundf(left);count_r=lroundf(right);
+        imu_gz=(speed_r-speed_l)/(TURN_ARC_COUNTS_PER_MM*TURN_ARC_WHEEL_BASE_MM*PATH_RAD);
+        imu_yaw=DriveHeading_WrapDeg(imu_yaw+imu_gz*TURN_ARC_DT_S);
+        ++sensors.scan_count;
+        MazeRun_Tick();
+        if(phase==PATH_ARRIVED)break;
+    }
+    if(phase!=PATH_ARRIVED)fprintf(stderr,"path failed phase=%u leg=%u reason=%s\n",phase,path_leg,failure?failure:"none");
+    assert(phase==PATH_ARRIVED && locked && steps==0U);
+    report_path();
+    finish_path(0U);
+    assert(phase==OBSERVE && px==path.x && py==path.y && dir==path.dir && steps==path.cells);
+    assert(!grid.visited[py][px]);
+    return presets;
+}
+
+static unsigned exercise_smooth_course(const uint8_t *route, uint8_t mirror) {
+    open_course();
+    fast_count=6U;
+    for(uint8_t i=0U;i<fast_count;i++)fast_route[i]=mirror?(4U-route[i])&3U:route[i];
+    assert(try_smooth_path());
+    return run_planned_course();
+}
+
+static void solved_course(uint8_t run_mode) {
+    const char *rows[]={"D44447C6","D3800682","C43A8102","ABE81792",
+                        "842BED53","92BC3FD6","C0684552","B9139553"};
+    open_course();
+    assert(Maze_Init(&grid,8U,7U,7U,7U,7U,0U));
+    for(uint8_t y=0U;y<8U;y++)for(uint8_t x=0U;x<8U;x++){
+        const char *hex="0123456789ABCDEF";
+        uint8_t walls=(uint8_t)(strchr(hex,rows[y][x])-hex);
+        if(x<7U)assert(Maze_SetEdge(&grid,x,y,1U,!!(walls&WALL_E)));
+        if(y<7U)assert(Maze_SetEdge(&grid,x,y,0U,!!(walls&WALL_N)));
+    }
+    mode=run_mode;
+    px=py=0U;dir=1U;imu_yaw=grid_yaw(dir);
+    if(mode==3U)assert(plan_fast() && fast_route[0]==dir);
+    else assert(Maze_FloodFill(&grid,MAZE_FLOOD_OPTIMISTIC,0U));
+    assert(try_smooth_path());
+    assert(run_planned_course()&(1U<<TURN_ARC_DD90));
+}
+
+static void advanced_turns(void) {
+    const uint8_t routes[][6]={
+        {0U,0U,0U,0U,1U,0U}, {0U,0U,0U,0U,1U,2U}, {0U,0U,0U,1U,0U,3U},
+        {0U,0U,1U,0U,3U,2U}, {0U,1U,1U,2U,2U,2U}
+    };
+    for(uint8_t mirror=0U;mirror<2U;mirror++){
+        unsigned presets=0U;
+        for(unsigned i=0U;i<sizeof routes/sizeof routes[0];i++)
+            presets|=exercise_smooth_course(routes[i],mirror);
+        assert(presets==(((1U<<TURN_ARC_KIND_COUNT)-1U)&~3U));
+    }
+    open_course();
+    assert(!MazePath_ClearPose(&grid,7.5f*ONEBOX_CELL_MM,7.5f*ONEBOX_CELL_MM,45.0f,0.0f));
+    assert(MazePath_ClearPose(&grid,7.5f*ONEBOX_CELL_MM,7.0f*ONEBOX_CELL_MM,90.0f,0.0f));
+    assert(Maze_SetEdge(&grid,7U,7U,1U,1U));
+    assert(!MazePath_ClearPose(&grid,7.5f*ONEBOX_CELL_MM,7.0f*ONEBOX_CELL_MM,90.0f,0.0f));
+    assert(Maze_Init(&grid,16U,15U,15U,15U,15U,0U));
+    assert(!MazePath_ClearPose(&grid,7.5f*ONEBOX_CELL_MM,7.0f*ONEBOX_CELL_MM,90.0f,0.0f));
+    assert(!MazePath_Plan(&grid,7U,7U,0U,routes[0],6U,340.0f,&path));
+    solved_course(2U);
+    solved_course(3U);
+    open_course();
+    fast_count=6U;
+    memcpy(fast_route,routes[3],fast_count);
+    assert(try_smooth_path() && phase==SMOOTH_PATH);
+    key=1U;MazeRun_Tick();
+    assert(phase==FAILED && locked && px==7U && py==7U && steps==0U);
+}
+
 int main(void) {
     complete_turn(1U,2U);
     complete_turn(3U,2U);
     complete_turn(1U,3U);
     complete_turn(3U,3U);
     fast_corridor();
+    advanced_turns();
 
     setup(1U); set_fast_course(1U);
     assert(prepare_straight() && arc_armed);
@@ -208,7 +314,7 @@ int main(void) {
 
 def main():
     sources = (
-        "maze_core", "turn_arc_core", "turn_arc_approach", "longitudinal_cal_core",
+        "maze_core", "maze_path", "turn_arc_core", "turn_arc_approach", "longitudinal_cal_core",
         "double_wall_core", "front_align_core", "drive_base_core", "encoder_onebox_core",
     )
     with tempfile.TemporaryDirectory() as temp:
@@ -223,10 +329,10 @@ def main():
             "-ffunction-sections", "-fdata-sections", "-DMODE_MENU_ONLY",
             "-I", str(work), "-I", str(ROOT / "include"), "-I", str(ROOT / "src"),
             str(harness), *(str(ROOT / "src" / f"{name}.c") for name in sources),
-            "-Wl,--gc-sections", "-lm", "-o", str(binary),
+            "-Wl,--gc-sections", "-Wl,--wrap=DriveWheel_StepSigned", "-lm", "-o", str(binary),
         ], check=True)
         subprocess.run([str(binary)], check=True)
-    print("PASS Run Slow and Run Faster arcs, verified route, corridor, pivot fallback and PA0 stop")
+    print("PASS all eight presets in automatic routes, both directions, map clearance and pivot fallback")
 
 
 if __name__ == "__main__":
