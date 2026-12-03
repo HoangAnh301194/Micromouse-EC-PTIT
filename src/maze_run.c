@@ -40,9 +40,11 @@
 #define MAZE_ARC_SPEED_MM_S 335.0f
 #define MAZE_ARC_MAX_W_DPS 280.0f
 #define MAZE_ARC_ALPHA_DPS2 6000.0f
-#define MAZE_ARC_ENTRY_MM 6.5f
-#define MAZE_ARC_EXIT_MM 3.0f
-#define MAZE_ARC_ANGLE_KP 18.0f
+#define MAZE_ARC_ENTRY_MM 3.5f
+#define MAZE_ARC_EXIT_MM 7.0f
+#define MAZE_ARC_ANGLE_KP 13.5f
+#define MAZE_ARC_GYRO_RATE_KP 0.55f
+#define IR_WALL_CENTER_DIST_MM 42.0f
 #define PATH_ACCEL_MM_S2 1300.0f
 #define PATH_RAD 0.01745329252f
 enum { IDLE, COUNTDOWN, OBSERVE, STRAIGHT, PIVOT, ALIGN, BRAKE,
@@ -132,7 +134,7 @@ static volatile uint8_t arc_armed, arc_started_pending, arc_pose_pending;
 static uint8_t arc_dir, arc_front_near;
 static uint32_t arc_scan;
 static int32_t arc_origin_counts;
-static float arc_start_mm, arc_last_mm, arc_forward_mm, arc_outgoing_mm;
+static float arc_start_mm, arc_last_mm, arc_forward_mm, arc_outgoing_mm, arc_entry_lat_mm;
 static MazePath path;
 static TurnArc_Config path_cfg;
 static TurnArc_State path_arc;
@@ -326,7 +328,7 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
     uint32_t p=irq_lock();
     run_mpu=mpu; mode=sm; returning=seen_goal=finish_after_turn=0U;px=py=dir=0U;steps=0U;
     endpoint_align_req=full_map_done=0U;side_align_dir=side_align_final=0xFFU;
-    arc_armed=arc_started_pending=arc_pose_pending=0U;
+    arc_armed=arc_started_pending=arc_pose_pending=0U;arc_entry_lat_mm=0.0f;
     if(sm==2U)memset(grid.visited,0,sizeof grid.visited);
     fast_terminal_pps=fminf(MAZE_ARC_SPEED_MM_S,(float)fast_pps/TURN_ARC_COUNTS_PER_MM)*TURN_ARC_COUNTS_PER_MM;
     dw_cfg=DW_Default;dw_cfg.speed_pps=sm==3U?fast_pps:explore_pps;
@@ -493,14 +495,19 @@ static void step_arc(int32_t l,int32_t r){
     if(arc.done){
         uint8_t pose_ok=!(fabsf(DriveHeading_WrapDeg(grid_yaw(arc_dir)-yaw))>5.0f ||
                           fabsf(arc_forward_mm-ONEBOX_CELL_MM)>center_tol || arc_outgoing_mm<=0.0f);
-        evq_push(EV_ARC_EXIT,pose_ok,0U,arc_dir,0U,
-                 (int32_t)lroundf(arc_forward_mm*10.0f),(int32_t)lroundf(arc_outgoing_mm*10.0f),
+        int32_t lat10=(int32_t)lroundf(arc_entry_lat_mm*10.0f);
+        if(lat10<-120L)lat10=-120L;
+        else if(lat10>120L)lat10=120L;
+        float eff_out_mm=clampf(arc_outgoing_mm+(float)arc_cfg.dir*arc_entry_lat_mm,5.0f,86.0f);
+        evq_push(EV_ARC_EXIT,pose_ok,(uint8_t)(int8_t)lat10,arc_dir,0U,
+                 (int32_t)lroundf(arc_forward_mm*10.0f),(int32_t)lroundf(eff_out_mm*10.0f),
                  (int32_t)lroundf(DriveHeading_WrapDeg(grid_yaw(arc_dir)-yaw)*10.0f),
                  (int32_t)lroundf(gz*10.0f));
         if(!pose_ok){
             fail("ARC_EXIT_POSE");return;
         }
-        reset_leg(l,r,(int32_t)lroundf(arc_outgoing_mm/MOTION_MM_PER_COUNT));
+        reset_leg(l,r,(int32_t)lroundf(eff_out_mm/MOTION_MM_PER_COUNT));
+        arc_entry_lat_mm=0.0f;
         target_yaw=grid_yaw(arc_dir);
         phase_ms=millis();
         arc_pose_pending=1U;
@@ -697,6 +704,24 @@ void MazeRun_Tick(void){
     side_l=DriveWall_PresenceStep(side_l,ir.ema10_adc[IR_WALL_L0],ir_cal.wall_on_l0,ir_cal.wall_off_l0,&deb_l,5U);
     side_r=DriveWall_PresenceStep(side_r,ir.ema10_adc[IR_WALL_R0],ir_cal.wall_on_r0,ir_cal.wall_off_r0,&deb_r,5U);
     uint8_t mask=(uint8_t)(side_l|(side_r<<1));
+    if(arc_armed && mask && fabsf(e)<6.0f && arc_approach.open_samples==0U &&
+       (avg-arc_origin_counts)<(int32_t)lroundf(86.0f/MOTION_MM_PER_COUNT)){
+        float lat_sum=0.0f;uint8_t lat_n=0U;
+        if(side_l && center_l>ir_cal.open_l0+20U && ir.ema10_adc[IR_WALL_L0]>=ir_cal.wall_on_l0 &&
+           ir.ema10_adc[IR_WALL_L0]>ir_cal.open_l0+20U && ir.ema10_adc[IR_WALL_L0]<3950U){
+            float d_l=IR_WALL_CENTER_DIST_MM*sqrtf((float)(center_l-ir_cal.open_l0)/(float)(ir.ema10_adc[IR_WALL_L0]-ir_cal.open_l0));
+            lat_sum+=IR_WALL_CENTER_DIST_MM-d_l;lat_n++;
+        }
+        if(side_r && center_r>ir_cal.open_r0+20U && ir.ema10_adc[IR_WALL_R0]>=ir_cal.wall_on_r0 &&
+           ir.ema10_adc[IR_WALL_R0]>ir_cal.open_r0+20U && ir.ema10_adc[IR_WALL_R0]<3950U){
+            float d_r=IR_WALL_CENTER_DIST_MM*sqrtf((float)(center_r-ir_cal.open_r0)/(float)(ir.ema10_adc[IR_WALL_R0]-ir_cal.open_r0));
+            lat_sum+=d_r-IR_WALL_CENTER_DIST_MM;lat_n++;
+        }
+        if(lat_n){
+            float lat_meas=clampf(lat_sum/(float)lat_n,-12.0f,12.0f);
+            arc_entry_lat_mm=clampf(arc_entry_lat_mm+0.25f*(lat_meas-arc_entry_lat_mm),-12.0f,12.0f);
+        }
+    }
     if(ticks==1U || ticks%2U==0U){
         LC_Input in={0};LC_StepResult out;
         in.s_left=ir.raw_adc[IR_WALL_L0];in.s_right=ir.raw_adc[IR_WALL_R0];
@@ -894,9 +919,10 @@ static void arm_arc(void){
         cfg.speed_mm_s=MAZE_ARC_SPEED_MM_S;
         cfg.max_w_dps=MAZE_ARC_MAX_W_DPS;
         cfg.alpha_dps2=MAZE_ARC_ALPHA_DPS2;
-        cfg.entry_mm=(straight_offset_counts>0L && !seg_cells_done)?5.0f:MAZE_ARC_ENTRY_MM;
+        cfg.entry_mm=(straight_offset_counts>0L && !seg_cells_done)?2.5f:MAZE_ARC_ENTRY_MM;
         cfg.exit_mm=MAZE_ARC_EXIT_MM;
         cfg.angle_kp=MAZE_ARC_ANGLE_KP;
+        cfg.gyro_rate_kp=MAZE_ARC_GYRO_RATE_KP;
     }else{
         float ratio=mode_mm_s/cfg.speed_mm_s;
         float max_w=fminf(600.0f,cfg.max_w_dps*ratio);
@@ -920,6 +946,7 @@ static void arm_arc(void){
             arc_origin_counts=seg_last_center_counts;
             arc_scan=0U;
             arc_defer_logged=0U;
+            arc_entry_lat_mm=0.0f;
             arc_armed=1U;
             armed=1U;
         }else{
@@ -1187,8 +1214,8 @@ static void drain_events(void){
                 (unsigned long)e.ms,e.x,e.y,e.dir,e.a,rs,e.c,e.d,(long)e.i1,(long)e.i2,(long)e.i3,(long)e.i4);
         }else if(e.type==EV_ARC_EXIT){
             n=snprintf(line,sizeof line,
-                "MAZE,ARC_EXIT,ms=%lu,x=%u,y=%u,dir=%u,ok=%u,tdir=%u,fwd10=%ld,out10=%ld,yaw_err10=%ld,gz10=%ld\r\n",
-                (unsigned long)e.ms,e.x,e.y,e.dir,e.a,e.c,(long)e.i1,(long)e.i2,(long)e.i3,(long)e.i4);
+                "MAZE,ARC_EXIT,ms=%lu,x=%u,y=%u,dir=%u,ok=%u,tdir=%u,fwd10=%ld,out10=%ld,yaw_err10=%ld,gz10=%ld,lat10=%d\r\n",
+                (unsigned long)e.ms,e.x,e.y,e.dir,e.a,e.c,(long)e.i1,(long)e.i2,(long)e.i3,(long)e.i4,(int)(int8_t)e.b);
         }else if(e.type==EV_STEER_SW){
             n=snprintf(line,sizeof line,
                 "MAZE,STEER_SWITCH,ms=%lu,x=%u,y=%u,dir=%u,mask=%u,prev=%u,fusion=%u,armed=%u,u10=%ld,yaw_err10=%ld\r\n",
