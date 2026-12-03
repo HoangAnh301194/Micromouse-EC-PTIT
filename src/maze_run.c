@@ -673,7 +673,7 @@ static void step_smooth_path(void){
             if(last){phase_ms=millis();brake(PATH_ARRIVED);return;}
             float speed=0.5f*(speed_l+speed_r)*MOTION_MM_PER_COUNT;
             if(speed<0.75f*end_speed || speed>1.25f*end_speed ||
-               fabsf(cross)>7.0f || fabsf(heading_error)>5.0f || fabsf(gz)>30.0f){
+               fabsf(cross)>12.0f || fabsf(heading_error)>5.0f || fabsf(gz)>30.0f){
                 fail("PATH_ARC_ENTRY");return;
             }
             path_next_leg();
@@ -687,7 +687,7 @@ static void step_smooth_path(void){
         path_ref_speed+=clampf(target-path_ref_speed,-change,change);
         float base=path_ref_speed*TURN_ARC_COUNTS_PER_MM;
         float ir_bias=0.0f,cross_gain=0.4f;
-        if((leg->heading&1U)!=0U){
+        if((leg->heading&1U)!=0U && remaining>90.0f){
             cross_gain=0.15f;
             uint16_t l0=ir.ema10_adc[IR_WALL_L0],r0=ir.ema10_adc[IR_WALL_R0];
             uint16_t l45=ir.ema10_adc[IR_WALL_L45],r45=ir.ema10_adc[IR_WALL_R45];
