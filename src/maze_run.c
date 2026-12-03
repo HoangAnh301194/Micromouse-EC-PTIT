@@ -400,9 +400,11 @@ static int32_t straight_position(void){
 }
 static uint8_t try_start_arc(int32_t avg,float heading_error,uint16_t fl,uint16_t fr){
     float dist_mm=(float)(avg-arc_origin_counts)*MOTION_MM_PER_COUNT;
-    if(dist_mm>ARC_APPROACH_LIMIT_MM || seg_decided){
+    uint8_t leg0_start=(uint8_t)(steps==0U && !returning);
+    float approach_limit_mm=leg0_start?155.0f:ARC_APPROACH_LIMIT_MM;
+    if(dist_mm>approach_limit_mm || seg_decided){
         arc_armed=0U;arc_aborted=1U;
-        evq_push(EV_ARC_DEC,0U,dist_mm>ARC_APPROACH_LIMIT_MM?1U:2U,0U,0U,
+        evq_push(EV_ARC_DEC,0U,dist_mm>approach_limit_mm?1U:2U,0U,0U,
                  (int32_t)lroundf(dist_mm*10.0f),0L,(int32_t)lroundf(gz*10.0f),(int32_t)lroundf(heading_error*10.0f));
         trace_dump_pending=1U;
         return 0U;
@@ -413,15 +415,23 @@ static uint8_t try_start_arc(int32_t avg,float heading_error,uint16_t fl,uint16_
     TAA_Input in={dist_mm,speed,-heading_error,ir.raw_adc[IR_WALL_L0],ir.raw_adc[IR_WALL_R0]};
     TAA_Status status=TAA_Step(&arc_approach,&in,fresh);
     if(mode==3U || returning){
-        if(status!=TAA_START_ARC && dist_mm<93.1f)return 0U;
-        if(status==TAA_START_ARC && dist_mm<88.0f)return 0U;
+        uint16_t turn_adc=(arc_cfg.dir>0)?ir.raw_adc[IR_WALL_L0]:ir.raw_adc[IR_WALL_R0];
+        uint16_t turn_fall=(arc_cfg.dir>0)?arc_approach.lc_cfg.left.t_fall:arc_approach.lc_cfg.right.t_fall;
+        /* When starting back near the (0,0) bottom wall, follow the walls until edge detection
+         * instead of triggering a blind encoder turn inside the corridor at 93.1 mm. */
+        uint8_t wait_leg0=(uint8_t)(leg0_start && (arc_approach.event!=LC_EDGE_NONE || turn_adc>=turn_fall));
+        float wait_mm=wait_leg0?150.0f:93.1f;
+        float min_start_mm=(leg0_start && arc_approach.event!=LC_EDGE_NONE)?fmaxf(88.0f,arc_approach.trigger_mm-5.0f):88.0f;
+        if(status!=TAA_START_ARC && dist_mm<wait_mm)return 0U;
+        if(status==TAA_START_ARC && dist_mm<min_start_mm)return 0U;
         uint8_t reason=0U;
         if(speed<0.70f*arc_cfg.speed_mm_s)reason=4U;
         else if(speed>1.30f*arc_cfg.speed_mm_s)reason=5U;
         else if(fabsf(gz)>50.0f)reason=6U;
         else if(fabsf(heading_error)>8.0f)reason=7U;
         else if(fl>=fa_ref.l90 && fr>=fa_ref.r90)reason=8U;
-        if(reason==5U && status==TAA_START_ARC && dist_mm<93.1f){
+        float defer_mm=wait_leg0?fmaxf(93.1f,arc_approach.trigger_mm):93.1f;
+        if(reason==5U && status==TAA_START_ARC && dist_mm<defer_mm){
             if(!arc_defer_logged){
                 arc_defer_logged=1U;
                 evq_push(EV_ARC_DEC,0U,10U,(uint8_t)status,(uint8_t)arc_approach.event,
@@ -437,8 +447,10 @@ static uint8_t try_start_arc(int32_t avg,float heading_error,uint16_t fl,uint16_
         if(reason!=0U){
             arc_aborted=1U;trace_dump_pending=1U;return 0U;
         }
+        float leg0_shift_mm=(leg0_start && arc_approach.event!=LC_EDGE_NONE)?clampf(arc_approach.trigger_mm-93.1f,0.0f,55.0f):0.0f;
+        arc_origin_counts+=(int32_t)lroundf(leg0_shift_mm/MOTION_MM_PER_COUNT);
         TurnArc_Start(&arc,&arc_cfg,target_yaw);
-        arc_start_mm=arc_last_mm=arc_forward_mm=dist_mm;
+        arc_start_mm=arc_last_mm=arc_forward_mm=dist_mm-leg0_shift_mm;
         arc_outgoing_mm=0.0f;arc_front_near=0U;
         stall_l=stall_r=0U;
         arc_started_pending=1U;
@@ -458,8 +470,10 @@ static uint8_t try_start_arc(int32_t avg,float heading_error,uint16_t fl,uint16_
              (int32_t)lroundf(dist_mm*10.0f),(int32_t)lroundf(speed*10.0f),
              (int32_t)lroundf(gz*10.0f),(int32_t)lroundf(heading_error*10.0f));
     if(reason!=0U){arc_aborted=1U;trace_dump_pending=1U;return 0U;}
+    float leg0_shift_mm=(leg0_start && arc_approach.event!=LC_EDGE_NONE)?clampf(arc_approach.trigger_mm-93.1f,0.0f,55.0f):0.0f;
+    arc_origin_counts+=(int32_t)lroundf(leg0_shift_mm/MOTION_MM_PER_COUNT);
     TurnArc_Start(&arc,&arc_cfg,target_yaw);
-    arc_start_mm=arc_last_mm=arc_forward_mm=dist_mm;
+    arc_start_mm=arc_last_mm=arc_forward_mm=dist_mm-leg0_shift_mm;
     arc_outgoing_mm=0.0f;arc_front_near=0U;
     stall_l=stall_r=0U;
     arc_started_pending=1U;
@@ -742,8 +756,9 @@ void MazeRun_Tick(void){
         target_counts=mode==3U?(int32_t)fast_leg_cells*ONEBOX_TARGET_L-corr_counts:
                                seg_cell_end_counts+(seg_continue?ONEBOX_TARGET_L:0L);
     }
+    float turn_wall_hold_mm=(steps==0U && !returning && mask==3U)?100.0f:45.0f;
     uint8_t near_turn=(uint8_t)(arc_armed &&
-        ((avg-arc_origin_counts)>=(int32_t)lroundf(45.0f/MOTION_MM_PER_COUNT) ||
+        ((avg-arc_origin_counts)>=(int32_t)lroundf(turn_wall_hold_mm/MOTION_MM_PER_COUNT) ||
          arc_approach.open_samples>0U ||
          arc_approach.event!=LC_EDGE_NONE));
     uint8_t use_fusion=(uint8_t)(mask && !near_turn);
@@ -953,6 +968,7 @@ static void arm_arc(void){
     if(phase==STRAIGHT && !seg_decided && seg_cells_done==seg_reported_cells){
         if(mode==3U && seg_reported_cells+1U>=fast_leg_cells)fast_arc_checked=1U;
         if(off<=ONEBOX_TARGET_L/2L && TAA_Start(&arc_approach,&approach)){
+            if(steps==0U && !returning)arc_approach.lc_cfg.w_gate_mm=60.0f;
             arc_cfg=cfg;
             arc_dir=heading;
             arc_origin_counts=seg_last_center_counts;
