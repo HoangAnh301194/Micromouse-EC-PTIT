@@ -691,9 +691,9 @@ void MazeRun_Tick(void){
         return;
     }
     if(st==ALIGN){
-        if(labs(dl)>500L || labs(dr)>500L || fabsf(e)>20.0f){fail("ALIGN_RANGE");return;}
-        uint16_t f_lost_l=(ir_cal.open_l90<fa_ref.l90)?(uint16_t)(ir_cal.open_l90+(fa_ref.l90-ir_cal.open_l90)/5U):(uint16_t)(fa_ref.wall_off_l90/2U);
-        uint16_t f_lost_r=(ir_cal.open_r90<fa_ref.r90)?(uint16_t)(ir_cal.open_r90+(fa_ref.r90-ir_cal.open_r90)/5U):(uint16_t)(fa_ref.wall_off_r90/2U);
+        if(labs(dl)>750L || labs(dr)>750L || fabsf(e)>20.0f){fail("ALIGN_RANGE");return;}
+        uint16_t f_lost_l=(ir_cal.open_l90<fa_ref.l90)?(uint16_t)(ir_cal.open_l90+(fa_ref.l90-ir_cal.open_l90)/6U):(uint16_t)(fa_ref.wall_off_l90/2U);
+        uint16_t f_lost_r=(ir_cal.open_r90<fa_ref.r90)?(uint16_t)(ir_cal.open_r90+(fa_ref.r90-ir_cal.open_r90)/6U):(uint16_t)(fa_ref.wall_off_r90/2U);
         if(ir.ema10_adc[IR_WALL_L90]<f_lost_l || ir.ema10_adc[IR_WALL_R90]<f_lost_r){fail("FRONT_WALL_LOST");return;}
         if(ticks>4000U){fail("ALIGN_TIMEOUT");return;}
         if(ticks==1U || ticks%2U==0U){
@@ -877,8 +877,12 @@ static int sense(const IR_WallSnapshot *s){
     uint16_t f_on_r=(fa_ref.r90>=100U && fa_ref.r90<fa_ref.wall_on_r90)?fa_ref.r90:fa_ref.wall_on_r90;
     uint16_t f_off_l=(ir_cal.open_l90<f_on_l)?ir_cal.open_l90:((fa_ref.wall_off_l90<f_on_l)?fa_ref.wall_off_l90:0U);
     uint16_t f_off_r=(ir_cal.open_r90<f_on_r)?ir_cal.open_r90:((fa_ref.wall_off_r90<f_on_r)?fa_ref.wall_off_r90:0U);
-    int f1=classify_mid(s->ema10_adc[IR_WALL_L90],f_on_l,f_off_l);
-    int f2=classify_mid(s->ema10_adc[IR_WALL_R90],f_on_r,f_off_r);
+    uint16_t f_mid_l=(uint16_t)(f_off_l+((uint32_t)(f_on_l-f_off_l))/5U);
+    uint16_t f_mid_r=(uint16_t)(f_off_r+((uint32_t)(f_on_r-f_off_r))/5U);
+    if(f_mid_l<(uint16_t)(f_off_l+120U))f_mid_l=(uint16_t)(f_off_l+120U);
+    if(f_mid_r<(uint16_t)(f_off_r+120U))f_mid_r=(uint16_t)(f_off_r+120U);
+    int f1=s->ema10_adc[IR_WALL_L90]>=f_mid_l?1:0;
+    int f2=s->ema10_adc[IR_WALL_R90]>=f_mid_r?1:0;
     if(f1!=f2)return -1;
     return l|(r<<1)|(f1<<2);
 }
