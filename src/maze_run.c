@@ -51,6 +51,7 @@ static MazeGrid grid;
 static volatile uint8_t phase, key_latch;
 static const char * volatile failure;
 static uint8_t brake_next, armed_mode, returning, finish_after_turn, next_dir;
+static uint8_t endpoint_align_req, side_align_dir, side_align_final;
 static uint8_t px,py,dir,flash_ok,mode,seen_goal;
 static uint16_t steps,explore_pps=MAZE_RUN_SLOW_DEFAULT_PPS,fast_pps=7000U;
 static MazePlannerWorkspace fast_workspace;
@@ -324,6 +325,7 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
     BT_Printf("MAZE,LC_CONFIG,src=%s,status=%u\r\n",lc_st==FLASH_OK?"FLASH":lc_active?"BASELINE":"DISABLED",lc_st);
     uint32_t p=irq_lock();
     run_mpu=mpu; mode=sm; returning=seen_goal=finish_after_turn=0U;px=py=dir=0U;steps=0U;
+    endpoint_align_req=0U;side_align_dir=side_align_final=0xFFU;
     arc_armed=arc_started_pending=arc_pose_pending=0U;
     if(sm==2U)memset(grid.visited,0,sizeof grid.visited);
     fast_terminal_pps=fminf(MAZE_ARC_SPEED_MM_S,(float)fast_pps/TURN_ARC_COUNTS_PER_MM)*TURN_ARC_COUNTS_PER_MM;
@@ -842,11 +844,12 @@ static uint8_t update_and_flood(uint8_t cx,uint8_t cy,uint8_t mask){
     finish_after_turn=0U;
     if(!seen_goal && Maze_InGoal(&grid,cx,cy)){
         seen_goal=1U;
+        endpoint_align_req=1U;
         BT_Printf("MAZE,GOAL_REACHED,x=%u,y=%u,steps=%u,action=%s\r\n",cx,cy,steps,grid.end_mode?"RETURN_START":"SAVE_STOP");
         if(grid.end_mode)returning=1U;
         else {next_dir=dir;finish_after_turn=1U;}
     }
-    if(returning && cx==0U && cy==0U){next_dir=0U;finish_after_turn=1U;}
+    if(returning && cx==0U && cy==0U){next_dir=0U;finish_after_turn=1U;endpoint_align_req=1U;}
     if(!finish_after_turn){
         if(steps>=MAX_STEPS || !Maze_FloodFill(&grid,MAZE_FLOOD_OPTIMISTIC,returning)){fail("MAX_STEPS_OR_FLOOD");return 0U;}
         next_dir=Maze_NextExploreDir(&grid,cx,cy,dir,returning);
@@ -981,7 +984,28 @@ static uint8_t report_arc(void){
         preset,steps,px,py,dir,(long)lroundf(arc_forward_mm*10.0f),(long)lroundf(arc_outgoing_mm*10.0f));
     return 1U;
 }
+static uint8_t pick_side_align_wall(void){
+    uint8_t left_d=(uint8_t)((dir+3U)&3U),right_d=(uint8_t)((dir+1U)&3U);
+    uint8_t has_l=(uint8_t)((grid.known[py][px]&grid.walls[py][px]&(1U<<left_d))!=0U);
+    uint8_t has_r=(uint8_t)((grid.known[py][px]&grid.walls[py][px]&(1U<<right_d))!=0U);
+    if(next_dir==left_d && has_l)return left_d;
+    if(next_dir==right_d && has_r)return right_d;
+    if(has_l)return left_d;
+    if(has_r)return right_d;
+    return 0xFFU;
+}
 static void dispatch_cell_action(uint8_t from_phase,uint8_t mask,uint32_t now){
+    if(endpoint_align_req){
+        endpoint_align_req=0U;
+        if((mask&4U) || next_dir!=dir){
+            uint8_t sw=pick_side_align_wall();
+            if(sw!=0xFFU){
+                side_align_final=next_dir;
+                side_align_dir=sw;
+                next_dir=sw;
+            }
+        }
+    }
     if((mask&4U) && (finish_after_turn || next_dir!=dir)){
         if(begin_motion(from_phase,ALIGN,dir,now))BT_Printf("MAZE,SEG,kind=ALIGN,x=%u,y=%u,dir=%u\r\n",px,py,dir);
     }else if(next_dir!=dir){
@@ -993,7 +1017,7 @@ static void plan_cell(uint32_t now){
     if(phase!=OBSERVE)return;
     if(mode==3U){
         if(!seen_goal && grid.end_mode && steps==fast_goal_steps && Maze_InGoal(&grid,px,py)){
-            seen_goal=1U;returning=1U;
+            seen_goal=1U;returning=1U;endpoint_align_req=1U;
             BT_Printf("MAZE,GOAL_REACHED,x=%u,y=%u,steps=%u,action=RETURN_START\r\n",px,py,steps);
         }
         finish_after_turn=(steps==fast_count) && (grid.end_mode?(returning && px==0U && py==0U):Maze_InGoal(&grid,px,py));
@@ -1002,7 +1026,10 @@ static void plan_cell(uint32_t now){
             fail("FAST_ROUTE_MISMATCH");return;
         }
         next_dir=finish_after_turn?(grid.end_mode?0U:dir):fast_route[steps];
-        if(finish_after_turn && !grid.end_mode)BT_Printf("MAZE,GOAL_REACHED,x=%u,y=%u,steps=%u,action=STOP\r\n",px,py,steps);
+        if(finish_after_turn){
+            endpoint_align_req=1U;
+            if(!grid.end_mode)BT_Printf("MAZE,GOAL_REACHED,x=%u,y=%u,steps=%u,action=STOP\r\n",px,py,steps);
+        }
     }else if(!update_and_flood(px,py,obs_mask))return;
     dispatch_cell_action(OBSERVE,obs_mask,now);
 }
@@ -1287,13 +1314,17 @@ void MazeRun_Service(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t resources,u
             (unsigned long)(now-started),px,py,dir,(long)lroundf(a*100.0f),
             ir.ema10_adc[IR_WALL_L90],ir.ema10_adc[IR_WALL_R90],(long)dl,(long)dr,(unsigned long)(now-phase_ms));
         BT_Printf("MAZE,SEG_DONE,kind=ALIGN,x=%u,y=%u,dir=%u,yaw_cd=%ld\r\n",px,py,dir,(long)lroundf(a*100.0f));
-        if(next_dir!=dir)begin_motion(ALIGNED,PIVOT,next_dir,now);
-        else if(finish_after_turn)set_wait(ALIGNED,COMPLETE,now);
+        if(next_dir!=dir){
+            if(begin_motion(ALIGNED,PIVOT,next_dir,now))BT_Printf("MAZE,SEG,kind=PIVOT,x=%u,y=%u,dir=%u,target=%u\r\n",px,py,dir,next_dir);
+        }else if(finish_after_turn)set_wait(ALIGNED,COMPLETE,now);
         else set_wait(ALIGNED,PREMOVE,now);
     }else if(st==TURNED){
         float a,g;if(!fresh_imu(run_mpu,&a,&g) || fabsf(DriveHeading_WrapDeg(grid_yaw(next_dir)-a))>4.0f){fail("PIVOT_TOLERANCE");return;}
         dir=next_dir;BT_Printf("MAZE,SEG_DONE,kind=PIVOT,x=%u,y=%u,dir=%u,yaw_cd=%ld\r\n",px,py,dir,(long)lroundf(a*100.0f));
-        if(finish_after_turn)set_wait(TURNED,COMPLETE,now);
+        if(side_align_dir!=0xFFU && dir==side_align_dir){
+            side_align_dir=0xFFU;next_dir=side_align_final;side_align_final=0xFFU;
+            if(begin_motion(TURNED,ALIGN,dir,now))BT_Printf("MAZE,SEG,kind=ALIGN,x=%u,y=%u,dir=%u\r\n",px,py,dir);
+        }else if(finish_after_turn)set_wait(TURNED,COMPLETE,now);
         else set_wait(TURNED,PREMOVE,now);
     }else if(st==OBSERVE || st==PREMOVE){
         if(mode==3U){

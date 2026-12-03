@@ -423,7 +423,8 @@ static void verify_defer_speed_and_handoff(void) {
         assert(seg_reported_cells == 1U && px == 0U && py == 1U && arc_armed && fast_arc_checked);
     }
 
-    /* 5. Mode 3 with end_mode=1 plans both outbound to goal and verified return to (0,0). */
+    /* 5. Mode 3 with end_mode=1 plans both outbound to goal and verified return to (0,0),
+       and performs 2-axis corner align (90 deg -> ALIGN -> 90 deg) at goal and at (0,0). */
     assert(Maze_Init(&grid, 3U, 2U, 2U, 2U, 2U, 1U));
     assert(Maze_SetEdge(&grid, 0U, 0U, 0U, 0U));
     assert(Maze_SetEdge(&grid, 0U, 1U, 0U, 0U));
@@ -432,17 +433,42 @@ static void verify_defer_speed_and_handoff(void) {
     for (uint8_t y = 0; y < 3U; ++y)
         for (uint8_t x = 0; x < 3U; ++x)
             grid.known[y][x] = 15U;
-    mode = 3U; fast_pps = 7000U; seen_goal = returning = 0U;
+    mode = 3U; fast_pps = 7000U; seen_goal = returning = endpoint_align_req = 0U;
+    side_align_dir = side_align_final = 0xFFU;
     assert(plan_fast());
     assert(fast_goal_steps == 4U && fast_count == 8U);
     px = 2U; py = 2U; dir = 1U; steps = fast_goal_steps;
-    phase = OBSERVE; obs_mask = 0U; locked = 1U;
+    phase = OBSERVE; obs_mask = 4U; locked = 1U;
     plan_cell(0U);
-    assert(seen_goal && returning && !finish_after_turn && next_dir == fast_route[fast_goal_steps]);
+    assert(seen_goal && returning && !finish_after_turn && phase == ALIGN);
+    assert(side_align_dir == 0U && side_align_final == fast_route[fast_goal_steps]);
+    locked = 1U; phase = ALIGNED; imu_yaw = grid_yaw(dir);
+    MazeRun_Service(&m, &mpu, RES_ALL, 200U, 0U);
+    assert(phase == PIVOT && next_dir == 0U);
+    locked = 1U; phase = TURNED; imu_yaw = grid_yaw(0U);
+    MazeRun_Service(&m, &mpu, RES_ALL, 300U, 0U);
+    assert(dir == 0U && phase == ALIGN && side_align_dir == 0xFFU && next_dir == fast_route[fast_goal_steps]);
+    locked = 1U; phase = ALIGNED; imu_yaw = grid_yaw(dir);
+    MazeRun_Service(&m, &mpu, RES_ALL, 400U, 0U);
+    assert(phase == PIVOT && next_dir == fast_route[fast_goal_steps]);
+
+    /* Return to (0,0) facing South (dir=2) with South+West walls -> aligns South, pivots West (3), aligns West, pivots North (0). */
     px = 0U; py = 0U; dir = 2U; steps = fast_count;
-    phase = OBSERVE; obs_mask = 0U;
-    plan_cell(0U);
-    assert(finish_after_turn && next_dir == 0U);
+    locked = 1U; phase = OBSERVE; obs_mask = 4U; side_align_dir = side_align_final = 0xFFU;
+    plan_cell(500U);
+    assert(finish_after_turn && phase == ALIGN && side_align_dir == 3U && side_align_final == 0U);
+    locked = 1U; phase = ALIGNED; imu_yaw = grid_yaw(2U);
+    MazeRun_Service(&m, &mpu, RES_ALL, 600U, 0U);
+    assert(phase == PIVOT && next_dir == 3U);
+    locked = 1U; phase = TURNED; imu_yaw = grid_yaw(3U);
+    MazeRun_Service(&m, &mpu, RES_ALL, 700U, 0U);
+    assert(dir == 3U && phase == ALIGN && side_align_dir == 0xFFU && next_dir == 0U);
+    locked = 1U; phase = ALIGNED; imu_yaw = grid_yaw(3U);
+    MazeRun_Service(&m, &mpu, RES_ALL, 800U, 0U);
+    assert(phase == PIVOT && next_dir == 0U);
+    locked = 1U; phase = TURNED; imu_yaw = grid_yaw(0U);
+    MazeRun_Service(&m, &mpu, RES_ALL, 900U, 0U);
+    assert(dir == 0U && phase == COMPLETE);
 }
 
 int main(void) {
