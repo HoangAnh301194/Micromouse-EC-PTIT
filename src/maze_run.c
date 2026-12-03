@@ -53,6 +53,9 @@ enum { IDLE, COUNTDOWN, OBSERVE, STRAIGHT, PIVOT, ALIGN, BRAKE,
 static MazeGrid grid;
 static volatile uint8_t phase, key_latch;
 static uint8_t smooth_entry_step[MAX_STEPS];
+#define MAX_CACHED_PATHS 4U
+static MazePath smooth_cache[MAX_CACHED_PATHS];
+static uint8_t smooth_cache_count;
 static const char * volatile failure;
 static uint8_t brake_next, armed_mode, returning, finish_after_turn, next_dir;
 static uint8_t endpoint_align_req, side_align_dir, side_align_final, full_map_done;
@@ -276,6 +279,7 @@ static uint8_t stopped(void){
 static uint8_t plan_fast_route(uint8_t use_diag){
     fast_count=0U;fast_goal_steps=0U;
     memset(smooth_entry_step,0,sizeof smooth_entry_step);
+    smooth_cache_count=0U;
     if(use_diag){
         uint8_t cx=0U,cy=0U,cdir=0U;
         if(!Maze_FloodFill(&grid,MAZE_FLOOD_VERIFIED,0U))return 0U;
@@ -336,7 +340,11 @@ static uint8_t plan_fast_route(uint8_t use_diag){
                     uint8_t nlen=(uint8_t)((leg_end[lg]-s>MAZE_PATH_MAX_CELLS)?MAZE_PATH_MAX_CELLS:(leg_end[lg]-s));
                     MazePath probe;
                     if(MazePath_Plan(&grid,cx,cy,d0,&fast_route[s],nlen,diag_mm_s,&probe)){
-                        smooth_entry_step[s]=1U;
+                        if(smooth_cache_count<MAX_CACHED_PATHS){
+                            smooth_cache[smooth_cache_count]=probe;
+                            smooth_entry_step[s]=(uint8_t)(smooth_cache_count+1U);
+                            smooth_cache_count++;
+                        }else smooth_entry_step[s]=0xFFU;
                         for(uint8_t k=0U;k<probe.cells;k++){
                             uint8_t dk=fast_route[s+k];cx=(uint8_t)(cx+dx[dk]);cy=(uint8_t)(cy+dy[dk]);
                         }
@@ -1181,22 +1189,27 @@ static uint8_t try_smooth_path(void){
     if(mode!=5U || !smooth_entry_step[steps])return 0U;
     float a,g;
     if(!fresh_imu(run_mpu,&a,&g) || !stopped())return 0U;
-    uint8_t route[MAZE_PATH_MAX_CELLS],length=0U,x=px,y=py,heading=dir;
-    uint16_t leg_limit=(is_fast_mode() && !seen_goal && grid.end_mode)?fast_goal_steps:fast_count;
-    while(length<MAZE_PATH_MAX_CELLS && steps+length<MAX_STEPS){
-        if(is_fast_mode() && steps+length>=leg_limit)break;
-        uint8_t d=is_fast_mode()?fast_route[steps+length]:heading;
-        if(!Maze_CanMove(&grid,x,y,d,MAZE_FLOOD_VERIFIED))break;
-        route[length++]=d;
-        x=(uint8_t)(x+dx[d]);y=(uint8_t)(y+dy[d]);
-        if((!seen_goal && Maze_InGoal(&grid,x,y)) || (returning && (is_fast_mode() || grid.end_mode!=2U || full_map_done) && !x && !y))break;
-        if(mode==2U){
-            /* Preserve the next exploration observation. */
-            if(grid.known[y][x]!=15U)break;
-            heading=Maze_NextExploreDir(&grid,x,y,d,returning);
+    uint8_t slot=smooth_entry_step[steps];
+    if(slot>=1U && slot<=MAX_CACHED_PATHS){
+        path=smooth_cache[slot-1U];
+    }else{
+        uint8_t route[MAZE_PATH_MAX_CELLS],length=0U,x=px,y=py,heading=dir;
+        uint16_t leg_limit=(is_fast_mode() && !seen_goal && grid.end_mode)?fast_goal_steps:fast_count;
+        while(length<MAZE_PATH_MAX_CELLS && steps+length<MAX_STEPS){
+            if(is_fast_mode() && steps+length>=leg_limit)break;
+            uint8_t d=is_fast_mode()?fast_route[steps+length]:heading;
+            if(!Maze_CanMove(&grid,x,y,d,MAZE_FLOOD_VERIFIED))break;
+            route[length++]=d;
+            x=(uint8_t)(x+dx[d]);y=(uint8_t)(y+dy[d]);
+            if((!seen_goal && Maze_InGoal(&grid,x,y)) || (returning && (is_fast_mode() || grid.end_mode!=2U || full_map_done) && !x && !y))break;
+            if(mode==2U){
+                /* Preserve the next exploration observation. */
+                if(grid.known[y][x]!=15U)break;
+                heading=Maze_NextExploreDir(&grid,x,y,d,returning);
+            }
         }
+        if(!MazePath_Plan(&grid,px,py,dir,route,length,dw_cfg.speed_pps*MOTION_MM_PER_COUNT,&path))return 0U;
     }
-    if(!MazePath_Plan(&grid,px,py,dir,route,length,dw_cfg.speed_pps*MOTION_MM_PER_COUNT,&path))return 0U;
     if(fabsf(DriveHeading_WrapDeg(grid_yaw(dir)-a))>5.0f || fabsf(g)>3.0f){
         fail("PATH_START_POSE");return 1U;
     }

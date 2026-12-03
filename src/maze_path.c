@@ -177,8 +177,8 @@ static void fit(Search *search,const Pattern *p){
     if(fabsf(det)<0.5f)return;
     for(uint8_t i=0;i<=p->arcs;i++)if(i!=a && i!=b)free_index[free_count++]=i;
     uint8_t ha=p->h[a],hb=p->h[b];
-    float spacing=p->arcs==3U?24.0f:16.0f;
-    unsigned samples=p->arcs==3U?10U:(unsigned)fmaxf(18.0f,(search->max_distance-min_length[free_index[0]])/spacing);
+    float spacing=p->arcs==3U?36.0f:16.0f;
+    unsigned samples=p->arcs==3U?6U:(unsigned)fmaxf(18.0f,(search->max_distance-min_length[free_index[0]])/spacing);
     for(unsigned i=0;i<=samples;i++)for(unsigned j=0;j<=(free_count==2U?samples:0U);j++){
         uint8_t u=free_index[0];
         float lens[MAX_ARCS+1U]={0.0f};
