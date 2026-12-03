@@ -1018,11 +1018,11 @@ static void arm_arc(void){
         if(!Maze_CanMove(&grid,cx,cy,heading,MAZE_FLOOD_VERIFIED)){reason="ROUTE_BLOCKED";goto done_arm;}
     }else heading=Maze_NextExploreDir(&grid,cx,cy,dir,returning);
     if(heading>3U){reason="NO_NEXT_DIR";goto done_arm;}
-    uint8_t diff=(uint8_t)((heading+4U-dir)&3U);
-    if(diff!=1U && diff!=3U){arc_blind_chain=0U;reason="NO_TURN";goto done_arm;}
     if(mode==5U && smooth_entry_step[steps+1U]){
         arc_blind_chain=0U;fast_end_turn=0U;reason="SMOOTH_ENTRY";goto done_arm;
     }
+    uint8_t diff=(uint8_t)((heading+4U-dir)&3U);
+    if(diff!=1U && diff!=3U){arc_blind_chain=0U;reason="NO_TURN";goto done_arm;}
     if(arc_blind_chain>=5U &&
        (grid.walls[cy][cx]&((1U<<dir)|(1U<<((dir+3U)&3U))|(1U<<((dir+1U)&3U))))!=0U){
         arc_blind_chain=0U;reason="CHAIN_ALIGN";goto done_arm;
@@ -1087,6 +1087,7 @@ static uint8_t prepare_straight(void){
         uint8_t x=px,y=py,cells=0U;
         uint16_t leg_limit=(!seen_goal && grid.end_mode)?fast_goal_steps:fast_count;
         for(uint16_t i=steps;i<leg_limit && fast_route[i]==dir;i++){
+            if(mode==5U && i>steps && smooth_entry_step[i])break;
             if(!Maze_CanMove(&grid,x,y,dir,MAZE_FLOOD_VERIFIED)){
                 fail("FAST_ROUTE_MISMATCH");return 0U;
             }
