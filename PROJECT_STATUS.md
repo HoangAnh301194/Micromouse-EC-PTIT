@@ -1,8 +1,31 @@
 # PROJECT_STATUS — Micromouse STM32F411CEU6
 
-**Ngày cập nhật:** 03/12/2026 (UTC+7). **Nhánh làm việc:** `feature/maze-smooth-turn`. **Nhánh nền:** `giomuadongbac` tại `525b4e2`. Đây là hồ sơ ngữ cảnh dự án để agent/chat mới tiếp tục mà không cần đọc toàn bộ lịch sử.
+**Ngày cập nhật:** 03/12/2026 (UTC+7). **Nhánh làm việc:** `giomuadongbac` (nền log gốc `5241d3a` / firmware `c552fcb`). Đây là hồ sơ ngữ cảnh dự án để agent/chat mới tiếp tục mà không cần đọc toàn bộ lịch sử.
 
 **Nguyên tắc:** trạng thái *đã bàn giao* chỉ áp dụng trong phạm vi đã kiểm tra; CI PASS không thay thế phép đo trên MCU và encoder có xung không chứng minh đã đo được điện áp/dòng điện. Khi có kết quả mới, cập nhật hồ sơ này và giữ nguyên các log gốc.
+
+## Solve Maze — Chẩn đoán quyết định tại tick, ổn định vào cua & làm mượt chuyển chế độ lái (03/12/2026 — `giomuadongbac`)
+
+- **Phạm vi & chuỗi commit tách bạch trên `giomuadongbac` (từ nền `5241d3a`):**
+  1. `49dc0c5` (*Ưu tiên 1 — Chẩn đoán tại tick, không đổi điều khiển*):
+     - Thêm hàng đợi SPSC lock-free `evq` (`MAZE_EVQ_CAP=32`) từ `TIM11` ISR sang main loop (`drain_events()`), phát `MAZE,ARC_ARM`, `MAZE,ARC_DECISION`, `MAZE,ARC_EXIT`, `MAZE,STEER_SWITCH`, `MAZE,BRAKE_DECISION`, `MAZE,ALIGN_DONE`.
+     - Bổ sung metadata `fast_pps`, `arc_safe_pps`, `arc_speed10` trong `MAZE,START`; tách riêng `ev_drops` khỏi `drops` (CSV) trong `MAZE,RESULT`.
+     - Thêm ring buffer RAM `trace_buf` (`24` mẫu, chu kỳ `5 ms`) tự dump `MAZE,TRACE` khi `ARC` bị từ chối/hủy; giữ nguyên header 20 Hz `MAZE_CSV` và tương thích sidecar `.events.txt` của `tools/spp_dual_log.py`.
+  2. `e7bf5b2` (*Ưu tiên 2 — Ổn định vào cung & handoff*):
+     - Trong `try_start_arc()` (`mode==3 || returning`): khi `TAA_START_ARC` kích hoạt sớm trước `93.1 mm` nhưng chỉ vướng `speed > 1.30 * arc_cfg.speed_mm_s` (các guard `gz`, `heading_error`, `fl/fr` đều đạt), ghi `DEFER_SPEED_HIGH` và giữ `arc_armed=1` để chờ xe giảm tốc tới `93.1 mm` thay vì hủy cua ngay.
+     - Đồng bộ cập nhật `fast_arc_checked=1` ngay trong vùng `irq_lock()` của `arm_arc()` khi `seg_cells_done == seg_reported_cells`.
+     - Bổ sung 4 test native trong `tests/regression/maze_arc_native_test.py` (`84 mm @ 380 mm/s -> 93.1 mm @ 320 mm/s` vs `380 mm/s`, offset `67/88 mm`, và độ trễ main loop `2/5/10 ms`).
+  3. `7dcf6af` (*Ưu tiên 3a — Làm mượt chuyển chế độ lái*):
+     - Trong `MazeRun_Tick()`, giới hạn slew `±120 PPS / 2 ms` (`steer_slew_ticks=8`) cho `steer_smoothed` mỗi khi chuyển giữa `DW_StepFusion` / `DW_StepHeading` hoặc đổi `wall_mask` giữa chặng thẳng.
+  4. `dba8082` (*Ưu tiên 3b — Hãm tiếp cận tường trước ô cuối*):
+     - Trong `MazeRun_Tick()`, khi `!expect_arc && fast_end_front && !seg_continue && rem <= ONEBOX_TARGET_L/2`, giới hạn `limit <= 1800.0f PPS` để tránh phanh gấp từ tốc độ cao nếu `l90/r90` chạm `fa_ref` sớm.
+- **Trạng thái xác minh tách bạch (03/12/2026):**
+  - *Build PlatformIO (`PASS`):* `mode_menu_96m` **SUCCESS** (`57,552 B` RAM `43.9%` / `145,404 B` Flash `55.5%`).
+  - *Native C & Python (`PASS` theo phạm vi):*
+    - **PASS hoàn toàn (`EXIT=0`):** `turn_arc_native_test.py`, `drive_base_native_test.py`, `maze_spp_test.py`, `spp_dual_log_test.py`.
+    - **PASS phần MazeRun (`EXIT=1` ở lỗi có sẵn):** `maze_arc_native_test.py` in `PASS MazeRun 6500-PPS TurnArc sync, smooth decel, fallback and fault guards` (bao gồm các test `DEFER_SPEED_HIGH`, offset `67/88 mm`, lag `2/5/10 ms`), chỉ fail ở `advanced_turns()` (`try_smooth_path()`, có sẵn từ `b315aeb`).
+    - **Fail có sẵn ngoài phạm vi sửa (`EXIT=1`):** `turn_arc_approach_native_test.py` (line 126 `TAA_LATE`), `front_align_native_test.py` (line 110 `< 1.8f` do `FA_TOL_DIST=0.035f`), `longitudinal_cal_native_test.py` (`SyntaxError: source code cannot contain null bytes` trong file test).
+  - *Chưa nghiệm thu phần cứng / sa bàn:* chưa nạp firmware mới xuống STM32F411CE và chưa chạy so sánh A/B thực tế trên sa bàn qua Classic SPP.
 
 ## Solve Maze — Đồng bộ TurnArc trần bánh 6500 PPS, phanh mượt & nối cua (03/12/2026 — `giomuadongbac`)
 
