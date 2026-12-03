@@ -650,7 +650,7 @@ static void step_smooth_path(void){
         }
         if(path_arc.done){
             float ex=path_x-leg->x,ey=path_y-leg->y;
-            if(ex*ex+ey*ey>225.0f || fabsf(path_arc.angle_error_deg)>5.0f){
+            if(ex*ex+ey*ey>324.0f || fabsf(path_arc.angle_error_deg)>6.0f){
                 fail("PATH_ARC_EXIT");return;
             }
             path_ref_speed=leg->speed_mm_s;
@@ -1218,13 +1218,23 @@ static uint8_t try_smooth_path(void){
         }
         if(!MazePath_Plan(&grid,px,py,dir,route,length,dw_cfg.speed_pps*MOTION_MM_PER_COUNT,&path))return 0U;
     }
-    if(fabsf(DriveHeading_WrapDeg(grid_yaw(dir)-a))>5.0f || fabsf(g)>3.0f){
+    if(fabsf(g)>3.0f){
+        if(millis()-phase_ms<250U)return 1U;
+        fail("PATH_START_POSE");return 1U;
+    }
+    float yaw_err=fabsf(DriveHeading_WrapDeg(grid_yaw(dir)-a));
+    if(yaw_err>5.0f){
+        if(yaw_err<=25.0f && begin_motion(PREMOVE,PIVOT,dir,millis())){
+            next_dir=dir;
+            BT_Printf("MAZE,SEG,kind=PIVOT,x=%u,y=%u,dir=%u,target=%u\r\n",px,py,dir,dir);
+            return 1U;
+        }
         fail("PATH_START_POSE");return 1U;
     }
     path_leg=path_reported=0U;
     path_x=px*ONEBOX_CELL_MM;path_y=py*ONEBOX_CELL_MM;
     path_prev_heading=DriveHeading_WrapDeg(north_yaw-a);
-    if(!MazePath_ClearPose(&grid,path_x,path_y,path_prev_heading,5.0f)){
+    if(!MazePath_ClearPose(&grid,path_x,path_y,path_prev_heading,2.0f)){
         fail("PATH_START_CLEARANCE");return 1U;
     }
     path_prev_sum=0;path_distance=path_ref_speed=0.0f;
