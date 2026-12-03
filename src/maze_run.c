@@ -80,7 +80,8 @@ static volatile MazeDiagEvent evq[MAZE_EVQ_CAP];
 static volatile uint8_t evq_head, evq_tail;
 static volatile MazeTraceSample trace_buf[MAZE_TRACE_CAP];
 static volatile uint8_t trace_head, trace_count, trace_dump_pending;
-static uint8_t prev_steer_state, prev_brake_state, arc_defer_logged;
+static uint8_t prev_steer_state, prev_brake_state, arc_defer_logged, steer_slew_ticks;
+static float steer_smoothed;
 static void evq_push(uint8_t type, uint8_t a, uint8_t b, uint8_t c, uint8_t d,
                      int32_t i1, int32_t i2, int32_t i3, int32_t i4) {
     uint8_t next = (uint8_t)((evq_head + 1U) & (MAZE_EVQ_CAP - 1U));
@@ -353,6 +354,8 @@ static void reset_leg(int32_t l,int32_t r,int32_t offset_counts){
     arc_defer_logged=0U;
     prev_steer_state=0xFFU;
     prev_brake_state=0xFFU;
+    steer_slew_ticks=0U;
+    steer_smoothed=0.0f;
 }
 static uint8_t begin_motion(uint8_t expect,uint8_t next,uint8_t heading,uint32_t now){
     uint32_t p=irq_lock();
@@ -693,10 +696,21 @@ void MazeRun_Tick(void){
             if(!DW_StepFusion(&dw,&dw_cfg,ir.ema10_adc[IR_WALL_L0],ir.ema10_adc[IR_WALL_R0],center_l,center_r,gz,DW_DT,mask)){fail("WALL_PID");return;}
         }else if(!DW_StepHeading(&dw,&dw_cfg,target_yaw,yaw,gz,45.0f)){fail("HEADING_PID");return;}
         uint8_t sstate=(uint8_t)((mask&3U)|(use_fusion?4U:0U)|(arc_armed?8U:0U));
-        if(sstate!=prev_steer_state){
-            evq_push(EV_STEER_SW,mask,prev_steer_state==0xFFU?0xFFU:(uint8_t)(prev_steer_state&3U),
+        if(prev_steer_state==0xFFU){
+            steer_smoothed=dw.output;
+            steer_slew_ticks=0U;
+        }else if(sstate!=prev_steer_state){
+            steer_slew_ticks=8U;
+            evq_push(EV_STEER_SW,mask,(uint8_t)(prev_steer_state&3U),
                      use_fusion,arc_armed,(int32_t)lroundf(dw.output*10.0f),(int32_t)lroundf(e*10.0f),0L,0L);
-            prev_steer_state=sstate;
+        }
+        if(sstate!=prev_steer_state)prev_steer_state=sstate;
+        if(steer_slew_ticks>0U){
+            float delta=clampf(dw.output-steer_smoothed,-120.0f,120.0f);
+            steer_smoothed+=delta;
+            steer_slew_ticks--;
+        }else{
+            steer_smoothed=dw.output;
         }
     }
     if(avg>=seg_cell_end_counts && seg_continue){
@@ -715,7 +729,7 @@ void MazeRun_Tick(void){
     if(rem<=0){brake(ARRIVED);return;}
     /* Preserve the existing PPS ramp and steering-priority desaturation.
      * Reserve the last 10% duty for the faster-reference wheel only. */
-    float base=dw.base,steer=dw.output;
+    float base=dw.base,steer=steer_smoothed;
     uint32_t ramp_ticks=ticks;
     if(mode==3U){
         /* Brake smoothly once to turn speed at 93.1 mm if this leg ends with a turn;
