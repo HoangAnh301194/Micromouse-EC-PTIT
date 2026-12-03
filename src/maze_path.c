@@ -74,13 +74,13 @@ static uint8_t model_arc(uint8_t kind,float speed,ArcModel *model){
     float next_sample=SAMPLE_MM;
     const float dt=0.002f;
     for(unsigned i=0;i<2000U;i++){
-        if(!TurnArc_Step(&arc,&cfg,traveled,yaw,arc.w_target_dps,dt) || arc.timed_out)break;
+        if(!TurnArc_Step(&arc,&cfg,traveled,yaw,arc.w_cmd_dps,dt) || arc.timed_out)break;
         if(arc.done){
             model->points[model->count++]=(ArcPoint){forward,left,yaw};
             model->length=traveled;
             return 1U;
         }
-        float delta=arc.w_target_dps*dt;
+        float delta=arc.w_cmd_dps*dt;
         float angle=(yaw+0.5f*delta)*DEG_RAD;
         float ds=cfg.speed_mm_s*dt;
         forward+=ds*cosf(angle);left+=ds*sinf(angle);
@@ -146,7 +146,7 @@ static void fit(Search *search,const Pattern *p){
         arc_point(0.0f,0.0f,p->h[i],p->turn[i],model->points[model->count-1U],&x,&y);
         rx-=x;ry-=y;arc_distance+=model->length;
     }
-    for(uint8_t i=0;i<=p->arcs;i++)min_length[i]=(i==0U || i==p->arcs)?45.0f:12.0f;
+    for(uint8_t i=0;i<=p->arcs;i++)min_length[i]=5.0f;
     /* Parallel U-turn lanes leave one free straight distance. The arc model
      * already matches one cell of lateral displacement. */
     if(p->arcs==1U){
@@ -173,8 +173,8 @@ static void fit(Search *search,const Pattern *p){
     if(fabsf(det)<0.5f)return;
     for(uint8_t i=0;i<=p->arcs;i++)if(i!=a && i!=b)free_index[free_count++]=i;
     uint8_t ha=p->h[a],hb=p->h[b];
-    unsigned samples=p->arcs==3U?10U:6U;
-    float spacing=p->arcs==3U?36.0f:60.0f;
+    unsigned samples=p->arcs==3U?32U:36U;
+    float spacing=10.0f;
     for(unsigned i=0;i<=samples;i++)for(unsigned j=0;j<=(free_count==2U?samples:0U);j++){
         uint8_t u=free_index[0];
         float lens[MAX_ARCS+1U]={0.0f};
