@@ -679,16 +679,19 @@ void MazeRun_Tick(void){
     float e=DriveHeading_WrapDeg(target_yaw-yaw);
     if(st==PIVOT){
         if(labs(dl+dr)>CENTER_TOL_COUNTS*2L){fail("PIVOT_TRANSLATION");return;}
-        if(fabsf(e)<=0.9f){
+        if(fabsf(e)<=1.6f){
             Motor_SetPairPermille(0,0);
-            if(fabsf(gz)<18.0f){if(++settle_ticks>=8U)brake(TURNED);}else settle_ticks=0U;
+            DriveBase_ResetWheels(&wheels);
+            if(fabsf(gz)<20.0f){if(++settle_ticks>=6U)brake(TURNED);}else settle_ticks=0U;
         }else{
             settle_ticks=0U;
             float sign=e>=0.0f?1.0f:-1.0f;
-            float desired=95.0f*fabsf(e)-1.5f*(sign*gz);
+            float desired=75.0f*fabsf(e)-1.7f*(sign*gz);
             float ramp=450.0f+35.0f*(float)ticks;
             if(desired>ramp)desired=ramp;
-            float v=clampf(desired,240.0f,5600.0f);
+            /* Allow negative D-term braking while spinning; only enforce stiction floor near standstill. */
+            float min_v=(fabsf(gz)<25.0f)?260.0f:-1200.0f;
+            float v=clampf(desired,min_v,5600.0f);
             if(e<0.0f)v=-v;
             DriveWheel_StepSigned(&wheels,&pivot_cfg,-v,v,Encoder_GetLeftSpeedPPS(),Encoder_GetRightSpeedPPS(),&pl,&pr);
             Motor_SetPairPermille(pl,pr);
