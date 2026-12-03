@@ -10,7 +10,7 @@ thao tác Start và kiểm tra điều kiện chạy của bài đó.
 
 ## Solve Maze — Mode 2 Run Slow và Mode 6 Reset Map (02/12/2026, giomuadongbac)
 
-**Mặc định:** `base_pps = 5000` (~373.44 mm/s theo 180 mm / 2410 counts); PWM danh định 900‰; dự trữ 100‰ dành riêng cho bánh có PPS tham chiếu cao hơn (nội suy tới toàn bộ dự trữ khi chênh lệch PPS hai bánh đạt 1000). PWM tuyệt đối ≤1000‰; pivot giữ trần 950‰, Front Align giữ trần 350‰. Ramp và steering vẫn điều chỉnh tốc độ từng bánh. Anti-windup dùng giới hạn thực tế của từng bánh; không bảo đảm loại bỏ bão hòa khi tải quá lớn. 5000 PPS là setpoint, chưa phải vận tốc đo. Mode 3–5 chưa triển khai coordinator, lệnh G bị từ chối.
+**Mặc định:** `base_pps = 5000` (~373.44 mm/s theo 180 mm / 2410 counts); PWM danh định 900‰; dự trữ 100‰ dành riêng cho bánh có PPS tham chiếu cao hơn (nội suy tới toàn bộ dự trữ khi chênh lệch PPS hai bánh đạt 1000). PWM tuyệt đối ≤1000‰; pivot giữ trần 950‰, Front Align giữ trần 350‰. Ramp và steering vẫn điều chỉnh tốc độ từng bánh. Anti-windup dùng giới hạn thực tế của từng bánh; không bảo đảm loại bỏ bão hòa khi tải quá lớn. 5000 PPS là setpoint, chưa phải vận tốc đo.
 
 **Cua mềm 90° trong Run Slow.** Firmware dùng preset `SS90E` (180 mm/s) và bộ nhận mốc L0/R0 của Mode 7. Cua mềm chỉ được chọn khi ô rẽ đã biết đủ bốn cạnh, Flood-Fill chọn lối rẽ trái/phải đã xác minh và Base PPS đủ cho preset (~2410 PPS). Xe giữ hướng khi tiếp cận, xác nhận cạnh mất tường hoặc trụ ở bên rẽ, rồi nối cung vào đoạn thẳng theo hướng mới. Firmware dùng encoder và yaw để tính phần quãng đường đã đi theo hướng mới trước khi cập nhật tọa độ. Nếu chưa đủ dữ liệu map, cần quay đầu/dừng đích hoặc không xác nhận được điều kiện vào cung, xe tiếp tục quan sát, Front Align và pivot theo luồng Run Slow. Nếu gặp lỗi sau khi vào cung, xe khóa motor.
 
@@ -25,6 +25,14 @@ Log `MAZE,SEG,kind=ARC` ghi điểm kích hoạt `start10` và loại mốc `edg
 6. CSV 20 Hz và sidecar `.events.txt` được ghi theo mỗi `MAZE,START` đến `MAZE,RESULT`, dưới `logs/spp_runs/maze_runs/`. Gửi cả hai file cùng sơ đồ maze thực tế, tốc độ, ảnh/video và kết quả đo ngoài. `st`: 0 idle, 1 countdown, 2 observe, 3 straight, 4 pivot, 5 align, 6 brake, 7 arrived, 8 turned, 9 aligned, 10 premove, 11 complete, 12 failed. `dl/dr/target` là counts từ đầu segment; `sp_l/sp_r` PPS, `pwm_l/pwm_r` permille, yaw/gz centidegrees. LC edge 1=post, 2=wall disappear, 3=wall enter; dx100/cum100 đơn vị 0.01 mm. Chỉ kết luận đã lưu khi có `MAZE,FLASH,status=OK`; Flash MZP1 v2 thêm hai PPS little-endian ở cuối payload v1. Không ghi sau từng ô.
 
 **Acceptance:** workflow commit `761e7e1` native/regression/py_compile PASS; PlatformIO genericSTM32F411CE PASS (7,428 B RAM / 50,280 B Flash), mode_menu_96m PASS (15,876 B RAM / 109,096 B Flash). Chưa chạy firmware trên MCU/sa bàn; chưa đo WCET TIM11, khoảng phanh, sai số tư thế, độ tin cậy IR hay tốc độ thực tế. Các ngưỡng an toàn, LC clamp ±15 mm, giới hạn PWM và pivot cần hiệu chỉnh từ log vật lý. Chưa có chứng minh hội tụ Adachi cho mọi maze.
+
+## Mode 3 · Run Faster với cua mềm
+
+Chọn **3. Run Faster** trong Maze viewer, chỉnh **Fast PPS** (2000–8000, mặc định 7000), nhấn **Apply** nếu đổi cấu hình, rồi đặt xe tại tâm ô (0,0) hướng Bắc và nhấn **Start / Confirm**. Firmware lập đường Dijkstra qua các cạnh mở đã xác minh. Nếu chưa có đường tới đích, firmware báo `NO_VERIFIED_ROUTE` và giữ motor khóa. Run Faster dừng ở đích. Tùy chọn quay về áp dụng cho Run Slow. Run Faster đọc map đã dò và giữ nguyên dữ liệu map trong Flash.
+
+Xe chạy liền qua các ô thẳng và giảm tốc trước ô cuối hành lang. Với ô rẽ đã biết đủ bốn cạnh, firmware dùng `SS90E` ở 180 mm/s nếu xác nhận được mốc L0/R0 và tốc độ vào cung. Nếu thiếu điều kiện trước khi vào cung, xe dừng ở tâm ô và pivot theo đường đã lập. Hai cua liền nhau có thể cần pivot ở cua thứ hai khi xe đã đi qua vị trí bắt mốc sau khi ra cung trước. Nếu phát hiện lỗi trong cung, firmware khóa motor.
+
+Log dùng `mode=3`, `MAZE,PLAN`, `MAZE,SEG,kind=ARC`, `MAZE,SEG_DONE,kind=ARC` và `MAZE,RESULT`. Trạng thái `st=13` trong CSV ghi phần chạy cung.
 
 ## Mode 7 · Motion Turn theo cạnh tường hoặc trụ
 
@@ -71,7 +79,7 @@ Main menu:
                      5. Back
 ```
 
-Ở menu chính, chọn mode chỉ arm; Mode 2 và Mode 6 thực hiện khi Start/Confirm theo mục Solve Maze ở trên. Mode 3–5 chưa điều khiển tự hành.
+Ở menu chính, chọn mode chỉ arm. Mode 2, Mode 3 và Mode 6 thực hiện khi Start/Confirm. Mode 4–5 chưa điều khiển tự hành.
 Chọn Mode 7 để vào menu con (ban đầu chưa focus mục nào).
 Nhấn Chuyển lần đầu focus IR, lần lượt Encoder, MPU, Back và quay vòng.
 Nhấn Chọn để kích hoạt IR/MPU và bắt đầu truyền luồng đo thụ động. **Encoder Test bây giờ chỉ mở thêm một cấp menu**, không phát `ENC` và không tạo file CSV ngay khi chọn. Trong Encoder Test, nhấn Chuyển để duyệt `Log Receive`, sáu bài thử di chuyển và `Back`; nhấn Chọn tại `Log Receive` **chỉ vào trạng thái chờ**. Phải nhấn nút **Start test** trên giao diện SPP mới phát encoder 20 Hz và tạo một file CSV mới. Nhấn **Stop test** sẽ ngừng phát, flush và đóng file; Start lần kế tiếp tạo **file mới**. Duyệt sang mục khác sẽ ngừng truyền. `Back` của Encoder Test trở lại System Test; `Back` của System Test trở lại menu chính.

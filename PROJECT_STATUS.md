@@ -4,6 +4,11 @@
 
 **Nguyên tắc:** trạng thái *đã bàn giao* chỉ áp dụng trong phạm vi đã kiểm tra; CI PASS không thay thế phép đo trên MCU và encoder có xung không chứng minh đã đo được điện áp/dòng điện. Khi có kết quả mới, cập nhật hồ sơ này và giữ nguyên các log gốc.
 
+## Solve Maze — Run Faster trên map đã xác minh (03/12/2026)
+
+- Mode 3 chạy từ (0,0) hướng Bắc đến đích bằng Dijkstra qua cạnh đã xác minh. Đi liền các ô của hành lang, giảm tốc trước ô cuối và dùng cua mềm `SS90E` khi đủ điều kiện vào cung. Nếu thiếu mốc, xe dùng pivot ở tâm ô. Firmware từ chối Start nếu chưa có đường đã xác minh và giữ nguyên map khi chạy.
+- Dashboard Classic SPP có nút Run Faster, dùng cấu hình Fast PPS và lưu các mẫu CSV trong cung. 13 script hồi quy và hai profile PlatformIO PASS. Chưa nạp STM32, đo khoảng phanh hoặc kiểm chứng quỹ đạo trên sa bàn. [Log xác minh](results/maze_run_faster_20261203/verification.txt) · [Hướng dẫn](docs/mode_menu/README.md#mode-3--run-faster-với-cua-mềm).
+
 ## Solve Maze — Tích hợp cua mềm SS90E vào Run Slow (03/12/2026)
 
 - Mode 2 gọi `TurnArc` và bộ nhận mốc L0/R0 của Mode 7 cho ô rẽ 90° đã đủ thông tin map. Firmware kiểm tra yaw và chiếu quãng đường encoder lên hai trục mê cung khi ra cung, sau đó nối đoạn thẳng với quãng đường còn lại. Luồng quan sát, Front Align và pivot xử lý các ô chưa đủ dữ liệu, giao điểm thiếu mốc và các lượt quay đầu.

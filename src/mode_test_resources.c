@@ -21,7 +21,7 @@ uint8_t ModeTest_Resources(const ModeMenu *menu)
         default:return 0U;
         }
     }
-    if (menu->page==MODE_MENU_PAGE_MAIN && menu->selected==1U && menu->focus==menu->selected)
+    if (menu->page==MODE_MENU_PAGE_MAIN && (menu->selected==1U || menu->selected==2U) && menu->focus==menu->selected)
         return TEST_RES_IR|TEST_RES_MPU|TEST_RES_ENCODER|TEST_RES_MOTOR;
     if (menu->page==MODE_MENU_PAGE_IR) return menu->active_test==MODE_MENU_TEST_IR?TEST_RES_IR:0U;
     if (menu->page==MODE_MENU_PAGE_DW) {

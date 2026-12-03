@@ -33,6 +33,8 @@ def main():
     assert sensor_test_csv(line)[0]=="MAZE"
     assert sensor_test_csv(line+",ms=60") is None
     assert sensor_test_csv(line.replace("mode=2","mode=7")) is None
+    arc_line = line.replace("mode=2","mode=3").replace("st=3","st=13")
+    assert sensor_test_csv(arc_line)[0]=="MAZE"
     with tempfile.TemporaryDirectory() as temp:
         log = DualSessionLog(temp)
         log.open_session("COM9")

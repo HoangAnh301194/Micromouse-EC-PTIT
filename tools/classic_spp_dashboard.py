@@ -707,7 +707,7 @@ class Dashboard:
         self.maze_end = tk.StringVar(value="1")
         self.maze_speed = tk.StringVar(value="5000")
         self.maze_fast = tk.StringVar(value="7000")
-        self.maze_note = tk.StringVar(value="Select Run Slow; keep wheels lifted for first test.")
+        self.maze_note = tk.StringVar(value="Select Run Slow to explore or Run Faster to follow the verified map.")
         cfg = ttk.Frame(self.maze_tab)
         cfg.pack(fill="x")
         for label,var,w in (("Size",self.maze_size,3),("gx1",self.maze_goal[0],3),("gy1",self.maze_goal[1],3),
@@ -719,9 +719,10 @@ class Dashboard:
         ttk.Button(cfg,text="Apply",command=self._maze_apply_config).pack(side="left")
         controls=ttk.Frame(self.maze_tab)
         controls.pack(fill="x",pady=4)
-        ttk.Label(controls,text="End (0=Goal / 1=Return):").pack(side="left")
+        ttk.Label(controls,text="Run Slow end (0=Goal / 1=Return):").pack(side="left")
         ttk.Combobox(controls,textvariable=self.maze_end,values=("0","1"),state="readonly",width=3).pack(side="left")
         ttk.Button(controls,text="2. Run Slow",command=lambda:self._maze_select("RUN_SLOW")).pack(side="left",padx=3)
+        ttk.Button(controls,text="3. Run Faster",command=lambda:self._maze_select("RUN_FASTER")).pack(side="left",padx=3)
         ttk.Button(controls,text="6. Reset Map",command=lambda:self._maze_select("RESET_MAP")).pack(side="left",padx=3)
         ttk.Button(controls,text="Start / Confirm",command=self._maze_start).pack(side="left",padx=3)
         ttk.Button(controls,text="Stop (P)",command=lambda:self.reader.send_menu(b"P")).pack(side="left",padx=3)
@@ -776,8 +777,8 @@ class Dashboard:
         except ValueError:pass
 
     def _maze_apply_config(self):
-        if self.maze_running or not self.menu_ready or self.maze_armed not in (2,6):
-            self.maze_note.set("Select Run Slow or Reset Map and stop before Apply.")
+        if self.maze_running or not self.menu_ready or self.maze_armed not in (2,3,6):
+            self.maze_note.set("Select a Maze mode and stop before Apply.")
             return
         try:
             v=[int(self.maze_size.get()),*[int(x.get()) for x in self.maze_goal],
@@ -786,13 +787,13 @@ class Dashboard:
             if not (2<=n<=16 and 0<=a<=c<n and 0<=b<=d<n and (c or d) and e in (0,1)
                     and 1200<=exp<=6000 and 2000<=fast<=8000):raise ValueError()
         except ValueError:
-            self.maze_note.set("Invalid configuration: size 2..16, valid goal, base 1200..6000 PPS.")
+            self.maze_note.set("Invalid configuration: size 2..16, valid goal, base 1200..6000 and fast 2000..8000 PPS.")
             return
         if self.reader._enqueue(("z"+"".join(f"{x:05d}" for x in v)+";").encode("ascii")):
             self.maze_note.set("Waiting for firmware configuration acknowledgement.")
 
     def _maze_start(self):
-        if not self.menu_ready or self.maze_running or self.maze_armed not in (2,6):
+        if not self.menu_ready or self.maze_running or self.maze_armed not in (2,3,6):
             self.maze_note.set("Select an available Maze mode first.")
             return
         if self.maze_armed==6:
@@ -809,7 +810,8 @@ class Dashboard:
             except (ValueError,KeyError):
                 self.maze_note.set("No valid firmware configuration received.")
                 return
-            if not messagebox.askyesno("Run Slow","Robot at (0,0), facing north, centered and stationary? Motor will move after 3 seconds."):
+            mode_name = "Run Faster" if self.maze_armed == 3 else "Run Slow"
+            if not messagebox.askyesno(mode_name,"Robot at (0,0), facing north, centered and stationary? Motor will move after 3 seconds."):
                 return
         if self.reader.send_menu(b"G"):
             self.maze_running=True
@@ -1160,6 +1162,7 @@ class Dashboard:
     }
     _QUICK_PATHS = {
         "RUN_SLOW": [("Main","Run Slow")],
+        "RUN_FASTER": [("Main","Run Faster")],
         "RESET_MAP": [("Main","Reset Map")],
         "CAL": [("Main", "Calibration")],
         **{"CAL_"+n:[("Main","Calibration"),("Calibration",n)] for n in ("IR WALL/OPEN","MPU Bias","Side Center","Front Center","Post Sweep","Wall Lost Sweep","Wall Enter Sweep","Save LC","Cal Status")},
@@ -1498,7 +1501,7 @@ class Dashboard:
         if line.startswith("Menu snapshot: "):
             p=[part.strip() for part in line[len("Menu snapshot: "):].split("|")]
             kv=dict(x.split("=",1) for x in p[1:] if "=" in x)
-            self.maze_armed={"Run Slow":2,"Reset Map":6}.get(kv.get("selected"),0) if p[0]=="Main" and kv.get("selected")==kv.get("focus") else 0
+            self.maze_armed={"Run Slow":2,"Run Faster":3,"Reset Map":6}.get(kv.get("selected"),0) if p[0]=="Main" and kv.get("selected")==kv.get("focus") else 0
             if p[0]=="Calibration":
                 if not self.cal_hub_panel.winfo_manager():
                     self.cal_hub_panel.pack(fill="x",before=self.status_text,pady=4)

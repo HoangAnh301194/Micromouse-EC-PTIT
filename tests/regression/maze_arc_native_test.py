@@ -30,6 +30,8 @@ uint32_t Board_GetClockFault(void) { return 0U; }
 uint8_t Board_ButtonPressed(void) { return key; }
 void Motor_LockOutputs(void) { locked = 1U; }
 uint8_t Motor_OutputsLocked(void) { return locked; }
+uint8_t Motor_OneBoxUnlockOutputs(void) { locked = 0U; return 1U; }
+uint8_t Control_IsRunning(void) { return 1U; }
 void Motor_Brake(void) {}
 void Motor_SetPairPermille(int16_t left, int16_t right) { (void)left; (void)right; }
 void Motor_GetAppliedPairPermille(int16_t *left, int16_t *right) { *left = *right = 0; }
@@ -46,6 +48,7 @@ uint8_t DriveBase_ReadIMU(const MPU6050_Handle_t *handle, float *a, float *g) {
 void DriveBase_StepFrontAlign(DriveWheel_Pair *pair, float l, float r, float pwm) {
     (void)pair; (void)l; (void)r; (void)pwm;
 }
+void DriveBase_ResetWheels(DriveWheel_Pair *pair) { DriveWheel_Reset(pair); }
 
 static void setup(uint8_t turn) {
     uint8_t gx = turn == 1U ? 3U : 1U;
@@ -57,6 +60,7 @@ static void setup(uint8_t turn) {
     assert(Maze_FloodFill(&grid,MAZE_FLOOD_OPTIMISTIC,0U));
 
     px = 2U; py = 1U; dir = 0U; steps = 0U;
+    mode = 2U;
     seen_goal = returning = 0U;
     arc_started_pending = arc_pose_pending = 0U;
     north_yaw = target_yaw = imu_yaw = 175.0f;
@@ -86,12 +90,30 @@ static void approach_turn(uint8_t turn, uint8_t landmark) {
     }
 }
 
-static void complete_turn(uint8_t turn) {
+static void set_fast_course(uint8_t turn) {
+    uint8_t goal_x=turn==1U?3U:1U;
+    mode=3U;
+    fast_terminal_pps=speed_l;
+    dw_cfg.speed_pps=fast_pps;
+    assert(!plan_fast());
+    assert(Maze_SetEdge(&grid,0U,0U,1U,0U));
+    assert(Maze_SetEdge(&grid,1U,0U,1U,0U));
+    assert(Maze_SetEdge(&grid,2U,0U,0U,0U));
+    assert(Maze_SetEdge(&grid,goal_x,2U,0U,0U));
+    assert(plan_fast() && fast_count==6U);
+    assert(fast_route[0]==1U && fast_route[1]==1U && fast_route[2]==0U);
+    assert(fast_route[3]==0U && fast_route[4]==turn && fast_route[5]==0U);
+    steps=3U;
+}
+
+static void complete_turn(uint8_t turn, uint8_t run_mode) {
     setup(turn);
-    arm_arc();
+    if(run_mode==3U)set_fast_course(turn);
+    uint16_t before=steps;
+    assert(prepare_straight());
     assert(arc_armed && arc_dir==turn);
     approach_turn(turn,1U);
-    assert(phase==ARC && arc_approach.event==LC_EDGE_WALL && steps==0U);
+    assert(phase==ARC && arc_approach.event==LC_EDGE_WALL && steps==before);
     float l=count_l,r=count_r;
     for(unsigned ms=0; ms<2800U && phase==ARC; ++ms) {
         float half_diff=arc.w_target_dps*0.01745329252f*0.5f*TURN_ARC_WHEEL_BASE_MM;
@@ -107,16 +129,50 @@ static void complete_turn(uint8_t turn) {
     assert(phase==STRAIGHT && arc_pose_pending && !locked);
     assert(straight_offset_counts>1000 && straight_offset_counts<1300);
     assert(report_arc() && report_arc());
-    assert(px==2U && py==2U && dir==turn && steps==1U && grid.visited[2][2]);
+    assert(px==2U && py==2U && dir==turn && steps==before+1U);
+    assert(grid.visited[2][2]==(run_mode==2U));
     count_l=start_l+ONEBOX_TARGET_L-straight_offset_counts;
     count_r=start_r+ONEBOX_TARGET_L-straight_offset_counts;
     MazeRun_Tick();
     assert(phase==BRAKE && brake_next==ARRIVED && straight_position()==ONEBOX_TARGET_L);
 }
 
+static void fast_corridor(void) {
+    setup(1U);
+    mode=3U;
+    px=py=dir=0U;
+    assert(Maze_SetGoal(&grid,0U,3U,0U,3U));
+    for(uint8_t y=0U;y<3U;y++)assert(Maze_SetEdge(&grid,0U,y,0U,0U));
+    assert(plan_fast() && fast_count==3U);
+    fast_terminal_pps=speed_l;
+    assert(prepare_straight());
+    assert(seg_continue && target_counts==3L*ONEBOX_TARGET_L && !arc_armed);
+    for(uint8_t i=1U;i<=3U;i++){
+        count_l=count_r=i*ONEBOX_TARGET_L;
+        MazeRun_Tick();
+        assert(seg_cells_done==(i<3U?i:2U));
+        assert(seg_continue==(i<2U));
+    }
+    assert(phase==BRAKE && brake_next==ARRIVED);
+    px=0U;py=3U;steps=3U;phase=OBSERVE;obs_mask=0U;
+    plan_cell(0U);
+    assert(phase==COMPLETE && !grid.visited[3][0]);
+}
+
 int main(void) {
-    complete_turn(1U);
-    complete_turn(3U);
+    complete_turn(1U,2U);
+    complete_turn(3U,2U);
+    complete_turn(1U,3U);
+    complete_turn(3U,3U);
+    fast_corridor();
+
+    setup(1U); set_fast_course(1U);
+    assert(prepare_straight() && arc_armed);
+    approach_turn(1U,0U);
+    assert(phase==STRAIGHT && !arc_armed);
+    py=2U;steps=4U;phase=OBSERVE;locked=1U;obs_mask=0U;
+    plan_cell(0U);
+    assert(phase==PIVOT && next_dir==1U);
 
     setup(3U); grid.known[2][2]&=~1U; arm_arc(); assert(!arc_armed);
     setup(3U); explore_pps=2000U; arm_arc(); assert(!arc_armed);
@@ -161,7 +217,7 @@ def main():
             "-Wl,--gc-sections", "-lm", "-o", str(binary),
         ], check=True)
         subprocess.run([str(binary)], check=True)
-    print("PASS Run Slow turn arc, pose handoff, fallback and PA0 stop")
+    print("PASS Run Slow and Run Faster arcs, verified route, corridor, pivot fallback and PA0 stop")
 
 
 if __name__ == "__main__":

@@ -74,6 +74,11 @@ int main(void) {
         short_press(&m, 1400 + 170 * i);
     assert(m.focus == 1 && m.selected == 1);
 
+    m.focus = m.selected = 2U;
+    assert(ModeTest_Resources(&m) == (TEST_RES_IR|TEST_RES_MPU|TEST_RES_ENCODER|TEST_RES_MOTOR));
+    m.focus = 3U;
+    assert(ModeTest_Resources(&m) == 0U);
+
     /* Press/release noise shorter than 30 ms yields no event. */
     ModeMenu_Init(&m, 0, 0);
     assert(at(&m, 10, 1) == MODE_MENU_EVENT_NONE);
