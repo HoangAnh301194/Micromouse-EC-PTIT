@@ -39,9 +39,9 @@
 #define MAZE_ARC_WHEEL_SAFE_PPS 6500.0f
 #define MAZE_ARC_SPEED_MM_S 285.0f
 #define MAZE_ARC_MAX_W_DPS 260.0f
-#define MAZE_ARC_ALPHA_DPS2 4000.0f
+#define MAZE_ARC_ALPHA_DPS2 5500.0f
 #define MAZE_ARC_ENTRY_MM 12.5f
-#define MAZE_ARC_EXIT_MM 0.5f
+#define MAZE_ARC_EXIT_MM 0.0f
 #define MAZE_ARC_ANGLE_KP 15.0f
 #define PATH_ACCEL_MM_S2 1300.0f
 #define PATH_RAD 0.01745329252f
@@ -869,7 +869,7 @@ static void arm_arc(void){
         cfg.speed_mm_s=MAZE_ARC_SPEED_MM_S;
         cfg.max_w_dps=MAZE_ARC_MAX_W_DPS;
         cfg.alpha_dps2=MAZE_ARC_ALPHA_DPS2;
-        cfg.entry_mm=MAZE_ARC_ENTRY_MM;
+        cfg.entry_mm=(straight_offset_counts>0L && !seg_cells_done)?8.0f:MAZE_ARC_ENTRY_MM;
         cfg.exit_mm=MAZE_ARC_EXIT_MM;
         cfg.angle_kp=MAZE_ARC_ANGLE_KP;
     }else{
