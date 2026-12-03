@@ -38,9 +38,9 @@
 #define FAST_TURN_PRESET TURN_ARC_SS90F
 #define MAZE_ARC_WHEEL_SAFE_PPS 6500.0f
 #define MAZE_ARC_SPEED_MM_S 305.0f
-#define MAZE_ARC_MAX_W_DPS 240.0f
+#define MAZE_ARC_MAX_W_DPS 245.0f
 #define MAZE_ARC_ALPHA_DPS2 5800.0f
-#define MAZE_ARC_ENTRY_MM 8.0f
+#define MAZE_ARC_ENTRY_MM 6.0f
 #define MAZE_ARC_EXIT_MM 1.5f
 #define MAZE_ARC_ANGLE_KP 20.0f
 #define PATH_ACCEL_MM_S2 1300.0f
@@ -328,7 +328,7 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
     if(sm==2U)memset(grid.visited,0,sizeof grid.visited);
     fast_terminal_pps=fminf(MAZE_ARC_SPEED_MM_S,(float)fast_pps/TURN_ARC_COUNTS_PER_MM)*TURN_ARC_COUNTS_PER_MM;
     dw_cfg=DW_Default;dw_cfg.speed_pps=sm==3U?fast_pps:explore_pps;
-    dw_cfg.cells=1U;dw_cfg.cap=(sm==3U)?fminf(1500.0f,0.25f*(float)dw_cfg.speed_pps):(0.4f*dw_cfg.speed_pps);
+    dw_cfg.cells=1U;dw_cfg.cap=(sm==3U)?fminf(1100.0f,0.18f*(float)dw_cfg.speed_pps):(0.4f*dw_cfg.speed_pps);
     wheel_cfg=DriveWheel_CorridorDefault;wheel_cfg.max_pwm=SLOW_PWM;
     pivot_cfg=wheel_cfg;pivot_cfg.max_pwm=SLOW_PIVOT_PWM;pivot_cfg.ff.ks=120.0f;pivot_cfg.ff.kv=0.145f;
     fa_cfg=FA_Default;fa_cfg.hold=0U;if(fa_cfg.max_pwm>350U)fa_cfg.max_pwm=350U;
@@ -762,6 +762,7 @@ void MazeRun_Tick(void){
         float approach_counts=fmaxf(0.0f,(float)(rem-entry_rem));
         float limit=sqrtf(term_pps*term_pps+2.0f*FAST_DECEL_PPS2*approach_counts);
         if(arc_aborted && limit>fast_terminal_pps)limit=fast_terminal_pps;
+        if(arc_armed && fast_leg_cells==1U && limit>term_pps)limit=term_pps;
         if(!expect_arc && fast_end_front && !seg_continue && rem<=(int32_t)(ONEBOX_TARGET_L/2L) && limit>1800.0f)limit=1800.0f;
         uint8_t bstate=(uint8_t)((expect_arc?1U:0U)|(arc_armed?2U:0U)|(arc_aborted?4U:0U)|
                                  (fast_arc_checked?8U:0U)|(fast_end_front?16U:0U)|((base>limit)?32U:0U));
@@ -796,11 +797,9 @@ void MazeRun_Tick(void){
         trace_head=(uint8_t)((trace_head+1U)%MAZE_TRACE_CAP);
         if(trace_count<MAZE_TRACE_CAP)trace_count++;
     }
-    DriveProfile_Config prof=DriveProfile_CorridorDefault;
-    if(mode==3U){prof.ramp_ticks=90U;prof.min_start_frac=0.25f;}
-    if(straight_offset_counts && !seg_cells_done)ramp_ticks+=prof.ramp_ticks;
+    if(straight_offset_counts && !seg_cells_done)ramp_ticks+=DriveProfile_CorridorDefault.ramp_ticks;
     int32_t ramp_rem=arc_armed?target_counts:rem;
-    float ramp=DriveProfile_Ramp(&prof,ramp_ticks,target_counts,ramp_rem,base);
+    float ramp=DriveProfile_Ramp(&DriveProfile_CorridorDefault,ramp_ticks,target_counts,ramp_rem,base);
     float ref_l=0.0f,ref_r=0.0f;
     DriveBase_DesaturateDiff(base*ramp,steer*ramp,mode==3U?TURN_ARC_WHEEL_MAX_PPS:6000.0f,
                              200.0f,&ref_l,&ref_r);
@@ -872,7 +871,7 @@ static void arm_arc(void){
         cfg.speed_mm_s=MAZE_ARC_SPEED_MM_S;
         cfg.max_w_dps=MAZE_ARC_MAX_W_DPS;
         cfg.alpha_dps2=MAZE_ARC_ALPHA_DPS2;
-        cfg.entry_mm=(straight_offset_counts>0L && !seg_cells_done)?6.0f:MAZE_ARC_ENTRY_MM;
+        cfg.entry_mm=(straight_offset_counts>0L && !seg_cells_done)?5.0f:MAZE_ARC_ENTRY_MM;
         cfg.exit_mm=MAZE_ARC_EXIT_MM;
         cfg.angle_kp=MAZE_ARC_ANGLE_KP;
     }else{
