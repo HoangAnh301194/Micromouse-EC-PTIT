@@ -964,12 +964,8 @@ static void arm_arc(void){
     if(heading>3U){reason="NO_NEXT_DIR";goto done_arm;}
     uint8_t diff=(uint8_t)((heading+4U-dir)&3U);
     if(diff!=1U && diff!=3U){arc_blind_chain=0U;reason="NO_TURN";goto done_arm;}
-    if(mode==5U && steps+2U<fast_leg_limit){
-        uint8_t nlen=(uint8_t)((fast_leg_limit-(steps+1U)>MAZE_PATH_MAX_CELLS)?MAZE_PATH_MAX_CELLS:(fast_leg_limit-(steps+1U)));
-        MazePath probe;
-        if(MazePath_Plan(&grid,cx,cy,heading,&fast_route[steps+1U],nlen,dw_cfg.speed_pps*MOTION_MM_PER_COUNT,&probe)){
-            arc_blind_chain=0U;fast_end_turn=0U;reason="SMOOTH_ENTRY";goto done_arm;
-        }
+    if(mode==5U && steps+2U<fast_leg_limit && fast_route[steps+2U]!=heading){
+        arc_blind_chain=0U;fast_end_turn=0U;reason="SMOOTH_ENTRY";goto done_arm;
     }
     if(arc_blind_chain>=5U &&
        (grid.walls[cy][cx]&((1U<<dir)|(1U<<((dir+3U)&3U))|(1U<<((dir+1U)&3U))))!=0U){
