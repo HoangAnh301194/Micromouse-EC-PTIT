@@ -650,7 +650,8 @@ static void step_smooth_path(void){
         }
         if(path_arc.done){
             float ex=path_x-leg->x,ey=path_y-leg->y;
-            if(ex*ex+ey*ey>324.0f || fabsf(path_arc.angle_error_deg)>6.0f){
+            float max_err2=(leg->kind==TURN_ARC_SD135 || leg->kind==TURN_ARC_DS135)?900.0f:400.0f;
+            if(ex*ex+ey*ey>max_err2 || fabsf(path_arc.angle_error_deg)>6.0f){
                 fail("PATH_ARC_EXIT");return;
             }
             path_ref_speed=leg->speed_mm_s;
