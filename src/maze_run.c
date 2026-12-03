@@ -636,6 +636,11 @@ static void step_smooth_path(void){
     Motor_SetPairPermille(pl,pr);
 }
 
+static uint8_t front_wall_visible(uint16_t fl,uint16_t fr){
+    uint16_t f_lost_l=(ir_cal.open_l90<fa_ref.l90)?(uint16_t)(ir_cal.open_l90+(fa_ref.l90-ir_cal.open_l90)/6U):(uint16_t)(fa_ref.wall_off_l90/2U);
+    uint16_t f_lost_r=(ir_cal.open_r90<fa_ref.r90)?(uint16_t)(ir_cal.open_r90+(fa_ref.r90-ir_cal.open_r90)/6U):(uint16_t)(fa_ref.wall_off_r90/2U);
+    return (uint8_t)(fl>=f_lost_l && fr>=f_lost_r);
+}
 void MazeRun_Tick(void){
     uint8_t st=phase;if(st==IDLE || st==FAILED)return;
     if(Board_ButtonPressed()){key_latch=1U;fail("STOP");return;}
@@ -674,16 +679,16 @@ void MazeRun_Tick(void){
     float e=DriveHeading_WrapDeg(target_yaw-yaw);
     if(st==PIVOT){
         if(labs(dl+dr)>CENTER_TOL_COUNTS*2L){fail("PIVOT_TRANSLATION");return;}
-        if(fabsf(e)<=2.4f){
+        if(fabsf(e)<=0.9f){
             Motor_SetPairPermille(0,0);
-            if(fabsf(gz)<25.0f){if(++settle_ticks>=6U)brake(TURNED);}else settle_ticks=0U;
+            if(fabsf(gz)<18.0f){if(++settle_ticks>=8U)brake(TURNED);}else settle_ticks=0U;
         }else{
             settle_ticks=0U;
             float sign=e>=0.0f?1.0f:-1.0f;
-            float desired=72.0f*fabsf(e)-1.3f*(sign*gz);
+            float desired=95.0f*fabsf(e)-1.5f*(sign*gz);
             float ramp=450.0f+35.0f*(float)ticks;
             if(desired>ramp)desired=ramp;
-            float v=clampf(desired,380.0f,5600.0f);
+            float v=clampf(desired,240.0f,5600.0f);
             if(e<0.0f)v=-v;
             DriveWheel_StepSigned(&wheels,&pivot_cfg,-v,v,Encoder_GetLeftSpeedPPS(),Encoder_GetRightSpeedPPS(),&pl,&pr);
             Motor_SetPairPermille(pl,pr);
@@ -691,10 +696,8 @@ void MazeRun_Tick(void){
         return;
     }
     if(st==ALIGN){
-        if(labs(dl)>750L || labs(dr)>750L || fabsf(e)>20.0f){fail("ALIGN_RANGE");return;}
-        uint16_t f_lost_l=(ir_cal.open_l90<fa_ref.l90)?(uint16_t)(ir_cal.open_l90+(fa_ref.l90-ir_cal.open_l90)/6U):(uint16_t)(fa_ref.wall_off_l90/2U);
-        uint16_t f_lost_r=(ir_cal.open_r90<fa_ref.r90)?(uint16_t)(ir_cal.open_r90+(fa_ref.r90-ir_cal.open_r90)/6U):(uint16_t)(fa_ref.wall_off_r90/2U);
-        if(ir.ema10_adc[IR_WALL_L90]<f_lost_l || ir.ema10_adc[IR_WALL_R90]<f_lost_r){fail("FRONT_WALL_LOST");return;}
+        if(labs(dl)>750L || labs(dr)>750L || fabsf(e)>30.0f){fail("ALIGN_RANGE");return;}
+        if(!front_wall_visible(ir.ema10_adc[IR_WALL_L90],ir.ema10_adc[IR_WALL_R90])){fail("FRONT_WALL_LOST");return;}
         if(ticks>4000U){fail("ALIGN_TIMEOUT");return;}
         if(ticks==1U || ticks%2U==0U){
             if(!FA_Step(&fa,&fa_cfg,ir.ema10_adc[IR_WALL_L90],ir.ema10_adc[IR_WALL_R90],fa_ref.l90,fa_ref.r90,gz,FA_DT)){fail("ALIGN_INVALID");return;}
@@ -1409,7 +1412,8 @@ void MazeRun_Service(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t resources,u
             if(now-phase_ms>OBS_TIMEOUT){fail("NOT_SETTLED");return;}
             if(now-phase_ms<10U || !stopped())return;
             if(st==OBSERVE){
-                obs_mask=(grid.known[py][px]&grid.walls[py][px]&(1U<<dir))?4U:0U;
+                uint8_t map_front=(uint8_t)((grid.known[py][px]&grid.walls[py][px]&(1U<<dir))!=0U);
+                obs_mask=(map_front && front_wall_visible(ir.ema10_adc[IR_WALL_L90],ir.ema10_adc[IR_WALL_R90]))?4U:0U;
                 plan_cell(now);
                 return;
             }
