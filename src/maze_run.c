@@ -333,7 +333,7 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
     fast_terminal_pps=fminf(MAZE_ARC_SPEED_MM_S,(float)fast_pps/TURN_ARC_COUNTS_PER_MM)*TURN_ARC_COUNTS_PER_MM;
     dw_cfg=DW_Default;dw_cfg.speed_pps=sm==3U?fast_pps:explore_pps;
     dw_cfg.cells=1U;dw_cfg.ki=500.0f;dw_cfg.kd=35.0f;dw_cfg.kg=2.5f;
-    dw_cfg.cap=(sm==3U)?fminf(1150.0f,0.18f*(float)dw_cfg.speed_pps):fminf(700.0f,0.16f*(float)dw_cfg.speed_pps);
+    dw_cfg.cap=(sm==3U)?fminf(1800.0f,0.24f*(float)dw_cfg.speed_pps):fminf(1200.0f,0.24f*(float)dw_cfg.speed_pps);
     wheel_cfg=DriveWheel_CorridorDefault;wheel_cfg.max_pwm=SLOW_PWM;
     pivot_cfg=wheel_cfg;pivot_cfg.max_pwm=SLOW_PIVOT_PWM;pivot_cfg.ff.ks=120.0f;pivot_cfg.ff.kv=0.145f;
     fa_cfg=FA_Default;fa_cfg.hold=0U;fa_cfg.max_pwm=750U;fa_cfg.max_pps=4200U;
@@ -749,25 +749,26 @@ void MazeRun_Tick(void){
     uint8_t use_fusion=(uint8_t)(mask && !near_turn);
     if(use_fusion){
         if(!DW_StepFusion(&dw,&dw_cfg,ir.ema10_adc[IR_WALL_L0],ir.ema10_adc[IR_WALL_R0],center_l,center_r,gz,0.001f,mask)){fail("WALL_PID");return;}
-        /* Balanced wall response (1.6x/1.25x) with 1.0 deg heading deadband to keep nose aligned at wall loss. */
-        float wall_gain=(mode==3U)?1.6f:1.25f;
+        /* Looser cap + faster wall pull when off-center; taper yaw counter-pull above |dw.error|>=0.20. */
+        float wall_gain=(mode==3U)?1.6f:1.45f;
         float excess_e=0.0f;
         if(e>1.0f)excess_e=e-1.0f;
         else if(e<-1.0f)excess_e=e+1.0f;
-        dw.output=clampf(dw.output*wall_gain-55.0f*excess_e,-dw_cfg.cap,dw_cfg.cap);
+        float pull_scale=fmaxf(0.0f,1.0f-fabsf(dw.error)/0.20f);
+        dw.output=clampf(dw.output*wall_gain-55.0f*excess_e*pull_scale,-dw_cfg.cap,dw_cfg.cap);
     }else if(!DW_StepHeading(&dw,&dw_cfg,target_yaw,yaw,gz,45.0f)){fail("HEADING_PID");return;}
     uint8_t sstate=(uint8_t)((mask&3U)|(use_fusion?4U:0U)|(arc_armed?8U:0U));
     if(prev_steer_state==0xFFU){
         steer_smoothed=dw.output;
         steer_slew_ticks=0U;
     }else if(sstate!=prev_steer_state){
-        steer_slew_ticks=12U;
+        steer_slew_ticks=10U;
         evq_push(EV_STEER_SW,mask,(uint8_t)(prev_steer_state&3U),
                  use_fusion,arc_armed,(int32_t)lroundf(dw.output*10.0f),(int32_t)lroundf(e*10.0f),0L,0L);
     }
     if(sstate!=prev_steer_state)prev_steer_state=sstate;
     if(steer_slew_ticks>0U){
-        float delta=clampf(dw.output-steer_smoothed,-70.0f,70.0f);
+        float delta=clampf(dw.output-steer_smoothed,-120.0f,120.0f);
         steer_smoothed+=delta;
         steer_slew_ticks--;
     }else{
