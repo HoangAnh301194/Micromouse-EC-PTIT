@@ -1519,6 +1519,7 @@ void MazeRun_Service(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t resources,u
         if(obs_n==0U || obs_mask!=(uint8_t)mask){obs_mask=(uint8_t)mask;obs_n=1U;}else if(obs_n<5U)obs_n++;
         if(obs_n<5U)return;
         if(st==OBSERVE)plan_cell(now);
+        else if((obs_mask&4U) && mode==2U){phase=OBSERVE;plan_cell(now);}
         else if((obs_mask&4U) || !Maze_CanMove(&grid,px,py,dir,MAZE_FLOOD_VERIFIED))fail("FRONT_NOT_OPEN");
         else if(try_smooth_path())return;
         else if(begin_motion(PREMOVE,STRAIGHT,dir,now)){
