@@ -17,7 +17,7 @@
 #define MISSING 65535U
 static uint8_t active=MODE_MENU_NO_SELECTION,stage;
 static uint32_t start_ms,last_ms,last_log_ms,last_prog_ms,scan,stationary_ms,ir_seq;
-static uint16_t n, samples[2][CAL_SAMPLES];
+static uint16_t n, samples[4][CAL_SAMPLES];
 static int32_t l0,r0;
 static float yaw0,max_x;
 static LC_ManualData data;
@@ -136,9 +136,12 @@ static uint8_t complete_trace(void){
 static void static_center(const IR_WallSnapshot *v,MPU6050_Handle_t *mpu){
     unsigned side=active==MENU_CAL_DW;
     unsigned a=side?IR_WALL_L0:IR_WALL_L90,b=side?IR_WALL_R0:IR_WALL_R90;
+    unsigned sa=side?IR_WALL_L90:IR_WALL_L0,sb=side?IR_WALL_R90:IR_WALL_R0;
     uint16_t l=v->ema10_adc[a],r=v->ema10_adc[b];
     if(l>=4090||r>=4090){finish("SATURATED");return;}
-    samples[0][n]=l;samples[1][n]=r;n++;
+    samples[0][n]=l;samples[1][n]=r;
+    samples[2][n]=v->ema10_adc[sa];samples[3][n]=v->ema10_adc[sb];
+    n++;
     if(n<CAL_SAMPLES)return;
     uint16_t med[2],p10[2],p90[2];
     for(unsigned i=0;i<2;i++)if(!DriveCal_Summarize(samples[i],CAL_SAMPLES,96U,&med[i],&p10[i],&p90[i])){finish("SIGNAL_QUALITY");return;}
@@ -147,12 +150,42 @@ static void static_center(const IR_WallSnapshot *v,MPU6050_Handle_t *mpu){
     uint16_t off_l=side?ir_ref.wall_off_l0:ir_ref.wall_off_l90;
     uint16_t off_r=side?ir_ref.wall_off_r0:ir_ref.wall_off_r90;
     if(p10[0]<on_l||p10[1]<on_r||off_l>=on_l||off_r>=on_r){finish("WALL_NOT_PRESENT");return;}
-    flash_begin();Flash_Status_t st;
-    if(side){Flash_DWCenter c={ir_seq,med[0],med[1]};st=Flash_SaveDWCenter(&c);}
-    else{Flash_FACenter c={med[0],med[1],on_l,off_l,on_r,off_r};st=Flash_SaveFrontCenter(&c);}
+    uint16_t sec_on_l=side?ir_ref.wall_on_l90:ir_ref.wall_on_l0;
+    uint16_t sec_on_r=side?ir_ref.wall_on_r90:ir_ref.wall_on_r0;
+    uint16_t sec_off_l=side?ir_ref.wall_off_l90:ir_ref.wall_off_l0;
+    uint16_t sec_off_r=side?ir_ref.wall_off_r90:ir_ref.wall_off_r0;
+    uint16_t sec_med[2]={0},sec_p10[2]={0},sec_p90[2]={0};
+    uint8_t save_sec=0U;
+    if(sec_off_l<sec_on_l && sec_off_r<sec_on_r &&
+       DriveCal_Summarize(samples[2],CAL_SAMPLES,96U,&sec_med[0],&sec_p10[0],&sec_p90[0]) &&
+       DriveCal_Summarize(samples[3],CAL_SAMPLES,96U,&sec_med[1],&sec_p10[1],&sec_p90[1]) &&
+       sec_med[0]<4090 && sec_med[1]<4090 &&
+       sec_p10[0]>=sec_on_l && sec_p10[1]>=sec_on_r){
+        save_sec=1U;
+    }
+    flash_begin();Flash_Status_t st, st_sec=FLASH_OK;
+    if(side){
+        Flash_DWCenter c={ir_seq,med[0],med[1]};
+        st=Flash_SaveDWCenter(&c);
+        if(st==FLASH_OK && save_sec){
+            Flash_FACenter fc={sec_med[0],sec_med[1],sec_on_l,sec_off_l,sec_on_r,sec_off_r};
+            st_sec=Flash_SaveFrontCenter(&fc);
+        }
+    } else {
+        Flash_FACenter c={med[0],med[1],on_l,off_l,on_r,off_r};
+        st=Flash_SaveFrontCenter(&c);
+        if(st==FLASH_OK && save_sec){
+            Flash_DWCenter dc={ir_seq,sec_med[0],sec_med[1]};
+            st_sec=Flash_SaveDWCenter(&dc);
+        }
+    }
     flash_end(1U);
     BT_Printf("CALH,CENTER,option=%u,left=%u,right=%u,p10_l=%u,p10_r=%u,p90_l=%u,p90_r=%u,flash=%u\r\n",active,med[0],med[1],p10[0],p10[1],p90[0],p90[1],st);
-    finish(st==FLASH_OK?"DONE":"FLASH_SAVE");CalHub_Report(mpu);
+    if(save_sec){
+        if(side) BT_Printf("CALH,FA_AUTO,l90=%u,r90=%u,flash=%u\r\n",sec_med[0],sec_med[1],st_sec);
+        else     BT_Printf("CALH,DW_AUTO,l0=%u,r0=%u,flash=%u\r\n",sec_med[0],sec_med[1],st_sec);
+    }
+    finish((st==FLASH_OK && (!save_sec || st_sec==FLASH_OK))?"DONE":"FLASH_SAVE");CalHub_Report(mpu);
 }
 void CalHub_Service(const ModeMenu *m,MPU6050_Handle_t *mpu,uint32_t now){
     if(!CalHub_Busy())return;
