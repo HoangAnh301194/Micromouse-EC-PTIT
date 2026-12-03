@@ -120,7 +120,7 @@ static uint8_t trace(const Search *search,const Pattern *p,const float *straight
         float speed=0.0f;
         if(i<p->arcs)speed=models[p->kind[i]].speed;
         if(i>0U && models[p->kind[i-1U]].speed>speed)speed=models[p->kind[i-1U]].speed;
-        if(i>0U && i<p->arcs){
+        if(i>0U && (i<p->arcs || straight[i]>=120.0f)){
             float diag_top=fminf(search->speed,560.0f);
             if(diag_top>speed)speed=diag_top;
         }
