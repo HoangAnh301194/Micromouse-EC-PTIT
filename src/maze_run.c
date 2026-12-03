@@ -40,9 +40,9 @@
 #define MAZE_ARC_SPEED_MM_S 335.0f
 #define MAZE_ARC_MAX_W_DPS 280.0f
 #define MAZE_ARC_ALPHA_DPS2 6000.0f
-#define MAZE_ARC_ENTRY_MM 8.0f
-#define MAZE_ARC_EXIT_MM 1.5f
-#define MAZE_ARC_ANGLE_KP 20.0f
+#define MAZE_ARC_ENTRY_MM 6.5f
+#define MAZE_ARC_EXIT_MM 3.0f
+#define MAZE_ARC_ANGLE_KP 18.0f
 #define PATH_ACCEL_MM_S2 1300.0f
 #define PATH_RAD 0.01745329252f
 enum { IDLE, COUNTDOWN, OBSERVE, STRAIGHT, PIVOT, ALIGN, BRAKE,
@@ -719,12 +719,12 @@ void MazeRun_Tick(void){
     uint8_t use_fusion=(uint8_t)(mask && !near_turn);
     if(use_fusion){
         if(!DW_StepFusion(&dw,&dw_cfg,ir.ema10_adc[IR_WALL_L0],ir.ema10_adc[IR_WALL_R0],center_l,center_r,gz,0.001f,mask)){fail("WALL_PID");return;}
-        /* Balanced wall response (1.6x/1.5x) with 1.5 deg heading deadband to prevent over-twisting. */
+        /* Balanced wall response (1.6x/1.5x) with 1.0 deg heading deadband to keep nose aligned at wall loss. */
         float wall_gain=(mode==3U)?1.6f:1.5f;
         float excess_e=0.0f;
-        if(e>1.5f)excess_e=e-1.5f;
-        else if(e<-1.5f)excess_e=e+1.5f;
-        dw.output=clampf(dw.output*wall_gain-45.0f*excess_e,-dw_cfg.cap,dw_cfg.cap);
+        if(e>1.0f)excess_e=e-1.0f;
+        else if(e<-1.0f)excess_e=e+1.0f;
+        dw.output=clampf(dw.output*wall_gain-55.0f*excess_e,-dw_cfg.cap,dw_cfg.cap);
     }else if(!DW_StepHeading(&dw,&dw_cfg,target_yaw,yaw,gz,45.0f)){fail("HEADING_PID");return;}
     uint8_t sstate=(uint8_t)((mask&3U)|(use_fusion?4U:0U)|(arc_armed?8U:0U));
     if(prev_steer_state==0xFFU){
@@ -880,7 +880,7 @@ static void arm_arc(void){
         cfg.speed_mm_s=MAZE_ARC_SPEED_MM_S;
         cfg.max_w_dps=MAZE_ARC_MAX_W_DPS;
         cfg.alpha_dps2=MAZE_ARC_ALPHA_DPS2;
-        cfg.entry_mm=(straight_offset_counts>0L && !seg_cells_done)?6.0f:MAZE_ARC_ENTRY_MM;
+        cfg.entry_mm=(straight_offset_counts>0L && !seg_cells_done)?5.0f:MAZE_ARC_ENTRY_MM;
         cfg.exit_mm=MAZE_ARC_EXIT_MM;
         cfg.angle_kp=MAZE_ARC_ANGLE_KP;
     }else{
