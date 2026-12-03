@@ -345,6 +345,85 @@ static void verify_sync_and_smooth_decel(void) {
     assert(post_cross_ref<=pre_cross_ref+50.0f);
 }
 
+static void verify_defer_speed_and_handoff(void) {
+    /* 1. Early TAA at 84 mm with 380 mm/s defers, then accepts at 93.1 mm when speed drops to 320 mm/s. */
+    setup(1U); set_fast_course(1U);
+    assert(prepare_straight() && arc_armed);
+    int32_t c84 = (int32_t)lroundf(84.0f / MOTION_MM_PER_COUNT);
+    count_l = count_r = c84;
+    speed_l = speed_r = 380.0f / MOTION_MM_PER_COUNT;
+    sensors.raw_adc[IR_WALL_R0] = 200U; /* open right side triggers TAA early */
+    for (unsigned i = 0; i < 4U; ++i) {
+        ++sensors.scan_count;
+        MazeRun_Tick();
+    }
+    assert(phase == STRAIGHT && arc_armed && !arc_aborted);
+    int32_t c93 = (int32_t)lroundf(93.1f / MOTION_MM_PER_COUNT) + 2L;
+    count_l = count_r = c93;
+    speed_l = speed_r = 320.0f / MOTION_MM_PER_COUNT;
+    ++sensors.scan_count;
+    MazeRun_Tick();
+    assert(phase == ARC && !arc_armed && !arc_aborted);
+
+    /* 2. Early TAA at 84 mm with 380 mm/s defers, then aborts at 93.1 mm if still 380 mm/s. */
+    setup(1U); set_fast_course(1U);
+    assert(prepare_straight() && arc_armed);
+    count_l = count_r = c84;
+    speed_l = speed_r = 380.0f / MOTION_MM_PER_COUNT;
+    sensors.raw_adc[IR_WALL_R0] = 200U;
+    for (unsigned i = 0; i < 4U; ++i) {
+        ++sensors.scan_count;
+        MazeRun_Tick();
+    }
+    assert(phase == STRAIGHT && arc_armed && !arc_aborted);
+    count_l = count_r = c93;
+    ++sensors.scan_count;
+    MazeRun_Tick();
+    assert(phase == STRAIGHT && !arc_armed && arc_aborted);
+
+    /* 3. 67 mm and 88 mm exit offsets still arm the next arc cleanly. */
+    int32_t off67 = (int32_t)lroundf(67.0f / MOTION_MM_PER_COUNT);
+    int32_t off88 = (int32_t)lroundf(88.0f / MOTION_MM_PER_COUNT);
+    setup(1U); set_fast_course(1U);
+    reset_leg(0L, 0L, off67);
+    fast_leg_cells = 1U; fast_end_turn = 1U;
+    arm_arc();
+    assert(arc_armed && fast_arc_checked);
+    setup(1U); set_fast_course(1U);
+    reset_leg(0L, 0L, off88);
+    fast_leg_cells = 1U; fast_end_turn = 1U;
+    arm_arc();
+    assert(arc_armed && fast_arc_checked);
+
+    /* 4. Simulated 2/5/10 ms main-loop lag during 7000 PPS STRAIGHT_CONT handoff. */
+    const unsigned lags[3] = {2U, 5U, 10U};
+    ModeMenu m = {0};
+    m.page = MODE_MENU_PAGE_MAIN;
+    m.focus = m.selected = 2U; /* selected_mode(&m) == 3 */
+    for (unsigned li = 0; li < 3U; ++li) {
+        setup(1U); set_fast_course(1U);
+        assert(Maze_SetEdge(&grid, 0U, 0U, 0U, 0U));
+        assert(Maze_SetEdge(&grid, 0U, 1U, 0U, 0U));
+        assert(Maze_SetEdge(&grid, 0U, 2U, 1U, 0U));
+        grid.known[0][0] = grid.known[1][0] = grid.known[2][0] = 15U;
+        fast_route[0] = 0U; fast_route[1] = 0U; fast_route[2] = 1U; fast_count = 3U;
+        px = 0U; py = 0U; dir = 0U; steps = 0U;
+        assert(prepare_straight() && !arc_armed && fast_leg_cells == 2U);
+        speed_l = speed_r = 7000.0f;
+        /* Cross first cell center and delay main loop by lags[li] ms before MazeRun_Service runs */
+        count_l = count_r = ONEBOX_TARGET_L + 10L;
+        MazeRun_Tick();
+        assert(seg_cells_done == 1U);
+        for (unsigned ms = 0; ms < lags[li]; ++ms) {
+            count_l += 7L; count_r += 7L;
+            MazeRun_Tick();
+        }
+        /* Main loop catches up */
+        MazeRun_Service(&m, &mpu, RES_ALL, 100U + lags[li], 0U);
+        assert(seg_reported_cells == 1U && px == 0U && py == 1U && arc_armed && fast_arc_checked);
+    }
+}
+
 int main(void) {
     complete_turn(1U,2U);
     complete_turn(3U,2U);
@@ -352,6 +431,7 @@ int main(void) {
     complete_turn(3U,3U);
     fast_corridor();
     verify_sync_and_smooth_decel();
+    verify_defer_speed_and_handoff();
 
     /* In Mode 3 (or returning), missing side landmark still falls back to 93.1 mm encoder arc entry. */
     setup(1U); set_fast_course(1U);
