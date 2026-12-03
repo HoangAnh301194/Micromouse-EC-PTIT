@@ -1006,7 +1006,7 @@ static uint8_t pick_side_align_wall(void){
     return 0xFFU;
 }
 static void dispatch_cell_action(uint8_t from_phase,uint8_t mask,uint32_t now){
-    if(endpoint_align_req){
+    if(endpoint_align_req || (mode==2U && next_dir!=dir)){
         endpoint_align_req=0U;
         if((mask&4U) || next_dir!=dir){
             uint8_t sw=pick_side_align_wall();
