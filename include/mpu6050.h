@@ -369,6 +369,14 @@ MPU6050_Status MPU6050_Init(MPU6050_Handle_t *handle);
 MPU6050_Status MPU6050_Calibrate(MPU6050_Handle_t *handle);
 
 /**
+ * @brief Apply a previously saved gyro-Z bias (deg/s) without running startup calibration.
+ * @param handle Pointer to MPU6050 handle
+ * @param bias_dps Saved gyro-Z offset in deg/s
+ * @return MPU6050_OK on valid bias, MPU6050_ERROR otherwise
+ */
+MPU6050_Status MPU6050_ApplySavedBias(MPU6050_Handle_t *handle, float bias_dps);
+
+/**
  * @brief Update gyroscope readings and integrate yaw
  * @param handle Pointer to MPU6050 handle
  * @return MPU6050_Status

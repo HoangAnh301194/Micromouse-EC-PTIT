@@ -42,6 +42,7 @@
 #include "front_align.h"
 #include "turn_arc.h"
 #include "diag_straight.h"
+#include "flash_storage.h"
 #include "ir_calibration_360.h"
 #include "oled_shared.h"
 #include "ssd1306.h"
@@ -780,7 +781,13 @@ int Main_Runtime(void)
     /* Start zero-rate calibration at boot, with motor outputs locked.
      * MPU acquisition stays live; only selected tests consume its data. */
 #if defined(MODE_MENU_ONLY)
-    if (mpu_status == MPU6050_OK) (void)MPU6050_Calibrate(&mpu);
+    if (mpu_status == MPU6050_OK) {
+        MPU_Calib_Flash_t mc = {0};
+        if (Flash_LoadMPUCalibChecked(&mc) != FLASH_OK ||
+            MPU6050_ApplySavedBias(&mpu, mc.gyro_z_offset) != MPU6050_OK) {
+            (void)MPU6050_Calibrate(&mpu);
+        }
+    }
 #endif
 
     Motion_Init();

@@ -493,6 +493,39 @@ MPU6050_Status MPU6050_Calibrate(MPU6050_Handle_t *h)
     return MPU6050_OK;
 }
 
+MPU6050_Status MPU6050_ApplySavedBias(MPU6050_Handle_t *h, float bias_dps)
+{
+    if (!h || !isfinite(bias_dps) || fabsf(bias_dps) > 25.0f) {
+        return MPU6050_ERROR;
+    }
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    h->published_valid = 0U;
+    h->published_yaw_deg = 0.0f;
+    h->published_gyro_z_dps = 0.0f;
+    if (!primask) __enable_irq();
+
+    h->gyro_z_offset = bias_dps;
+    h->cal_previous_bias_dps = bias_dps;
+    h->cal_retries = 0U;
+    h->cal_failure_reason = 0U;
+    h->cal_started_ms = millis();
+    h->cal_completed_ms = h->cal_started_ms;
+    h->cal_state = 3U;
+    h->calibrating = 0U;
+    h->calibrated = 1U;
+    h->gyro_z_filtered = 0.0f;
+    h->gyro_z_lpf = 0.0f;
+    h->gyro_z_raw_corrected = 0.0f;
+    h->yaw = 0.0f;
+    h->yaw_no_deadzone = 0.0f;
+    h->yaw_raw = 0.0f;
+    h->last_update_us = 0U;
+    MPU6050_ResetCalSamples(h);
+    MPU6050_ClearNoiseWindow(h);
+    return MPU6050_OK;
+}
+
 /* nonblocking acquisition in main, two transactions per 1ms target.
  * INT_STATUS(1 byte) -> GYRO_ZOUT_H/L(2 bytes) using I2C EV/ER IRQs.
  * A repeated raw code is not itself proof of a duplicate sensor sample.
