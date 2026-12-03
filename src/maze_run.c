@@ -336,7 +336,8 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
     dw_cfg.cap=(sm==3U)?fminf(1150.0f,0.18f*(float)dw_cfg.speed_pps):fminf(1100.0f,0.35f*(float)dw_cfg.speed_pps);
     wheel_cfg=DriveWheel_CorridorDefault;wheel_cfg.max_pwm=sm==3U?1000.0f:SLOW_PWM;
     pivot_cfg=wheel_cfg;pivot_cfg.max_pwm=SLOW_PIVOT_PWM;pivot_cfg.ff.ks=120.0f;pivot_cfg.ff.kv=0.145f;
-    fa_cfg=FA_Default;fa_cfg.hold=0U;if(fa_cfg.max_pwm>350U)fa_cfg.max_pwm=350U;
+    fa_cfg=FA_Default;fa_cfg.hold=0U;fa_cfg.max_pwm=800U;fa_cfg.max_pps=4500U;
+    fa_cfg.kp_dist=6000.0f;fa_cfg.kd_dist=70.0f;fa_cfg.kp_yaw=5200.0f;fa_cfg.kg=5.5f;
     lc_cfg=loaded_lc;LC_Reset(&lc);lc_pending=0U;
     started=phase_ms=now;last_log=now;log_drops=0U;ev_drops=0U;
     evq_head=evq_tail=0U;trace_head=trace_count=trace_dump_pending=0U;
@@ -794,12 +795,12 @@ void MazeRun_Tick(void){
         uint8_t expect_arc=fast_end_turn && !arc_aborted && (arc_armed || !fast_arc_checked);
         int32_t entry_rem=expect_arc?(ONEBOX_TARGET_L-1246L):0L;
         float term_pps=expect_arc?(arc_armed?arc_cfg.speed_mm_s*TURN_ARC_COUNTS_PER_MM:fast_terminal_pps):
-                                  DriveProfile_CorridorDefault.min_end_pps;
+                                  1100.0f;
         float approach_counts=fmaxf(0.0f,(float)(rem-entry_rem));
         float limit=sqrtf(term_pps*term_pps+2.0f*FAST_DECEL_PPS2*approach_counts);
         if(arc_aborted && limit>fast_terminal_pps)limit=fast_terminal_pps;
         if(arc_armed && fast_leg_cells==1U && limit>term_pps)limit=term_pps;
-        if(!expect_arc && fast_end_front && !seg_continue && rem<=(int32_t)(ONEBOX_TARGET_L/2L) && limit>1800.0f)limit=1800.0f;
+        if(!expect_arc && fast_end_front && !seg_continue && rem<=(int32_t)(ONEBOX_TARGET_L/2L) && limit>3200.0f)limit=3200.0f;
         uint8_t bstate=(uint8_t)((expect_arc?1U:0U)|(arc_armed?2U:0U)|(arc_aborted?4U:0U)|
                                  (fast_arc_checked?8U:0U)|(fast_end_front?16U:0U)|((base>limit)?32U:0U));
         if(bstate!=prev_brake_state){
@@ -834,8 +835,10 @@ void MazeRun_Tick(void){
         if(trace_count<MAZE_TRACE_CAP)trace_count++;
     }
     if(straight_offset_counts && !seg_cells_done)ramp_ticks+=DriveProfile_CorridorDefault.ramp_ticks;
-    int32_t ramp_rem=arc_armed?target_counts:rem;
-    float ramp=DriveProfile_Ramp(&DriveProfile_CorridorDefault,ramp_ticks,target_counts,ramp_rem,base);
+    static const DriveProfile_Config maze_stop_profile={180U,420L,150L,0.05f,950.0f};
+    const DriveProfile_Config *dp=(mode==2U && !arc_armed)?&maze_stop_profile:&DriveProfile_CorridorDefault;
+    int32_t ramp_rem=(arc_armed || mode==3U)?target_counts:rem;
+    float ramp=DriveProfile_Ramp(dp,ramp_ticks,target_counts,ramp_rem,base);
     float ref_l=0.0f,ref_r=0.0f;
     DriveBase_DesaturateDiff(base*ramp,steer*ramp,mode==3U?TURN_ARC_WHEEL_MAX_PPS:6000.0f,
                              200.0f,&ref_l,&ref_r);
