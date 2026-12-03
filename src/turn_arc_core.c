@@ -247,7 +247,7 @@ uint8_t TurnArc_Step(TurnArc_State *s,
         float exit_err = s->rel_yaw_deg - s->target_angle_deg;
         s->angle_error_deg = -exit_err;
         if (exit_traveled >= c->exit_mm &&
-            (fabsf(gz_dps) <= 60.0f || exit_traveled >= c->exit_mm + 10.0f)) {
+            ((fabsf(gz_dps) <= 45.0f && fabsf(exit_err) <= 1.5f) || exit_traveled >= c->exit_mm + 12.0f)) {
             s->done = 1U;
             s->phase = TURN_ARC_PHASE_IDLE;
             s->v_ref_mm_s = s->w_target_dps = s->w_cmd_dps = 0.0f;

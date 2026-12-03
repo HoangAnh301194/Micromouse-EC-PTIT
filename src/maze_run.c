@@ -131,7 +131,7 @@ static TurnArc_Config arc_cfg;
 static TurnArc_State arc;
 static TAA_State arc_approach;
 static volatile uint8_t arc_armed, arc_started_pending, arc_pose_pending;
-static uint8_t arc_dir, arc_front_near;
+static uint8_t arc_dir, arc_front_near, arc_blind_chain;
 static uint32_t arc_scan;
 static int32_t arc_origin_counts;
 static float arc_start_mm, arc_last_mm, arc_forward_mm, arc_outgoing_mm, arc_entry_lat_mm;
@@ -328,16 +328,16 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
     uint32_t p=irq_lock();
     run_mpu=mpu; mode=sm; returning=seen_goal=finish_after_turn=0U;px=py=dir=0U;steps=0U;
     endpoint_align_req=full_map_done=0U;side_align_dir=side_align_final=0xFFU;
-    arc_armed=arc_started_pending=arc_pose_pending=0U;arc_entry_lat_mm=0.0f;
+    arc_armed=arc_started_pending=arc_pose_pending=0U;arc_entry_lat_mm=0.0f;arc_blind_chain=0U;
     if(sm==2U)memset(grid.visited,0,sizeof grid.visited);
     fast_terminal_pps=fminf(MAZE_ARC_SPEED_MM_S,(float)fast_pps/TURN_ARC_COUNTS_PER_MM)*TURN_ARC_COUNTS_PER_MM;
     dw_cfg=DW_Default;dw_cfg.speed_pps=sm==3U?fast_pps:explore_pps;
     dw_cfg.cells=1U;dw_cfg.ki=500.0f;dw_cfg.kd=35.0f;dw_cfg.kg=2.5f;
-    dw_cfg.cap=(sm==3U)?fminf(1150.0f,0.18f*(float)dw_cfg.speed_pps):fminf(1100.0f,0.35f*(float)dw_cfg.speed_pps);
+    dw_cfg.cap=(sm==3U)?fminf(1150.0f,0.18f*(float)dw_cfg.speed_pps):fminf(700.0f,0.16f*(float)dw_cfg.speed_pps);
     wheel_cfg=DriveWheel_CorridorDefault;wheel_cfg.max_pwm=sm==3U?1000.0f:SLOW_PWM;
     pivot_cfg=wheel_cfg;pivot_cfg.max_pwm=SLOW_PIVOT_PWM;pivot_cfg.ff.ks=120.0f;pivot_cfg.ff.kv=0.145f;
-    fa_cfg=FA_Default;fa_cfg.hold=0U;fa_cfg.max_pwm=800U;fa_cfg.max_pps=4500U;
-    fa_cfg.kp_dist=6000.0f;fa_cfg.kd_dist=70.0f;fa_cfg.kp_yaw=5200.0f;fa_cfg.kg=5.5f;
+    fa_cfg=FA_Default;fa_cfg.hold=0U;fa_cfg.max_pwm=750U;fa_cfg.max_pps=4200U;
+    fa_cfg.kp_dist=5600.0f;fa_cfg.kd_dist=70.0f;fa_cfg.kp_yaw=3400.0f;fa_cfg.kd_yaw=55.0f;fa_cfg.kg=7.0f;
     lc_cfg=loaded_lc;LC_Reset(&lc);lc_pending=0U;
     started=phase_ms=now;last_log=now;log_drops=0U;ev_drops=0U;
     evq_head=evq_tail=0U;trace_head=trace_count=trace_dump_pending=0U;
@@ -509,6 +509,8 @@ static void step_arc(int32_t l,int32_t r){
         }
         reset_leg(l,r,(int32_t)lroundf(eff_out_mm/MOTION_MM_PER_COUNT));
         arc_entry_lat_mm=0.0f;
+        if(arc_approach.event==LC_EDGE_NONE){if(arc_blind_chain<255U)arc_blind_chain++;}
+        else arc_blind_chain=0U;
         target_yaw=grid_yaw(arc_dir);
         phase_ms=millis();
         arc_pose_pending=1U;
@@ -747,8 +749,8 @@ void MazeRun_Tick(void){
     uint8_t use_fusion=(uint8_t)(mask && !near_turn);
     if(use_fusion){
         if(!DW_StepFusion(&dw,&dw_cfg,ir.ema10_adc[IR_WALL_L0],ir.ema10_adc[IR_WALL_R0],center_l,center_r,gz,0.001f,mask)){fail("WALL_PID");return;}
-        /* Balanced wall response (1.6x/1.5x) with 1.0 deg heading deadband to keep nose aligned at wall loss. */
-        float wall_gain=(mode==3U)?1.6f:1.5f;
+        /* Balanced wall response (1.6x/1.25x) with 1.0 deg heading deadband to keep nose aligned at wall loss. */
+        float wall_gain=(mode==3U)?1.6f:1.25f;
         float excess_e=0.0f;
         if(e>1.0f)excess_e=e-1.0f;
         else if(e<-1.0f)excess_e=e+1.0f;
@@ -759,13 +761,13 @@ void MazeRun_Tick(void){
         steer_smoothed=dw.output;
         steer_slew_ticks=0U;
     }else if(sstate!=prev_steer_state){
-        if(((sstate^prev_steer_state)&4U)!=0U)steer_slew_ticks=8U;
+        steer_slew_ticks=12U;
         evq_push(EV_STEER_SW,mask,(uint8_t)(prev_steer_state&3U),
                  use_fusion,arc_armed,(int32_t)lroundf(dw.output*10.0f),(int32_t)lroundf(e*10.0f),0L,0L);
     }
     if(sstate!=prev_steer_state)prev_steer_state=sstate;
     if(steer_slew_ticks>0U){
-        float delta=clampf(dw.output-steer_smoothed,-100.0f,100.0f);
+        float delta=clampf(dw.output-steer_smoothed,-70.0f,70.0f);
         steer_smoothed+=delta;
         steer_slew_ticks--;
     }else{
@@ -840,7 +842,7 @@ void MazeRun_Tick(void){
     int32_t ramp_rem=(arc_armed || mode==3U)?target_counts:rem;
     float ramp=DriveProfile_Ramp(dp,ramp_ticks,target_counts,ramp_rem,base);
     float ref_l=0.0f,ref_r=0.0f;
-    DriveBase_DesaturateDiff(base*ramp,steer*ramp,mode==3U?TURN_ARC_WHEEL_MAX_PPS:6000.0f,
+    DriveBase_DesaturateDiff(base*ramp,steer*ramp,mode==3U?TURN_ARC_WHEEL_MAX_PPS:7000.0f,
                              200.0f,&ref_l,&ref_r);
     DriveWheel_StepForwardReserve(&wheels,&wheel_cfg,mode==3U?0.0f:SLOW_STEER_RESERVE_PWM,ref_l,ref_r,
                                   Encoder_GetLeftSpeedPPS(),Encoder_GetRightSpeedPPS(),&pl,&pr);
@@ -913,7 +915,11 @@ static void arm_arc(void){
     }else heading=Maze_NextExploreDir(&grid,cx,cy,dir,returning);
     if(heading>3U){reason="NO_NEXT_DIR";goto done_arm;}
     uint8_t diff=(uint8_t)((heading+4U-dir)&3U);
-    if(diff!=1U && diff!=3U){reason="NO_TURN";goto done_arm;}
+    if(diff!=1U && diff!=3U){arc_blind_chain=0U;reason="NO_TURN";goto done_arm;}
+    if(arc_blind_chain>=5U &&
+       (grid.walls[cy][cx]&((1U<<dir)|(1U<<((dir+3U)&3U))|(1U<<((dir+1U)&3U))))!=0U){
+        arc_blind_chain=0U;reason="CHAIN_ALIGN";goto done_arm;
+    }
     TurnArc_Config cfg;
     TurnArc_GetPreset(mode==3U?FAST_TURN_PRESET:TURN_ARC_SS90E,diff==3U?1:-1,&cfg);
     float mode_mm_s=(float)(mode==3U?fast_pps:explore_pps)/TURN_ARC_COUNTS_PER_MM;
@@ -926,6 +932,7 @@ static void arm_arc(void){
         cfg.exit_mm=MAZE_ARC_EXIT_MM;
         cfg.angle_kp=MAZE_ARC_ANGLE_KP;
         cfg.gyro_rate_kp=MAZE_ARC_GYRO_RATE_KP;
+        cfg.heading_kp=9.0f;
     }else{
         float ratio=mode_mm_s/cfg.speed_mm_s;
         float max_w=fminf(600.0f,cfg.max_w_dps*ratio);
@@ -936,6 +943,7 @@ static void arm_arc(void){
         cfg.max_w_dps=fmaxf(120.0f,max_w);
         cfg.alpha_dps2=fminf(5500.0f,cfg.alpha_dps2*ratio*ratio);
         cfg.angle_kp=MAZE_ARC_ANGLE_KP;
+        cfg.heading_kp=9.0f;
     }
     TAA_Config approach={cfg.dir,TAA_FEATURE_EITHER,0.0f,0.0f};
 
@@ -997,6 +1005,7 @@ static uint8_t prepare_straight(void){
         irq_unlock(p);
     }
     arm_arc();
+    if(mode==3U && fast_leg_cells==1U && !arc_armed)fast_end_turn=0U;
     return 1U;
 }
 static uint8_t report_arc(void){
@@ -1036,6 +1045,7 @@ static uint8_t pick_side_align_wall(void){
     return 0xFFU;
 }
 static void dispatch_cell_action(uint8_t from_phase,uint8_t mask,uint32_t now){
+    arc_blind_chain=0U;
     if(endpoint_align_req || (mode==2U && next_dir==((dir+2U)&3U))){
         endpoint_align_req=0U;
         if((mask&4U) || next_dir!=dir){
