@@ -422,6 +422,27 @@ static void verify_defer_speed_and_handoff(void) {
         MazeRun_Service(&m, &mpu, RES_ALL, 100U + lags[li], 0U);
         assert(seg_reported_cells == 1U && px == 0U && py == 1U && arc_armed && fast_arc_checked);
     }
+
+    /* 5. Mode 3 with end_mode=1 plans both outbound to goal and verified return to (0,0). */
+    assert(Maze_Init(&grid, 3U, 2U, 2U, 2U, 2U, 1U));
+    assert(Maze_SetEdge(&grid, 0U, 0U, 0U, 0U));
+    assert(Maze_SetEdge(&grid, 0U, 1U, 0U, 0U));
+    assert(Maze_SetEdge(&grid, 0U, 2U, 1U, 0U));
+    assert(Maze_SetEdge(&grid, 1U, 2U, 1U, 0U));
+    for (uint8_t y = 0; y < 3U; ++y)
+        for (uint8_t x = 0; x < 3U; ++x)
+            grid.known[y][x] = 15U;
+    mode = 3U; fast_pps = 7000U; seen_goal = returning = 0U;
+    assert(plan_fast());
+    assert(fast_goal_steps == 4U && fast_count == 8U);
+    px = 2U; py = 2U; dir = 1U; steps = fast_goal_steps;
+    phase = OBSERVE; obs_mask = 0U; locked = 1U;
+    plan_cell(0U);
+    assert(seen_goal && returning && !finish_after_turn && next_dir == fast_route[fast_goal_steps]);
+    px = 0U; py = 0U; dir = 2U; steps = fast_count;
+    phase = OBSERVE; obs_mask = 0U;
+    plan_cell(0U);
+    assert(finish_after_turn && next_dir == 0U);
 }
 
 int main(void) {
