@@ -36,11 +36,11 @@
 #define ARC_EXIT_MAX_MM (0.75f * ONEBOX_CELL_MM)
 #define FAST_DECEL_PPS2 16000.0f
 #define FAST_TURN_PRESET TURN_ARC_SS90F
-#define MAZE_ARC_WHEEL_SAFE_PPS 6500.0f
-#define MAZE_ARC_SPEED_MM_S 305.0f
-#define MAZE_ARC_MAX_W_DPS 245.0f
-#define MAZE_ARC_ALPHA_DPS2 5800.0f
-#define MAZE_ARC_ENTRY_MM 6.0f
+#define MAZE_ARC_WHEEL_SAFE_PPS 7500.0f
+#define MAZE_ARC_SPEED_MM_S 335.0f
+#define MAZE_ARC_MAX_W_DPS 280.0f
+#define MAZE_ARC_ALPHA_DPS2 6000.0f
+#define MAZE_ARC_ENTRY_MM 8.0f
 #define MAZE_ARC_EXIT_MM 1.5f
 #define MAZE_ARC_ANGLE_KP 20.0f
 #define PATH_ACCEL_MM_S2 1300.0f
@@ -329,7 +329,7 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
     fast_terminal_pps=fminf(MAZE_ARC_SPEED_MM_S,(float)fast_pps/TURN_ARC_COUNTS_PER_MM)*TURN_ARC_COUNTS_PER_MM;
     dw_cfg=DW_Default;dw_cfg.speed_pps=sm==3U?fast_pps:explore_pps;
     dw_cfg.cells=1U;dw_cfg.ki=500.0f;dw_cfg.kd=35.0f;dw_cfg.kg=2.5f;
-    dw_cfg.cap=(sm==3U)?fminf(1450.0f,0.22f*(float)dw_cfg.speed_pps):fminf(1200.0f,0.35f*(float)dw_cfg.speed_pps);
+    dw_cfg.cap=(sm==3U)?fminf(1150.0f,0.18f*(float)dw_cfg.speed_pps):fminf(1100.0f,0.35f*(float)dw_cfg.speed_pps);
     wheel_cfg=DriveWheel_CorridorDefault;wheel_cfg.max_pwm=SLOW_PWM;
     pivot_cfg=wheel_cfg;pivot_cfg.max_pwm=SLOW_PIVOT_PWM;pivot_cfg.ff.ks=120.0f;pivot_cfg.ff.kv=0.145f;
     fa_cfg=FA_Default;fa_cfg.hold=0U;if(fa_cfg.max_pwm>350U)fa_cfg.max_pwm=350U;
@@ -713,19 +713,18 @@ void MazeRun_Tick(void){
                                seg_cell_end_counts+(seg_continue?ONEBOX_TARGET_L:0L);
     }
     uint8_t near_turn=(uint8_t)(arc_armed &&
-        ((avg-arc_origin_counts)>=(int32_t)lroundf(55.0f/MOTION_MM_PER_COUNT) ||
+        ((avg-arc_origin_counts)>=(int32_t)lroundf(45.0f/MOTION_MM_PER_COUNT) ||
          arc_approach.open_samples>0U ||
-         arc_approach.event!=LC_EDGE_NONE ||
-         ((arc_cfg.dir<0)?!(mask&2U):!(mask&1U))));
+         arc_approach.event!=LC_EDGE_NONE));
     uint8_t use_fusion=(uint8_t)(mask && !near_turn);
     if(use_fusion){
         if(!DW_StepFusion(&dw,&dw_cfg,ir.ema10_adc[IR_WALL_L0],ir.ema10_adc[IR_WALL_R0],center_l,center_r,gz,0.001f,mask)){fail("WALL_PID");return;}
-        /* Amplify wall response for crisp centering; only apply grid-heading restore beyond 3.5 deg. */
-        float wall_gain=(mode==3U)?2.2f:1.8f;
+        /* Balanced wall response (1.6x/1.5x) with 1.5 deg heading deadband to prevent over-twisting. */
+        float wall_gain=(mode==3U)?1.6f:1.5f;
         float excess_e=0.0f;
-        if(e>3.5f)excess_e=e-3.5f;
-        else if(e<-3.5f)excess_e=e+3.5f;
-        dw.output=clampf(dw.output*wall_gain-55.0f*excess_e,-dw_cfg.cap,dw_cfg.cap);
+        if(e>1.5f)excess_e=e-1.5f;
+        else if(e<-1.5f)excess_e=e+1.5f;
+        dw.output=clampf(dw.output*wall_gain-45.0f*excess_e,-dw_cfg.cap,dw_cfg.cap);
     }else if(!DW_StepHeading(&dw,&dw_cfg,target_yaw,yaw,gz,45.0f)){fail("HEADING_PID");return;}
     uint8_t sstate=(uint8_t)((mask&3U)|(use_fusion?4U:0U)|(arc_armed?8U:0U));
     if(prev_steer_state==0xFFU){
@@ -881,7 +880,7 @@ static void arm_arc(void){
         cfg.speed_mm_s=MAZE_ARC_SPEED_MM_S;
         cfg.max_w_dps=MAZE_ARC_MAX_W_DPS;
         cfg.alpha_dps2=MAZE_ARC_ALPHA_DPS2;
-        cfg.entry_mm=(straight_offset_counts>0L && !seg_cells_done)?5.0f:MAZE_ARC_ENTRY_MM;
+        cfg.entry_mm=(straight_offset_counts>0L && !seg_cells_done)?6.0f:MAZE_ARC_ENTRY_MM;
         cfg.exit_mm=MAZE_ARC_EXIT_MM;
         cfg.angle_kp=MAZE_ARC_ANGLE_KP;
     }else{

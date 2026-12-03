@@ -346,12 +346,12 @@ static void verify_sync_and_smooth_decel(void) {
 }
 
 static void verify_defer_speed_and_handoff(void) {
-    /* 1. Early TAA at 84 mm with 420 mm/s defers, then accepts at 93.1 mm when speed drops to 340 mm/s. */
+    /* 1. Early TAA at 84 mm with 460 mm/s defers, then accepts at 93.1 mm when speed drops to 350 mm/s. */
     setup(1U); set_fast_course(1U);
     assert(prepare_straight() && arc_armed);
     int32_t c84 = (int32_t)lroundf(84.0f / MOTION_MM_PER_COUNT);
     count_l = count_r = c84;
-    speed_l = speed_r = 420.0f / MOTION_MM_PER_COUNT;
+    speed_l = speed_r = 460.0f / MOTION_MM_PER_COUNT;
     sensors.raw_adc[IR_WALL_R0] = 200U; /* open right side triggers TAA early */
     for (unsigned i = 0; i < 4U; ++i) {
         ++sensors.scan_count;
@@ -360,16 +360,16 @@ static void verify_defer_speed_and_handoff(void) {
     assert(phase == STRAIGHT && arc_armed && !arc_aborted);
     int32_t c93 = (int32_t)lroundf(93.1f / MOTION_MM_PER_COUNT) + 2L;
     count_l = count_r = c93;
-    speed_l = speed_r = 340.0f / MOTION_MM_PER_COUNT;
+    speed_l = speed_r = 350.0f / MOTION_MM_PER_COUNT;
     ++sensors.scan_count;
     MazeRun_Tick();
     assert(phase == ARC && !arc_armed && !arc_aborted);
 
-    /* 2. Early TAA at 84 mm with 420 mm/s defers, then aborts at 93.1 mm if still 420 mm/s. */
+    /* 2. Early TAA at 84 mm with 460 mm/s defers, then aborts at 93.1 mm if still 460 mm/s. */
     setup(1U); set_fast_course(1U);
     assert(prepare_straight() && arc_armed);
     count_l = count_r = c84;
-    speed_l = speed_r = 420.0f / MOTION_MM_PER_COUNT;
+    speed_l = speed_r = 460.0f / MOTION_MM_PER_COUNT;
     sensors.raw_adc[IR_WALL_R0] = 200U;
     for (unsigned i = 0; i < 4U; ++i) {
         ++sensors.scan_count;
