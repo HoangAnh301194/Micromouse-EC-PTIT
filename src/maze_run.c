@@ -386,9 +386,10 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
     fa_cfg=FA_Default;fa_cfg.hold=0U;fa_cfg.max_pwm=750U;fa_cfg.max_pps=4200U;
     fa_cfg.kp_dist=5600.0f;fa_cfg.kd_dist=70.0f;fa_cfg.kp_yaw=3400.0f;fa_cfg.kd_yaw=55.0f;fa_cfg.kg=7.0f;
     lc_cfg=loaded_lc;LC_Reset(&lc);lc_pending=0U;
-    started=phase_ms=now;last_log=now;log_drops=0U;ev_drops=0U;
+    uint32_t t0=millis();
+    started=phase_ms=t0;last_log=t0;log_drops=0U;ev_drops=0U;
     evq_head=evq_tail=0U;trace_head=trace_count=trace_dump_pending=0U;
-    center_n=center_sum_l=center_sum_r=center_scan=0U;center_ms=now;
+    center_n=center_sum_l=center_sum_r=center_scan=0U;center_ms=t0;
     center_min_l=center_min_r=4095U;center_max_l=center_max_r=0U;
     center_l=saved_l;center_r=saved_r;last_countdown=0U;failure=0;
     map_tx=0U;

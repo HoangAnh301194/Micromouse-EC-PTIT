@@ -196,7 +196,7 @@ static void fit(Search *search,const Pattern *p){
     }
 }
 
-static void route_patterns(Search *search,uint8_t from,uint8_t to){
+static void route_patterns(Search *search,uint8_t from,uint8_t to,uint8_t allow_3arc){
     if(((to+8U-from)&7U)==4U){
         for(int8_t sign=-1;sign<=1;sign+=2){
             Pattern p={{from,to},{TURN_ARC_SS180},{sign},1U};
@@ -207,7 +207,7 @@ static void route_patterns(Search *search,uint8_t from,uint8_t to){
         uint8_t entry=(uint8_t)((d+8U-from)&7U);
         for(uint8_t e=1U;e<8U;e+=2U){
             uint8_t delta=(uint8_t)((e+8U-d)&7U);
-            if(delta==4U)continue;
+            if(delta==4U || (delta && !allow_3arc))continue;
             uint8_t exit=(uint8_t)((to+8U-e)&7U);
             Pattern p={
                 {from,d,e,to},
@@ -256,7 +256,7 @@ uint8_t MazePath_Plan(const MazeGrid *grid,uint8_t x,uint8_t y,uint8_t dir,
         search.max_distance=(i+1U)*ONEBOX_CELL_MM+25.0f;
         search.best=search.max_distance+1.0f;
         search.out=&candidate;
-        route_patterns(&search,dir*2U,d*2U);
+        route_patterns(&search,dir*2U,d*2U,changes<=4U);
         if(candidate.count){
             candidate.x=x;candidate.y=y;candidate.dir=d;candidate.cells=i+1U;
             *out=candidate;
