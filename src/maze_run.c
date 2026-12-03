@@ -328,7 +328,8 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
     if(sm==2U)memset(grid.visited,0,sizeof grid.visited);
     fast_terminal_pps=fminf(MAZE_ARC_SPEED_MM_S,(float)fast_pps/TURN_ARC_COUNTS_PER_MM)*TURN_ARC_COUNTS_PER_MM;
     dw_cfg=DW_Default;dw_cfg.speed_pps=sm==3U?fast_pps:explore_pps;
-    dw_cfg.cells=1U;dw_cfg.cap=(sm==3U)?fminf(1100.0f,0.18f*(float)dw_cfg.speed_pps):(0.4f*dw_cfg.speed_pps);
+    dw_cfg.cells=1U;dw_cfg.ki=500.0f;dw_cfg.kd=35.0f;dw_cfg.kg=2.5f;
+    dw_cfg.cap=(sm==3U)?fminf(1450.0f,0.22f*(float)dw_cfg.speed_pps):fminf(1200.0f,0.35f*(float)dw_cfg.speed_pps);
     wheel_cfg=DriveWheel_CorridorDefault;wheel_cfg.max_pwm=SLOW_PWM;
     pivot_cfg=wheel_cfg;pivot_cfg.max_pwm=SLOW_PIVOT_PWM;pivot_cfg.ff.ks=120.0f;pivot_cfg.ff.kv=0.145f;
     fa_cfg=FA_Default;fa_cfg.hold=0U;if(fa_cfg.max_pwm>350U)fa_cfg.max_pwm=350U;
@@ -714,8 +715,12 @@ void MazeRun_Tick(void){
     uint8_t use_fusion=(uint8_t)(mask && !arc_armed);
     if(use_fusion){
         if(!DW_StepFusion(&dw,&dw_cfg,ir.ema10_adc[IR_WALL_L0],ir.ema10_adc[IR_WALL_R0],center_l,center_r,gz,0.001f,mask)){fail("WALL_PID");return;}
-        /* Blend a grid-heading restoring term so wall centering responds at full cap without twisting >5 deg. */
-        dw.output=clampf(dw.output-28.0f*e,-dw_cfg.cap,dw_cfg.cap);
+        /* Amplify wall response for crisp centering; only apply grid-heading restore beyond 3.5 deg. */
+        float wall_gain=(mode==3U)?2.2f:1.8f;
+        float excess_e=0.0f;
+        if(e>3.5f)excess_e=e-3.5f;
+        else if(e<-3.5f)excess_e=e+3.5f;
+        dw.output=clampf(dw.output*wall_gain-55.0f*excess_e,-dw_cfg.cap,dw_cfg.cap);
     }else if(!DW_StepHeading(&dw,&dw_cfg,target_yaw,yaw,gz,45.0f)){fail("HEADING_PID");return;}
     uint8_t sstate=(uint8_t)((mask&3U)|(use_fusion?4U:0U)|(arc_armed?8U:0U));
     if(prev_steer_state==0xFFU){
