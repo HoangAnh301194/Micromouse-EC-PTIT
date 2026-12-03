@@ -742,6 +742,7 @@ void MazeRun_Tick(void){
         float limit=sqrtf(term_pps*term_pps+2.0f*FAST_DECEL_PPS2*approach_counts);
         if(arc_aborted && limit>fast_terminal_pps)limit=fast_terminal_pps;
         if(arc_armed && fast_leg_cells==1U && limit>term_pps)limit=term_pps;
+        if(!expect_arc && fast_end_front && !seg_continue && rem<=(int32_t)(ONEBOX_TARGET_L/2L) && limit>1800.0f)limit=1800.0f;
         uint8_t bstate=(uint8_t)((expect_arc?1U:0U)|(arc_armed?2U:0U)|(arc_aborted?4U:0U)|
                                  (fast_arc_checked?8U:0U)|(fast_end_front?16U:0U)|((base>limit)?32U:0U));
         if(bstate!=prev_brake_state){
