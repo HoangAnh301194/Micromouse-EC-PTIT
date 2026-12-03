@@ -67,6 +67,7 @@ void TurnArc_GetPreset(uint8_t kind, int8_t dir, TurnArc_Config *out)
         break;
     case TURN_ARC_SD45:
     case TURN_ARC_DS45:
+        out->angle_kp = 10.0f;
         out->speed_mm_s = 246.4f;
         out->max_w_dps = 291.2f;
         out->alpha_dps2 = 2007.0f;
@@ -75,6 +76,7 @@ void TurnArc_GetPreset(uint8_t kind, int8_t dir, TurnArc_Config *out)
         break;
     case TURN_ARC_SD135:
     case TURN_ARC_DS135:
+        out->angle_kp = 10.0f;
         out->speed_mm_s = 225.0f;
         out->max_w_dps = 235.0f;
         out->alpha_dps2 = 1550.0f;
@@ -82,6 +84,7 @@ void TurnArc_GetPreset(uint8_t kind, int8_t dir, TurnArc_Config *out)
         out->exit_mm = 10.0f;
         break;
     case TURN_ARC_DD90:
+        out->angle_kp = 10.0f;
         out->speed_mm_s = 230.0f;
         out->max_w_dps = 368.0f;
         out->alpha_dps2 = 2645.0f;
@@ -230,7 +233,10 @@ uint8_t TurnArc_Step(TurnArc_State *s,
             if (s->phase == TURN_ARC_PHASE_DECEL) {
                 float w_env = sqrtf(2.0f * c->alpha_dps2 * rem_mag);
                 float w_prop = rem_mag * c->angle_kp;
-                w_mag = clamp_f((w_env < w_prop) ? w_env : w_prop, 25.0f, c->max_w_dps);
+                float min_w = (c->kind == TURN_ARC_SD45 || c->kind == TURN_ARC_DS45 ||
+                               c->kind == TURN_ARC_SD135 || c->kind == TURN_ARC_DS135 ||
+                               c->kind == TURN_ARC_DD90) ? 45.0f : 25.0f;
+                w_mag = clamp_f((w_env < w_prop) ? w_env : w_prop, min_w, c->max_w_dps);
             }
 
             s->v_ref_mm_s = c->speed_mm_s;
