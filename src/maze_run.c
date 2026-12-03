@@ -712,7 +712,12 @@ void MazeRun_Tick(void){
         target_counts=mode==3U?(int32_t)fast_leg_cells*ONEBOX_TARGET_L-corr_counts:
                                seg_cell_end_counts+(seg_continue?ONEBOX_TARGET_L:0L);
     }
-    uint8_t use_fusion=(uint8_t)(mask && !arc_armed);
+    uint8_t near_turn=(uint8_t)(arc_armed &&
+        ((avg-arc_origin_counts)>=(int32_t)lroundf(55.0f/MOTION_MM_PER_COUNT) ||
+         arc_approach.open_samples>0U ||
+         arc_approach.event!=LC_EDGE_NONE ||
+         ((arc_cfg.dir<0)?!(mask&2U):!(mask&1U))));
+    uint8_t use_fusion=(uint8_t)(mask && !near_turn);
     if(use_fusion){
         if(!DW_StepFusion(&dw,&dw_cfg,ir.ema10_adc[IR_WALL_L0],ir.ema10_adc[IR_WALL_R0],center_l,center_r,gz,0.001f,mask)){fail("WALL_PID");return;}
         /* Amplify wall response for crisp centering; only apply grid-heading restore beyond 3.5 deg. */
@@ -1101,7 +1106,7 @@ static void countdown(uint32_t now){
         }
     }
     if(elapsed<3000U)return;
-    if(center_n>=35U && center_max_l-center_min_l<=80U && center_max_r-center_min_r<=80U){
+    if((!saved_l || !saved_r) && center_n>=35U && center_max_l-center_min_l<=80U && center_max_r-center_min_r<=80U){
         center_l=(uint16_t)(center_sum_l/center_n);center_r=(uint16_t)(center_sum_r/center_n);
     }
     if(!center_l || !center_r){fail("NEED_CENTERED_START");return;}
