@@ -12,6 +12,9 @@ def main():
     m = MazeState()
     cfg = "MAZE,VALUES,size=5,gx1=4,gy1=4,gx2=4,gy2=4,end_mode=0,exp_pps=5000,fast_pps=7000,busy=0"
     assert m.apply(cfg) and m.config["exp_pps"] == 5000
+    assert m.apply(cfg.replace("end_mode=0", "end_mode=2")) and m.config["end_mode"] == 2
+    assert "ignored" in m.apply(cfg.replace("end_mode=0", "end_mode=3"))
+    assert m.apply(cfg) and m.config["end_mode"] == 0
     assert m.n == 16
     rows = m._boundary(5)
     raw = b"MAP1"+bytes((5,5,0,0))+bytes(v for row in rows for v in row)

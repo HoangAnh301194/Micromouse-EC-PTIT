@@ -268,6 +268,9 @@ class Dashboard:
         self.test_stream_running = False
         self.onebox_start_pending = False
         self.quick_target = None
+        self._quick_nav_expect_snap = False
+        self._quick_nav_timer = None
+        self._quick_nav_wait_until = 0.0
         self.quick_buttons = []
         self.active_data_stream = None
         self.sensor_mask = dict.fromkeys(("IR", "MPU", "ENC", "MOTOR"), False)
@@ -1221,6 +1224,32 @@ class Dashboard:
             "IR Test", "Encoder Test", "MPU Test", "All Sensors Test"
         ))
 
+    def _cancel_quick_nav(self, clear_target: bool = True):
+        if self._quick_nav_timer is not None:
+            try:
+                self.root.after_cancel(self._quick_nav_timer)
+            except tk.TclError:
+                pass
+            self._quick_nav_timer = None
+        self._quick_nav_expect_snap = False
+        if clear_target:
+            self.quick_target = None
+            self._quick_nav_wait_until = 0.0
+
+    def _send_quick_nav_probe(self):
+        self._quick_nav_timer = None
+        if not self.quick_target or not self.menu_ready:
+            self._cancel_quick_nav()
+            return
+        self._quick_nav_expect_snap = True
+        self._quick_nav_wait_until = time.monotonic() + 1.2
+        self.reader._enqueue(b"?")
+
+    def _schedule_quick_nav_probe(self, delay_ms: int):
+        self._cancel_quick_nav(clear_target=False)
+        self._quick_nav_wait_until = time.monotonic() + max(1.2, delay_ms / 1000.0 + 0.8)
+        self._quick_nav_timer = self.root.after(delay_ms, self._send_quick_nav_probe)
+
     def quick_select_mode(self, target_id: str):
         if not self.menu_ready:
             self.status.set("Chưa sẵn sàng menu SPP (kiểm tra kết nối COM).")
@@ -1228,18 +1257,23 @@ class Dashboard:
         if self.onebox_start_pending or (self.test_stream_running and not self._is_passive_stream()):
             self.status.set("Đang chạy bài test chuyển động — nhấn Stop Test trước khi đổi mode.")
             return
+        now = time.monotonic()
+        if self.quick_target == target_id and now < self._quick_nav_wait_until:
+            return
+        self._cancel_quick_nav()
         self.quick_target = target_id
         if self._is_passive_stream():
             self.reader._enqueue(b"P")
             self.test_stream_running = False
             self.status.set(f"Đang dừng stream và chuyển nhanh tới {target_id} ...")
             self._update_test_controls()
-            self.root.after(80, lambda tid=target_id: self.reader._enqueue(b"?") if self.quick_target == tid else None)
+            self._schedule_quick_nav_probe(80)
             return
         self.status.set(f"Đang chuyển nhanh tới {target_id} ...")
-        self.reader._enqueue(b"?")
+        self._send_quick_nav_probe()
 
     def _step_quick_nav(self, page: str, focus: str, selected: str):
+        self._cancel_quick_nav(clear_target=False)
         target = self.quick_target
         if not target or target not in self._QUICK_PATHS:
             self.quick_target = None
@@ -1252,13 +1286,13 @@ class Dashboard:
         if (target == "DW" and page == "Double Wall" and selected == "Calibrate + Run") or (
             target == "FA" and page == "Front Align" and selected == "Calibrate + Run"
         ) or (
-            page == final_page and selected == final_opt
+            page == final_page and selected == final_opt and (final_page != "Main" or focus == final_opt or target == "CAL")
         ):
             self.quick_target = None
             return
         if page == "Main" and selected == "Calibration" and target != "CAL":
             self.reader._enqueue(b"K")
-            self.root.after(100, lambda: self.reader._enqueue(b"?") if self.quick_target else None)
+            self._schedule_quick_nav_probe(140)
             return
         desired = next((opt for p, opt in path if p == page), None)
         if desired is None:
@@ -1272,7 +1306,7 @@ class Dashboard:
         steps = (idx_target + 1) if idx_cur < 0 else (idx_target - idx_cur) % len(opts)
         cmd = (b"N" * steps) + b"K"
         self.reader._enqueue(cmd)
-        self.root.after(120, lambda: self.reader._enqueue(b"?") if self.quick_target else None)
+        self._schedule_quick_nav_probe(300 if (page == "Calibration" or steps >= 5) else 150)
 
     def _set_menu_ready(self, ready: bool):
         self.menu_ready = ready
@@ -1280,6 +1314,7 @@ class Dashboard:
         self.next_btn.configure(state=state)
         self.select_btn.configure(state=state)
         if not ready:
+            self._cancel_quick_nav()
             self.sensor_mask = dict.fromkeys(self.sensor_mask, False)
             self.sensor_live.clear()
             self.wheel_preview = False
@@ -1575,14 +1610,14 @@ class Dashboard:
             self.maze_note.set(line)
         elif line.startswith(("MAZE,GOAL_REACHED,","MAZE,FLASH,")):
             self.maze_note.set(line)
-        if line.startswith("Menu snapshot: ") and self.quick_target:
+        if line.startswith("Menu snapshot: ") and self.quick_target and self._quick_nav_expect_snap:
             try:
                 parts = [p.strip() for p in line[len("Menu snapshot: "):].split("|")]
                 snap_page = parts[0]
                 kv = dict(p.split("=", 1) for p in parts[1:] if "=" in p)
                 self._step_quick_nav(snap_page, kv.get("focus", "None"), kv.get("selected", "None"))
             except (ValueError, KeyError, IndexError):
-                self.quick_target = None
+                self._cancel_quick_nav()
         if line.startswith("DW,MENU,"):
             try:
                 fields = dict(x.split("=", 1) for x in line.split(",")[2:])
@@ -2285,6 +2320,8 @@ class Dashboard:
             self.maze_speed.set(str(cfg["exp_pps"]))
             self.maze_fast.set(str(cfg["fast_pps"]))
             self.maze_running=kv_fields(line).get("busy")=="1"
+            if self.maze_note.get().startswith("Waiting for firmware configuration"):
+                self.maze_note.set(f"Config applied: size={cfg['size']}, end_mode={cfg['end_mode']}, base={cfg['exp_pps']}, fast={cfg['fast_pps']} — ready for Start.")
         if changed:
             self.map_status.set(changed)
             self.maze_dirty = True

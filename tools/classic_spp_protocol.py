@@ -119,7 +119,7 @@ class MazeState:
                 cfg = {k:int(v[k]) for k in keys}
                 n,a,b,c,d = (cfg[k] for k in keys[:5])
                 if (not 2<=n<=16 or not 0<=a<=c<n or not 0<=b<=d<n or (c==0 and d==0)
-                    or cfg["end_mode"] not in (0,1) or not 1200<=cfg["exp_pps"]<=6000
+                    or cfg["end_mode"] not in (0,1,2) or not 1200<=cfg["exp_pps"]<=6000
                     or not 2000<=cfg["fast_pps"]<=8000):
                     raise ValueError("config")
                 self.config = cfg
