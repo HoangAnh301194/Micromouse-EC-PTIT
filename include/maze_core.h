@@ -26,6 +26,7 @@ uint8_t Maze_InGoal(const MazeGrid *g,uint8_t x,uint8_t y);
 uint8_t Maze_SetEdge(MazeGrid *g,uint8_t x,uint8_t y,uint8_t dir,uint8_t wall);
 uint8_t Maze_CanMove(const MazeGrid *g,uint8_t x,uint8_t y,uint8_t dir,MazeFloodMode mode);
 uint8_t Maze_FloodFill(MazeGrid *g,MazeFloodMode mode,uint8_t to_start);
+uint8_t Maze_FloodFillFrontier(MazeGrid *g,MazeFloodMode mode);
 uint8_t Maze_NextExploreDir(const MazeGrid *g,uint8_t x,uint8_t y,uint8_t dir,uint8_t frontier);
 uint8_t Maze_IsOptimalConverged(MazeGrid *g);
 uint32_t Maze_StraightTimeMs(uint8_t cells,const MazeTiming *timing);

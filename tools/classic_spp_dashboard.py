@@ -749,8 +749,8 @@ class Dashboard:
         ttk.Button(cfg,text="Apply",command=self._maze_apply_config).pack(side="left")
         controls=ttk.Frame(self.maze_tab)
         controls.pack(fill="x",pady=4)
-        ttk.Label(controls,text="Run Slow end (0=Goal / 1=Return):").pack(side="left")
-        ttk.Combobox(controls,textvariable=self.maze_end,values=("0","1"),state="readonly",width=3).pack(side="left")
+        ttk.Label(controls,text="End (0=Goal / 1=Return / 2=FullMap):").pack(side="left")
+        ttk.Combobox(controls,textvariable=self.maze_end,values=("0","1","2"),state="readonly",width=3).pack(side="left")
         ttk.Button(controls,text="2. Run Slow",command=lambda:self._maze_select("RUN_SLOW")).pack(side="left",padx=3)
         ttk.Button(controls,text="3. Run Faster",command=lambda:self._maze_select("RUN_FASTER")).pack(side="left",padx=3)
         ttk.Button(controls,text="6. Reset Map",command=lambda:self._maze_select("RESET_MAP")).pack(side="left",padx=3)
@@ -814,7 +814,7 @@ class Dashboard:
             v=[int(self.maze_size.get()),*[int(x.get()) for x in self.maze_goal],
                int(self.maze_end.get()),int(self.maze_speed.get()),int(self.maze_fast.get())]
             n,a,b,c,d,e,exp,fast=v
-            if not (2<=n<=16 and 0<=a<=c<n and 0<=b<=d<n and (c or d) and e in (0,1)
+            if not (2<=n<=16 and 0<=a<=c<n and 0<=b<=d<n and (c or d) and e in (0,1,2)
                     and 1200<=exp<=6000 and 2000<=fast<=8000):raise ValueError()
         except ValueError:
             self.maze_note.set("Invalid configuration: size 2..16, valid goal, base 1200..6000 and fast 2000..8000 PPS.")

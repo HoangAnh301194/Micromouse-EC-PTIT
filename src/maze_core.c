@@ -50,7 +50,7 @@ uint8_t Maze_SetEdge(MazeGrid *g,uint8_t x,uint8_t y,uint8_t d,uint8_t w) {
 }
 uint8_t Maze_Init(MazeGrid *g,uint8_t n,uint8_t a,uint8_t b,uint8_t c,uint8_t d,uint8_t e) {
     uint8_t i;
-    if(!g||!goalok(n,a,b,c,d)||e>1)return 0;
+    if(!g||!goalok(n,a,b,c,d)||e>2)return 0;
     memset(g,0,sizeof(*g));
     g->size=n;
     g->end_mode=e;
@@ -79,6 +79,44 @@ uint8_t Maze_FloodFill(MazeGrid *g,MazeFloodMode m,uint8_t to_start) {
         q[tail]=(uint16_t)(16*y+x);
         tail=(tail+1u)&255u;
         count++;
+    }
+    while(count) {
+        uint16_t id=q[head];
+        head=(head+1u)&255u;
+        count--;
+        x=(uint8_t)(id%16);
+        y=(uint8_t)(id/16);
+        for(d=0;d<4;d++)if(Maze_CanMove(g,x,y,d,m)) {
+            uint8_t nx=(uint8_t)(x+dx[d]),ny=(uint8_t)(y+dy[d]);
+            if(g->flood[ny][nx]==MAZE_INF) {
+                g->flood[ny][nx]=(uint16_t)(g->flood[y][x]+1u);
+                q[tail]=(uint16_t)(16*ny+nx);
+                tail=(tail+1u)&255u;
+                count++;
+            }
+        }
+    }
+    return 1;
+}
+uint8_t Maze_FloodFillFrontier(MazeGrid *g,MazeFloodMode m) {
+    uint16_t q[256],head=0,tail=0,count=0;
+    uint8_t x,y,d;
+    if(!g||!goalok(g->size,g->gx1,g->gy1,g->gx2,g->gy2)||m>MAZE_FLOOD_VERIFIED)return 0;
+    for(y=0;y<16;y++)for(x=0;x<16;x++)g->flood[y][x]=MAZE_INF;
+    for(y=0;y<g->size;y++)for(x=0;x<g->size;x++) {
+        if(!g->visited[y][x]||g->known[y][x]!=15u) {
+            uint8_t open_edge=0;
+            for(d=0;d<4;d++)if(Maze_CanMove(g,x,y,d,m)) {
+                open_edge=1;
+                break;
+            }
+            if(open_edge) {
+                g->flood[y][x]=0;
+                q[tail]=(uint16_t)(16*y+x);
+                tail=(tail+1u)&255u;
+                count++;
+            }
+        }
     }
     while(count) {
         uint16_t id=q[head];
@@ -256,7 +294,7 @@ size_t Maze_ExportMap1(const MazeGrid *g,uint8_t *o,size_t cap) {
 size_t Maze_SerializePersist(const MazeGrid *g,uint8_t *o,size_t cap) {
     uint8_t x,y,n;
     size_t nn;
-    if(!g||!o||!goalok(g->size,g->gx1,g->gy1,g->gx2,g->gy2)||g->end_mode>1)return 0;
+    if(!g||!o||!goalok(g->size,g->gx1,g->gy1,g->gx2,g->gy2)||g->end_mode>2)return 0;
     n=g->size;
     nn=(size_t)n*n;
     if(cap<16u+2u*nn)return 0;

@@ -51,7 +51,7 @@ static MazeGrid grid;
 static volatile uint8_t phase, key_latch;
 static const char * volatile failure;
 static uint8_t brake_next, armed_mode, returning, finish_after_turn, next_dir;
-static uint8_t endpoint_align_req, side_align_dir, side_align_final;
+static uint8_t endpoint_align_req, side_align_dir, side_align_final, full_map_done;
 static uint8_t px,py,dir,flash_ok,mode,seen_goal;
 static uint16_t steps,explore_pps=MAZE_RUN_SLOW_DEFAULT_PPS,fast_pps=7000U;
 static MazePlannerWorkspace fast_workspace;
@@ -325,7 +325,7 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
     BT_Printf("MAZE,LC_CONFIG,src=%s,status=%u\r\n",lc_st==FLASH_OK?"FLASH":lc_active?"BASELINE":"DISABLED",lc_st);
     uint32_t p=irq_lock();
     run_mpu=mpu; mode=sm; returning=seen_goal=finish_after_turn=0U;px=py=dir=0U;steps=0U;
-    endpoint_align_req=0U;side_align_dir=side_align_final=0xFFU;
+    endpoint_align_req=full_map_done=0U;side_align_dir=side_align_final=0xFFU;
     arc_armed=arc_started_pending=arc_pose_pending=0U;
     if(sm==2U)memset(grid.visited,0,sizeof grid.visited);
     fast_terminal_pps=fminf(MAZE_ARC_SPEED_MM_S,(float)fast_pps/TURN_ARC_COUNTS_PER_MM)*TURN_ARC_COUNTS_PER_MM;
@@ -845,11 +845,22 @@ static uint8_t update_and_flood(uint8_t cx,uint8_t cy,uint8_t mask){
     if(!seen_goal && Maze_InGoal(&grid,cx,cy)){
         seen_goal=1U;
         endpoint_align_req=1U;
-        BT_Printf("MAZE,GOAL_REACHED,x=%u,y=%u,steps=%u,action=%s\r\n",cx,cy,steps,grid.end_mode?"RETURN_START":"SAVE_STOP");
+        BT_Printf("MAZE,GOAL_REACHED,x=%u,y=%u,steps=%u,action=%s\r\n",cx,cy,steps,
+            grid.end_mode==2U?"EXPLORE_RETURN":(grid.end_mode?"RETURN_START":"SAVE_STOP"));
         if(grid.end_mode)returning=1U;
         else {next_dir=dir;finish_after_turn=1U;}
     }
-    if(returning && cx==0U && cy==0U){next_dir=0U;finish_after_turn=1U;endpoint_align_req=1U;}
+    if(returning){
+        if(grid.end_mode==2U && !full_map_done){
+            if((steps+48U)<MAX_STEPS && Maze_FloodFillFrontier(&grid,MAZE_FLOOD_OPTIMISTIC) &&
+               grid.flood[cy][cx]!=MAZE_INF && grid.flood[cy][cx]>0U){
+                next_dir=Maze_NextExploreDir(&grid,cx,cy,dir,1U);
+                if(next_dir<=3U)return 1U;
+            }
+            full_map_done=1U;
+        }else if(grid.end_mode!=2U)full_map_done=1U;
+        if(cx==0U && cy==0U){next_dir=0U;finish_after_turn=1U;endpoint_align_req=1U;}
+    }
     if(!finish_after_turn){
         if(steps>=MAX_STEPS || !Maze_FloodFill(&grid,MAZE_FLOOD_OPTIMISTIC,returning)){fail("MAX_STEPS_OR_FLOOD");return 0U;}
         next_dir=Maze_NextExploreDir(&grid,cx,cy,dir,returning);
@@ -865,7 +876,7 @@ static void arm_arc(void){
     uint8_t cx=(uint8_t)(px+dx[dir]),cy=(uint8_t)(py+dy[dir]);
     /* An arc skips the stationary observation at this center. */
     if(grid.known[cy][cx]!=15U || (!seen_goal && Maze_InGoal(&grid,cx,cy)) ||
-       (returning && cx==0U && cy==0U)){reason="UNKNOWN_OR_GOAL";goto done_arm;}
+       (returning && (grid.end_mode!=2U || full_map_done) && cx==0U && cy==0U)){reason="UNKNOWN_OR_GOAL";goto done_arm;}
     if(mode==3U){
         uint16_t leg_limit=(!seen_goal && grid.end_mode)?fast_goal_steps:fast_count;
         if(steps+1U>=leg_limit || fast_route[steps]!=dir){reason="ROUTE_MISMATCH";goto done_arm;}
@@ -1041,7 +1052,7 @@ static uint8_t try_smooth_path(void){
         if(!Maze_CanMove(&grid,x,y,d,MAZE_FLOOD_VERIFIED))break;
         route[length++]=d;
         x=(uint8_t)(x+dx[d]);y=(uint8_t)(y+dy[d]);
-        if((!seen_goal && Maze_InGoal(&grid,x,y)) || (returning && !x && !y))break;
+        if((!seen_goal && Maze_InGoal(&grid,x,y)) || (returning && (mode==3U || grid.end_mode!=2U || full_map_done) && !x && !y))break;
         if(mode==2U){
             /* Preserve the next exploration observation. */
             if(grid.known[y][x]!=15U)break;
@@ -1378,7 +1389,7 @@ void MazeRun_Service(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t resources,u
 static void apply_frame(uint8_t resources,uint8_t other_busy){
     if(other_busy || phase!=IDLE || !Motor_OutputsLocked()){reject("BUSY");return;}
     uint32_t n=frame[0],a=frame[1],b=frame[2],c=frame[3],d=frame[4],e=frame[5];
-    if(n<2U || n>16U || a>c || b>d || c>=n || d>=n || !(c||d) || e>1U ||
+    if(n<2U || n>16U || a>c || b>d || c>=n || d>=n || !(c||d) || e>2U ||
        frame[6]<1200U || frame[6]>6000U || frame[7]<2000U || frame[7]>8000U){reject("CONFIG");return;}
     if(n!=grid.size){(void)Maze_Init(&grid,(uint8_t)n,(uint8_t)a,(uint8_t)b,(uint8_t)c,(uint8_t)d,(uint8_t)e);px=py=dir=0U;}
     else{(void)Maze_SetGoal(&grid,(uint8_t)a,(uint8_t)b,(uint8_t)c,(uint8_t)d);grid.end_mode=(uint8_t)e;(void)Maze_IsOptimalConverged(&grid);}
