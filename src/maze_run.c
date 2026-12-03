@@ -693,14 +693,14 @@ static void step_smooth_path(void){
             uint16_t l45=ir.ema10_adc[IR_WALL_L45],r45=ir.ema10_adc[IR_WALL_R45];
             uint16_t l45_th=ir_cal.wall_on_l45?ir_cal.wall_on_l45:450U;
             uint16_t r45_th=ir_cal.wall_on_r45?ir_cal.wall_on_r45:400U;
-            float ls=fmaxf(l0>240U?(float)(l0-240U):0.0f,l45>l45_th?(float)(l45-l45_th):0.0f);
-            float rs=fmaxf(r0>240U?(float)(r0-240U):0.0f,r45>r45_th?(float)(r45-r45_th):0.0f);
-            if(ls>rs+40.0f)ir_bias=-clampf((ls-rs)*0.035f,0.0f,10.0f);
-            else if(rs>ls+40.0f)ir_bias=clampf((rs-ls)*0.035f,0.0f,10.0f);
+            float ls=fmaxf(l0>320U?(float)(l0-320U):0.0f,l45>l45_th?(float)(l45-l45_th):0.0f);
+            float rs=fmaxf(r0>320U?(float)(r0-320U):0.0f,r45>r45_th?(float)(r45-r45_th):0.0f);
+            if(ls>rs+40.0f)ir_bias=-clampf((ls-rs)*0.045f,0.0f,12.0f);
+            else if(rs>ls+40.0f)ir_bias=clampf((rs-ls)*0.045f,0.0f,12.0f);
         }
         float correction=clampf(cross*cross_gain,-5.0f,5.0f);
-        float steer=DriveHeading_Steer(north_yaw-heading+correction+ir_bias,yaw,gz,45.0f,5.0f,0.4f*base);
-        DriveBase_DesaturateDiff(base,steer,TURN_ARC_WHEEL_MAX_PPS,0.0f,&left,&right);
+        float steer=DriveHeading_Steer(north_yaw-heading+correction+ir_bias,yaw,gz,45.0f,5.0f,0.45f*base);
+        DriveBase_DesaturateDiff(base,steer,TURN_ARC_WHEEL_MAX_PPS,1800.0f,&left,&right);
     }
     int16_t pl=0,pr=0;
     DriveWheel_StepSigned(&wheels,&DriveWheel_CorridorDefault,left,right,speed_l,speed_r,&pl,&pr);

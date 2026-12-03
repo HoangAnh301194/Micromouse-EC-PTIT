@@ -121,7 +121,7 @@ static uint8_t trace(const Search *search,const Pattern *p,const float *straight
         if(i<p->arcs)speed=models[p->kind[i]].speed;
         if(i>0U && models[p->kind[i-1U]].speed>speed)speed=models[p->kind[i-1U]].speed;
         if(i>0U && i<p->arcs){
-            float diag_top=fminf(search->speed,600.0f);
+            float diag_top=fminf(search->speed,500.0f);
             if(diag_top>speed)speed=diag_top;
         }
         plan->legs[plan->count++]=(MazePathLeg){nx,ny,straight[i],speed,h,MAZE_PATH_STRAIGHT,0};
