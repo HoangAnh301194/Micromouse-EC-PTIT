@@ -45,7 +45,7 @@
 #define MAZE_ARC_ANGLE_KP 13.5f
 #define MAZE_ARC_GYRO_RATE_KP 0.55f
 #define IR_WALL_CENTER_DIST_MM 42.0f
-#define PATH_ACCEL_MM_S2 1400.0f
+#define PATH_ACCEL_MM_S2 2000.0f
 #define PATH_START_ACCEL_MM_S2 1300.0f
 #define PATH_RAD 0.01745329252f
 enum { IDLE, COUNTDOWN, OBSERVE, STRAIGHT, PIVOT, ALIGN, BRAKE,
@@ -680,7 +680,7 @@ static void step_smooth_path(void){
             return;
         }
         float leg_accel=(path_leg==0U)?PATH_START_ACCEL_MM_S2:PATH_ACCEL_MM_S2;
-        float brake_rem=last?remaining:fmaxf(0.0f,remaining-18.0f);
+        float brake_rem=last?remaining:fmaxf(0.0f,remaining-20.0f);
         float limit=sqrtf(end_speed*end_speed+2.0f*leg_accel*brake_rem);
         float target=fmaxf(38.0f,fminf(limit,leg->speed_mm_s));
         float change=leg_accel*TURN_ARC_DT_S;
