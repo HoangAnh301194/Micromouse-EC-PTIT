@@ -30,9 +30,9 @@ Log `MAZE,SEG,kind=ARC` ghi điểm kích hoạt `start10` và loại mốc `edg
 
 Chọn **3. Run Faster** trong Maze viewer, chỉnh **Fast PPS** (2000–8000, mặc định 7000), nhấn **Apply** nếu đổi cấu hình, rồi đặt xe tại tâm ô (0,0) hướng Bắc và nhấn **Start / Confirm**. Firmware lập đường Dijkstra qua các cạnh mở đã xác minh. Nếu chưa có đường tới đích, firmware báo `NO_VERIFIED_ROUTE` và giữ motor khóa. Run Faster dừng ở đích. Tùy chọn quay về áp dụng cho Run Slow. Run Faster đọc map đã dò và giữ nguyên dữ liệu map trong Flash.
 
-Xe chạy liền qua các ô thẳng và giảm tốc trước ô cuối hành lang. Với ô rẽ đã biết đủ bốn cạnh, firmware dùng `SS90E` ở 180 mm/s nếu xác nhận được mốc L0/R0 và tốc độ vào cung. Nếu thiếu điều kiện trước khi vào cung, xe dừng ở tâm ô và pivot theo đường đã lập. Hai cua liền nhau có thể cần pivot ở cua thứ hai khi xe đã đi qua vị trí bắt mốc sau khi ra cung trước. Nếu phát hiện lỗi trong cung, firmware khóa motor.
+Xe chạy liền qua các ô thẳng và giảm tốc trước ô cuối hành lang. Với ô rẽ đã biết đủ bốn cạnh và Fast PPS từ 3080 trở lên, firmware dùng `SS90F` ở 230 mm/s khi xác nhận được mốc L0/R0 và tốc độ vào cung. Nếu thiếu điều kiện trước khi vào cung, xe dừng ở tâm ô và pivot theo đường đã lập. Hai cua liền nhau có thể cần pivot ở cua thứ hai khi xe đã đi qua vị trí bắt mốc sau khi ra cung trước. Nếu phát hiện lỗi trong cung, firmware khóa motor.
 
-Log dùng `mode=3`, `MAZE,PLAN`, `MAZE,SEG,kind=ARC`, `MAZE,SEG_DONE,kind=ARC` và `MAZE,RESULT`. Trạng thái `st=13` trong CSV ghi phần chạy cung.
+Log dùng `mode=3`, `MAZE,PLAN`, `MAZE,SEG,kind=ARC,preset=SS90F`, `MAZE,SEG_DONE,kind=ARC,preset=SS90F` và `MAZE,RESULT`. Trạng thái `st=13` trong CSV ghi phần chạy cung.
 
 ## Mode 7 · Motion Turn theo cạnh tường hoặc trụ
 

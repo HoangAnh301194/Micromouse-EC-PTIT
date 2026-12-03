@@ -4,6 +4,11 @@
 
 **Nguyên tắc:** trạng thái *đã bàn giao* chỉ áp dụng trong phạm vi đã kiểm tra; CI PASS không thay thế phép đo trên MCU và encoder có xung không chứng minh đã đo được điện áp/dòng điện. Khi có kết quả mới, cập nhật hồ sơ này và giữ nguyên các log gốc.
 
+## Solve Maze — SS90F cho Run Faster (03/12/2026)
+
+- Mode 3 dùng preset `SS90F` (230 mm/s) cho rẽ 90° có mốc L0/R0. Firmware giảm tốc theo tốc độ vào cung mới và ghi tên preset ở đầu và cuối cung. Mode 2 dùng `SS90E` (180 mm/s). Native kiểm tra cả hai chiều và pivot dự phòng dưới ngưỡng Fast PPS. Hai profile firmware build PASS. Chưa chạy bản tích hợp trên STM32. [Log xác minh](results/maze_ss90f_20261203/verification.txt).
+- `SS180`, `SD45`, `DS45`, `SD135`, `DS135` và `DD90` chưa tham gia tuyến tự động. Pose mê cung hiện dùng bốn hướng giữa tâm ô. Mode 7 dùng mốc vào cung theo đường thử đo riêng cho các preset này. Mô phỏng động học preset `SS180` cho độ dịch ngang khoảng 146 mm, thấp hơn 34 mm so với khoảng cách hai tim làn 180 mm. Cần xác định quỹ đạo nối làn và mốc vào/ra cho các đoạn chéo trên lưới. [Thiết lập đường thử Mode 7](docs/mode_menu/README.md#mode-7--motion-turn-theo-cạnh-tường-hoặc-trụ).
+
 ## Solve Maze — Run Faster trên map đã xác minh (03/12/2026)
 
 - Mode 3 chạy từ (0,0) hướng Bắc đến đích bằng Dijkstra qua cạnh đã xác minh. Đi liền các ô của hành lang, giảm tốc trước ô cuối và dùng cua mềm `SS90E` khi đủ điều kiện vào cung. Nếu thiếu mốc, xe dùng pivot ở tâm ô. Firmware từ chối Start nếu chưa có đường đã xác minh và giữ nguyên map khi chạy.

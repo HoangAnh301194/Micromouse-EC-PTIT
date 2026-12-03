@@ -80,8 +80,9 @@ static void setup(uint8_t turn) {
 }
 
 static void approach_turn(uint8_t turn, uint8_t landmark) {
+    float speed_mm_s=speed_l/TURN_ARC_COUNTS_PER_MM;
     for(unsigned ms=1; ms<=650U && phase==STRAIGHT; ++ms) {
-        float mm=180.0f*0.001f*ms;
+        float mm=speed_mm_s*0.001f*ms;
         count_l=count_r=lroundf(mm*TURN_ARC_COUNTS_PER_MM);
         uint16_t adc=(landmark && mm<43.0f)?450U:10U;
         sensors.raw_adc[turn==3U?IR_WALL_L0:IR_WALL_R0]=adc;
@@ -93,6 +94,7 @@ static void approach_turn(uint8_t turn, uint8_t landmark) {
 static void set_fast_course(uint8_t turn) {
     uint8_t goal_x=turn==1U?3U:1U;
     mode=3U;
+    speed_l=speed_r=230.0f*TURN_ARC_COUNTS_PER_MM;
     fast_terminal_pps=speed_l;
     dw_cfg.speed_pps=fast_pps;
     assert(!plan_fast());
@@ -112,6 +114,8 @@ static void complete_turn(uint8_t turn, uint8_t run_mode) {
     uint16_t before=steps;
     assert(prepare_straight());
     assert(arc_armed && arc_dir==turn);
+    assert(arc_cfg.kind==(run_mode==3U?TURN_ARC_SS90F:TURN_ARC_SS90E));
+    assert(arc_cfg.speed_mm_s==(run_mode==3U?230.0f:180.0f));
     approach_turn(turn,1U);
     assert(phase==ARC && arc_approach.event==LC_EDGE_WALL && steps==before);
     float l=count_l,r=count_r;
@@ -127,7 +131,8 @@ static void complete_turn(uint8_t turn, uint8_t run_mode) {
         MazeRun_Tick();
     }
     assert(phase==STRAIGHT && arc_pose_pending && !locked);
-    assert(straight_offset_counts>1000 && straight_offset_counts<1300);
+    if(run_mode==3U)assert(straight_offset_counts>1350 && straight_offset_counts<1600);
+    else assert(straight_offset_counts>1000 && straight_offset_counts<1300);
     assert(report_arc() && report_arc());
     assert(px==2U && py==2U && dir==turn && steps==before+1U);
     assert(grid.visited[2][2]==(run_mode==2U));
@@ -173,6 +178,10 @@ int main(void) {
     py=2U;steps=4U;phase=OBSERVE;locked=1U;obs_mask=0U;
     plan_cell(0U);
     assert(phase==PIVOT && next_dir==1U);
+
+    setup(1U); set_fast_course(1U); fast_pps=3000U;
+    assert(prepare_straight() && !arc_armed);
+    fast_pps=7000U;
 
     setup(3U); grid.known[2][2]&=~1U; arm_arc(); assert(!arc_armed);
     setup(3U); explore_pps=2000U; arm_arc(); assert(!arc_armed);

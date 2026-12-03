@@ -34,6 +34,7 @@
 #define ARC_APPROACH_LIMIT_MM 110.0f
 #define ARC_EXIT_MAX_MM (0.75f * ONEBOX_CELL_MM)
 #define FAST_DECEL_PPS2 16000.0f
+#define FAST_TURN_PRESET TURN_ARC_SS90F
 enum { IDLE, COUNTDOWN, OBSERVE, STRAIGHT, PIVOT, ALIGN, BRAKE,
        ARRIVED, TURNED, ALIGNED, PREMOVE, COMPLETE, FAILED, ARC };
 static MazeGrid grid;
@@ -254,7 +255,7 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
     arc_armed=arc_started_pending=arc_pose_pending=0U;
     if(sm==2U)memset(grid.visited,0,sizeof grid.visited);
     TurnArc_Config turn_preset;
-    TurnArc_GetPreset(TURN_ARC_SS90E,1,&turn_preset);
+    TurnArc_GetPreset(FAST_TURN_PRESET,1,&turn_preset);
     fast_terminal_pps=turn_preset.speed_mm_s*TURN_ARC_COUNTS_PER_MM;
     dw_cfg=DW_Default;dw_cfg.speed_pps=sm==3U?fast_pps:explore_pps;
     dw_cfg.cells=1U;dw_cfg.cap=0.4f*dw_cfg.speed_pps;
@@ -568,7 +569,7 @@ static void arm_arc(void){
     uint8_t diff=(uint8_t)((heading+4U-dir)&3U);
     if(diff!=1U && diff!=3U)return;
     TurnArc_Config cfg;
-    TurnArc_GetPreset(TURN_ARC_SS90E,diff==3U?1:-1,&cfg);
+    TurnArc_GetPreset(mode==3U?FAST_TURN_PRESET:TURN_ARC_SS90E,diff==3U?1:-1,&cfg);
     if((float)(mode==3U?fast_pps:explore_pps)<cfg.speed_mm_s*TURN_ARC_COUNTS_PER_MM)return;
     TAA_Config approach={cfg.dir,TAA_FEATURE_EITHER,0.0f,0.0f};
 
@@ -613,12 +614,13 @@ static uint8_t report_arc(void){
     arc_started_pending=arc_pose_pending=0U;
     irq_unlock(p);
     if(started_now){
-        BT_Printf("MAZE,SEG,kind=ARC,preset=SS90E,x=%u,y=%u,dir=%u,target=%u,edge=%u,start10=%ld\r\n",
-            px,py,dir,arc_dir,(unsigned)arc_approach.event,(long)lroundf(arc_start_mm*10.0f));
+        BT_Printf("MAZE,SEG,kind=ARC,preset=%s,x=%u,y=%u,dir=%u,target=%u,edge=%u,start10=%ld\r\n",
+            TurnArc_KindName(arc_cfg.kind),px,py,dir,arc_dir,(unsigned)arc_approach.event,(long)lroundf(arc_start_mm*10.0f));
     }
     if(!finished)return 1U;
     if(!Maze_CanMove(&grid,px,py,dir,MAZE_FLOOD_VERIFIED)){fail("POSE_INVALID");return 0U;}
     px=(uint8_t)(px+dx[dir]);py=(uint8_t)(py+dy[dir]);dir=arc_dir;steps++;
+    const char *preset=TurnArc_KindName(arc_cfg.kind);
     if(mode==3U){
         if(!prepare_straight())return 0U;
         BT_Printf("MAZE,POSE,x=%u,y=%u,dir=%u\r\n",px,py,dir);
@@ -626,8 +628,8 @@ static uint8_t report_arc(void){
         grid.visited[py][px]=1U;
         BT_Printf("CELL:%u,%u,%X,%u\r\n",px,py,grid.walls[py][px],dir);
     }
-    BT_Printf("MAZE,SEG_DONE,kind=ARC,steps=%u,x=%u,y=%u,dir=%u,fwd10=%ld,out10=%ld\r\n",
-        steps,px,py,dir,(long)lroundf(arc_forward_mm*10.0f),(long)lroundf(arc_outgoing_mm*10.0f));
+    BT_Printf("MAZE,SEG_DONE,kind=ARC,preset=%s,steps=%u,x=%u,y=%u,dir=%u,fwd10=%ld,out10=%ld\r\n",
+        preset,steps,px,py,dir,(long)lroundf(arc_forward_mm*10.0f),(long)lroundf(arc_outgoing_mm*10.0f));
     return 1U;
 }
 static void dispatch_cell_action(uint8_t from_phase,uint8_t mask,uint32_t now){
