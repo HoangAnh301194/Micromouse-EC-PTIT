@@ -280,7 +280,7 @@ void DW_Start(const ModeMenu *m, uint8_t resources, uint32_t now) {
     }
     LC_GetDefaultConfig(&lc_cfg);
     Flash_Status_t lc_st=Flash_LoadLCConfig(&lc_cfg);
-    lc_config_active=(lc_st==FLASH_OK||lc_st==FLASH_ERR_NOT_FOUND);
+    lc_config_active=(lc_st==FLASH_OK);
     BT_Printf("DW,LC_CONFIG,src=%s,status=%u\r\n",lc_st==FLASH_OK?"FLASH":lc_config_active?"BASELINE":"DISABLED",lc_st);
     Flash_FACenter loaded_fa = {0};
     uint8_t has_fa = (Flash_LoadFrontCenter(&loaded_fa) == FLASH_OK) ? 1U : 0U;

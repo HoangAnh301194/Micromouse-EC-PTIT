@@ -3,8 +3,8 @@
 
 #include "longitudinal_cal_core.h"
 
-/* Two cell pitches with a reserved distance for braking. */
-#define TAA_TRAVEL_LIMIT_MM 330.0f
+/* Up to ~2.3 cell pitches (e.g. 360 mm + lead) with braking reserve. */
+#define TAA_TRAVEL_LIMIT_MM 420.0f
 
 enum {
     TAA_FEATURE_EITHER = 0,

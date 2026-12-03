@@ -229,16 +229,6 @@ void IRC_Update(IRC_Context *c, uint32_t now)
     if (!IRC_IsMotionActive(c)) return;
 
     if (c->state == IRC_WAIT_OPEN) {
-        uint32_t elapsed = (uint32_t)(now - c->stage_started_ms);
-        if (elapsed >= IRC_OPEN_TRANSITION_MS) {
-            (void)IRC_ConfirmOpen(c, now);
-        } else {
-            uint8_t seconds = (uint8_t)((IRC_OPEN_TRANSITION_MS - elapsed + 999U) / 1000U);
-            if (seconds != c->wait_seconds) {
-                c->wait_seconds = seconds;
-                BT_Printf("CAL,COUNTDOWN,seconds=%u\r\n", (unsigned)seconds);
-            }
-        }
         return;
     }
 
@@ -255,8 +245,7 @@ void IRC_Update(IRC_Context *c, uint32_t now)
         BT_Printf("CAL,STAGE_DONE,stage=WALL,samples=%lu\r\n",
                   (unsigned long)c->wall_samples);
         c->wait_seconds = (uint8_t)(IRC_OPEN_TRANSITION_MS / 1000U);
-        BT_SendString("CAL,WAIT,stage=OPEN,action=MOVE_TO_OPEN_SPACE,delay_ms=4000\r\n");
-        BT_SendString("CAL,COUNTDOWN,seconds=4\r\n");
+        BT_SendString("CAL,WAIT,stage=OPEN,action=MOVE_TO_OPEN_SPACE,delay_ms=0\r\n");
     } else if (c->state == IRC_CAPTURE_OPEN &&
                c->open_samples >= IRC_REQUIRED_SAMPLES) {
         BT_Printf("CAL,STAGE_DONE,stage=OPEN,samples=%lu\r\n",

@@ -345,73 +345,86 @@ class Dashboard:
         self._analysis_widgets()
 
     def _terminal_widgets(self):
-        quick = ttk.LabelFrame(self.terminal_tab, text="Chọn nhanh Mode (1-Click)", padding=4)
-        quick.pack(fill="x", pady=(0, 4))
+        quick = ttk.LabelFrame(self.terminal_tab, text="Chọn nhanh Mode (1-Click)", padding=3)
+        quick.pack(fill="x", pady=(0, 3))
         qrow1 = ttk.Frame(quick)
-        qrow1.pack(fill="x", pady=(0, 2))
-        qrow2 = ttk.Frame(quick)
-        qrow2.pack(fill="x")
-        quick_items_r1 = (
+        qrow1.pack(fill="x")
+        quick_primary = (
             ("Double Wall (IR)", "DW"),
             ("Front Align (IR)", "FA"),
-            ("1 Box (Enc)", "1BOX_ENC"),
             ("1 Box (+MPU)", "1BOX_MPU"),
+            ("Calib Mode 1", "CAL"),
+            ("All Sensors", "ALL_SENSORS"),
+        )
+        quick_more = (
+            ("1 Box (Enc)", "1BOX_ENC"),
             ("Multi-Box (Enc)", "MULTI_ENC"),
             ("Multi-Box (+MPU)", "MULTI_MPU"),
-            ("Calib Mode 1", "CAL"),
-        )
-        quick_items_r2 = (
             ("Pivot 90° L", "PIVOT_90L"),
             ("Pivot 90° R", "PIVOT_90R"),
             ("Pivot 180° L", "PIVOT_180L"),
             ("IR Log", "IR_LOG"),
             ("MPU Log", "MPU_LOG"),
             ("Encoder Log", "ENC_LOG"),
-            ("All Sensors", "ALL_SENSORS"),
         )
-        for label, target_id in quick_items_r1:
+        for label, target_id in quick_primary:
             b = ttk.Button(qrow1, text=label, state="disabled",
                            command=lambda tid=target_id: self.quick_select_mode(tid))
             b.pack(side="left", padx=(0, 4))
             self.quick_buttons.append(b)
-        for label, target_id in quick_items_r2:
-            b = ttk.Button(qrow2, text=label, state="disabled",
-                           command=lambda tid=target_id: self.quick_select_mode(tid))
-            b.pack(side="left", padx=(0, 4))
-            self.quick_buttons.append(b)
-        self.turn_drawer_btn = ttk.Button(qrow2, text="Motion Turn ▾",
-                                          command=self._toggle_turn_drawer)
-        self.turn_drawer_btn.pack(side="left", padx=(0, 4))
-        self.turn_drawer = ttk.Frame(quick)
-        self.turn_drawer_open = False
+        self.more_modes_menu = tk.Menu(self.root, tearoff=0)
+        for label, target_id in quick_more:
+            self.more_modes_menu.add_command(
+                label=label, command=lambda tid=target_id: self.quick_select_mode(tid))
+        self.more_modes_btn = ttk.Button(
+            qrow1, text="Mode khác ▾", state="disabled",
+            command=lambda: self.more_modes_menu.tk_popup(
+                self.more_modes_btn.winfo_rootx(),
+                self.more_modes_btn.winfo_rooty() + self.more_modes_btn.winfo_height()))
+        self.more_modes_btn.pack(side="left", padx=(0, 4))
+        self.quick_buttons.append(self.more_modes_btn)
+
         self.ta_dir_left = tk.BooleanVar(value=True)
-        self.ta_dir_btn = ttk.Button(self.turn_drawer, text="Chiều: Trái (+1)", width=15,
-                                     command=self._toggle_ta_dir)
-        self.ta_dir_btn.pack(side="left", padx=(0, 6), pady=(4, 0))
-        self.turn_arc_buttons = []
+        self.turn_menu = tk.Menu(self.root, tearoff=0)
+        self.turn_menu.add_checkbutton(
+            label="Chiều: Trái (+1) (bỏ tích = Phải -1)",
+            variable=self.ta_dir_left, command=self._on_ta_dir_changed)
+        self.turn_menu.add_separator()
         for idx, (arc_code, arc_label) in enumerate((
             ("SS90E", "SS90E 90°"), ("SS90F", "SS90F Fast"), ("SS180", "SS180°"),
             ("SD45", "SD45 In"), ("DS45", "DS45 Out"), ("SD135", "SD135 In"),
             ("DS135", "DS135 Out"), ("DD90", "DD90 Diag"),
         )):
-            ab = ttk.Button(self.turn_drawer, text=arc_label, state="disabled",
-                            command=lambda k=idx, n=arc_code: self.quick_select_turn_arc(k, n))
-            ab.pack(side="left", padx=(0, 4), pady=(4, 0))
-            self.turn_arc_buttons.append(ab)
-            self.quick_buttons.append(ab)
-        self.diag_quick_btn = ttk.Button(
-            self.turn_drawer, text="Diag Straight", state="disabled",
-            command=lambda: self.quick_select_mode("TURN_DIAG"),
-        )
-        self.diag_quick_btn.pack(side="left", padx=(4, 4), pady=(4, 0))
-        self.turn_arc_buttons.append(self.diag_quick_btn)
-        self.quick_buttons.append(self.diag_quick_btn)
+            self.turn_menu.add_command(
+                label=arc_label,
+                command=lambda k=idx, n=arc_code: self.quick_select_turn_arc(k, n))
+        self.turn_menu.add_separator()
+        self.turn_menu.add_command(
+            label="Diag Straight", command=lambda: self.quick_select_mode("TURN_DIAG"))
+        self.turn_drawer_btn = ttk.Button(
+            qrow1, text="Motion Turn ▾", state="disabled",
+            command=lambda: self.turn_menu.tk_popup(
+                self.turn_drawer_btn.winfo_rootx(),
+                self.turn_drawer_btn.winfo_rooty() + self.turn_drawer_btn.winfo_height()))
+        self.turn_drawer_btn.pack(side="left", padx=(0, 4))
+        self.quick_buttons.append(self.turn_drawer_btn)
+        self.turn_drawer = ttk.Frame(quick)
+        self.turn_drawer_open = False
+        self.ta_dir_btn = ttk.Button(self.turn_drawer, text="Chiều: Trái (+1)")
+        self.turn_arc_buttons = [self.turn_drawer_btn]
+        self.diag_quick_btn = self.turn_drawer_btn
         controls = ttk.Frame(self.terminal_tab)
         controls.pack(fill="x", pady=(0, 4))
         self.main_split = ttk.PanedWindow(self.terminal_tab, orient="vertical")
         self.main_split.pack(fill="both", expand=True)
         panes = ttk.PanedWindow(self.main_split, orient="horizontal")
         self.main_split.add(panes, weight=3)
+        term_pane = ttk.LabelFrame(panes, text="Terminal — trạng thái & sự kiện", padding=4)
+        term_bar = ttk.Frame(term_pane)
+        term_bar.pack(fill="x", pady=(0, 3))
+        ttk.Label(term_bar, text="Log sự kiện & trả lời từ STM32", style="Muted.TLabel").pack(side="left")
+        ttk.Button(term_bar, text="Clear", command=self.clear_status).pack(side="right")
+        self.status_text = self._make_log_text(term_pane, "word")
         left = ttk.LabelFrame(panes, text="Continuous data — sensor samples", padding=5)
         dashboard = self.sensor_dashboard = ttk.LabelFrame(left, text="Sensor Dashboard", padding=2)
         dashboard.rowconfigure(0, weight=1)
@@ -419,16 +432,28 @@ class Dashboard:
             dashboard.columnconfigure(col, weight=weight, uniform="sensor")
         self.ir_panel = ttk.LabelFrame(dashboard, text="IR — 6 ADC")
         self.ir_panel.grid(row=0, column=0, sticky="nsew", padx=3)
-        self.ir_canvas = tk.Canvas(self.ir_panel, bg="#101923", highlightthickness=0, width=300, height=200)
+        self.ir_canvas = tk.Canvas(self.ir_panel, bg="#101923", highlightthickness=0, width=240, height=130)
         self.ir_canvas.pack(fill="both", expand=True)
         self.encoder_panel = ttk.LabelFrame(dashboard, text="Encoder / Motion")
         self.encoder_panel.grid(row=0, column=2, sticky="nsew", padx=3)
         self.encoder_summary = ttk.Label(self.encoder_panel, text="ENC DISABLED", justify="left")
         self.encoder_summary.pack(fill="x", padx=4, pady=2)
-        right = ttk.LabelFrame(panes, text="Mode selection", padding=5)
+        right_outer = ttk.LabelFrame(panes, text="Mode selection", padding=4)
         self.left_log_frame = left
-        panes.add(left, weight=3)
-        panes.add(right, weight=2)
+        panes.add(term_pane, weight=2)
+        panes.add(left, weight=2)
+        panes.add(right_outer, weight=2)
+        right_canvas = tk.Canvas(right_outer, highlightthickness=0)
+        right_vsb = ttk.Scrollbar(right_outer, orient="vertical", command=right_canvas.yview)
+        right_canvas.configure(yscrollcommand=right_vsb.set)
+        right_vsb.pack(side="right", fill="y")
+        right_canvas.pack(side="left", fill="both", expand=True)
+        right = ttk.Frame(right_canvas)
+        right_win = right_canvas.create_window((0, 0), window=right, anchor="nw")
+        right.bind("<Configure>", lambda _e: right_canvas.configure(scrollregion=right_canvas.bbox("all")))
+        right_canvas.bind("<Configure>", lambda e: right_canvas.itemconfigure(right_win, width=e.width))
+        right_canvas.bind("<Enter>", lambda _e: right_canvas.bind_all("<MouseWheel>", lambda ev: right_canvas.yview_scroll(int(-1 * (ev.delta / 120)), "units")))
+        right_canvas.bind("<Leave>", lambda _e: right_canvas.unbind_all("<MouseWheel>"))
 
         data_bar = ttk.Frame(left)
         data_bar.pack(fill="x", pady=(0, 5))
@@ -448,11 +473,15 @@ class Dashboard:
         self.data_text.configure(height=6)
         self.cal_pane=ttk.LabelFrame(self.ir_panel,text="Mode 1 — IR calibration (6 mắt)")
         ttk.Label(self.cal_pane,textvariable=self.cal_note).pack(anchor="w")
-        self.cal_canvas=tk.Canvas(self.cal_pane,bg="#101923",height=180,highlightthickness=0)
+        self.cal_canvas=tk.Canvas(self.cal_pane,bg="#101923",height=125,highlightthickness=0)
         self.cal_canvas.pack(fill="both",expand=True)
         self.cal_canvas.bind("<Configure>",lambda event:self._draw_calibration_panel())
         cal_actions = ttk.Frame(self.cal_pane)
         cal_actions.pack(fill="x", pady=3)
+        self.cal_open_btn = ttk.Button(
+            cal_actions, text="Bắt đầu OPEN (O)", state="disabled",
+            command=self.request_calibration_open)
+        self.cal_open_btn.pack(side="left", padx=(0, 6))
         self.cal_again_btn = ttk.Button(
             cal_actions, text="Calibrate Again", state="disabled",
             command=self.request_calibration_again)
@@ -667,9 +696,10 @@ class Dashboard:
         ttk.Button(self.cal_hub_panel,text="Start / Save",command=lambda:self.reader.send_menu(b"G") if self.menu_ready else None).grid(row=1,column=0)
         ttk.Button(self.cal_hub_panel,text="Stop",command=lambda:self.reader.send_menu(b"P") if self.menu_ready else None).grid(row=1,column=1)
         ttk.Button(self.cal_hub_panel,text="Retake",command=lambda:self.reader.send_menu(b"R") if self.menu_ready else None).grid(row=1,column=2)
-        ttk.Label(self.cal_hub_panel,textvariable=self.cal_hub_progress,wraplength=350).grid(row=2,column=0,columnspan=3,sticky="w")
-        ttk.Label(self.cal_hub_panel,textvariable=self.cal_hub_status,wraplength=350).grid(row=3,column=0,columnspan=3,sticky="w")
-        self.status_text = self._make_log_text(right, "word")
+        self.cal_hub_open_btn=ttk.Button(self.cal_hub_panel,text="Bắt đầu đo OPEN (O)",state="disabled",command=self.request_calibration_open)
+        self.cal_hub_open_btn.grid(row=2,column=0,columnspan=3,sticky="ew",pady=(3,2))
+        ttk.Label(self.cal_hub_panel,textvariable=self.cal_hub_progress,wraplength=350).grid(row=3,column=0,columnspan=3,sticky="w")
+        ttk.Label(self.cal_hub_panel,textvariable=self.cal_hub_status,wraplength=350).grid(row=4,column=0,columnspan=3,sticky="w")
         self._sync_sensor_panels()
 
     def _data_header(self, stream=None):
@@ -999,7 +1029,7 @@ class Dashboard:
             feature = self.ta_feature.current()
             side = self.ta_side.current()
             landmark, lead = (float(var.get()) for var in self.ta_course_vars)
-            if feature < 0 or side < 0 or not 0 <= landmark <= 330 or not 0 <= lead <= 330:
+            if feature < 0 or side < 0 or not 0 <= landmark <= 420 or not 0 <= lead <= 420 or landmark + lead > 420:
                 return None
             return arc + (feature, side, round(landmark * 10), round(lead * 10))
         except (ValueError,OverflowError):return None
@@ -1011,7 +1041,10 @@ class Dashboard:
 
     def apply_ta(self):
         v=self.ta_values()
-        if v is None or self.ta_pending or self.test_stream_running or self.onebox_start_pending or not self.menu_ready or not (self.active_test_name or "").startswith("Motion Turn ") or self.active_test_name=="Motion Turn DIAG":return
+        if v is None:
+            self.ta_note.set("Thông số ngoài giới hạn (Speed 80..250, Mốc+Đi tiếp <= 420mm)")
+            return
+        if self.ta_pending or self.test_stream_running or self.onebox_start_pending or not self.menu_ready or not (self.active_test_name or "").startswith("Motion Turn ") or self.active_test_name=="Motion Turn DIAG":return
         if self.reader._enqueue(("a"+"".join(f"{x:06d}" for x in v)+";").encode("ascii")):
             self.ta_pending=True;self.ta_ack=None;self.ta_note.set("Waiting for ACK");self._update_test_controls()
             self.root.after(1600,self.ta_timeout)
@@ -1504,7 +1537,7 @@ class Dashboard:
             self.maze_armed={"Run Slow":2,"Run Faster":3,"Reset Map":6}.get(kv.get("selected"),0) if p[0]=="Main" and kv.get("selected")==kv.get("focus") else 0
             if p[0]=="Calibration":
                 if not self.cal_hub_panel.winfo_manager():
-                    self.cal_hub_panel.pack(fill="x",before=self.status_text,pady=4)
+                    self.cal_hub_panel.pack(fill="x",before=self.pid_status_bar,pady=4)
                 self.cal_hub_status.set("Selected: "+kv.get("selected","None"))
             elif self.cal_hub_panel.winfo_manager():
                 self.cal_hub_panel.pack_forget()
@@ -1512,7 +1545,7 @@ class Dashboard:
             self.maze_armed=0
         if line.startswith("CALH,MENU,"):
             if not self.cal_hub_panel.winfo_manager():
-                self.cal_hub_panel.pack(fill="x",before=self.status_text,pady=4)
+                self.cal_hub_panel.pack(fill="x",before=self.pid_status_bar,pady=4)
             f=kv_fields(line)
             try:
                 idx=int(f.get("active","255"))
@@ -1528,7 +1561,7 @@ class Dashboard:
             f=kv_fields(line)
             self.cal_hub_progress.set(" / ".join(k.upper()+(": OK" if f.get(k)=="1" else ": NEED CAL") for k in ("ir","mpu","dw","fa","lc"))+
                 " | Sweeps: "+"/".join(f.get(k,"0")+"/3" for k in ("post","lost","enter")))
-        elif line.startswith(("CALH,START,","CALH,RESULT,","CALH,REJECT,","CALH,LC_SAVE,","CALH,RETAKE,","LC_CAL,START,","LC_CAL,RESULT,","LC_CAL,END,")):
+        elif line.startswith(("CALH,START,","CALH,RESULT,","CALH,REJECT,","CALH,LC_SAVE,","CALH,RETAKE,","LC_CAL,START,","LC_CAL,PROGRESS,","LC_CAL,HOLD_START,","LC_CAL,HOLD_RESET,","LC_CAL,BAD_PUSH,","LC_CAL,RESULT,","LC_CAL,END,")):
             self.cal_hub_status.set(line)
         if line.startswith("MAZE,ARMED,"):
             try:self.maze_armed=int(kv_fields(line)["mode"])
@@ -1864,7 +1897,8 @@ class Dashboard:
         elif line.startswith("CAL,WAIT,stage=OPEN"):
             self.cal_phase="WAIT_OPEN"
             self.cal_stage="WAIT_OPEN"
-            self.cal_note.set("WALL DONE — di chuyển xe ra vùng trống trong 4 giây. OPEN tự bắt đầu.")
+            self.cal_note.set("WALL DONE — nhấc xe ra vùng trống rồi bấm 'Bắt đầu OPEN (O)'.")
+            self.cal_hub_status.set("WALL xong — đặt xe ra vùng trống rồi bấm 'Bắt đầu đo OPEN (O)'.")
             self._update_test_controls()
         elif line.startswith("CAL,COUNTDOWN,seconds="):
             if self.cal_phase == "WAIT_OPEN":
@@ -2333,6 +2367,18 @@ class Dashboard:
             if not self.ir_canvas.winfo_manager():
                 self.ir_canvas.pack(fill="both", expand=True)
         self.cal_again_btn.configure(state="normal" if show else "disabled")
+        open_ready = bool(self.menu_ready and self.cal_phase == "WAIT_OPEN")
+        self.cal_open_btn.configure(state="normal" if open_ready else "disabled")
+        self.cal_hub_open_btn.configure(state="normal" if open_ready else "disabled")
+
+    def request_calibration_open(self):
+        if not self.menu_ready or self.cal_phase != "WAIT_OPEN":
+            return
+        if self.send_menu(b"O"):
+            self.cal_note.set("OPEN REQUESTED — giữ xe yên ở vùng trống...")
+            self.cal_hub_status.set("Đang gửi lệnh bắt đầu đo OPEN...")
+        else:
+            self.cal_note.set("Không gửi được lệnh đo OPEN qua SPP")
 
     def request_calibration_again(self):
         if (not self.menu_ready or self.active_test_name != "Calibration"):

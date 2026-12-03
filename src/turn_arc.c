@@ -99,7 +99,6 @@ void TA_Report(void)
     ensure_cfg();
     TAA_Config plan = approach_config(&cfg, &course);
     uint8_t course_ok = TAA_ConfigValid(&plan) &&
-        (plan.landmark_mm > 0.0f || standard_course(&cfg, &plan)) &&
         cfg.speed_mm_s <= TA_SPEED_LIMIT_MM_S;
     BT_Printf("TURN,VALUES,kind=%u,name=%s,dir=%d,speed10=%u,max_w10=%u,alpha=%u,entry10=%u,exit10=%u,akp100=%u,gkp100=%u,hkp100=%u,max_pwm=%u,busy=%u,feature=%u,side=%u,landmark10=%u,lead10=%u,course_ok=%u\r\n",
               (unsigned)cfg.kind, TurnArc_KindName(cfg.kind), (int)cfg.dir,
@@ -194,7 +193,7 @@ void TA_Start(const ModeMenu *menu, uint8_t resources, uint32_t now)
     }
 
     TAA_Config plan = approach_config(&cfg, &course);
-    if (!TAA_ConfigValid(&plan) || (plan.landmark_mm == 0.0f && !standard_course(&cfg, &plan))) {
+    if (!TAA_ConfigValid(&plan)) {
         BT_SendString("TURN,REJECT,reason=COURSE_REQUIRED\r\n");
         return;
     }
@@ -235,7 +234,8 @@ void TA_Start(const ModeMenu *menu, uint8_t resources, uint32_t now)
         BT_SendString("TURN,REJECT,reason=FRONT_NEAR\r\n");
         return;
     }
-    if (!TAA_Start(&approach, &plan)) {
+    uint8_t direct_arc = (plan.landmark_mm <= 0.0f) ? 1U : 0U;
+    if (!direct_arc && !TAA_Start(&approach, &plan)) {
         BT_SendString("TURN,REJECT,reason=COURSE_REQUIRED\r\n");
         return;
     }
@@ -247,21 +247,26 @@ void TA_Start(const ModeMenu *menu, uint8_t resources, uint32_t now)
         return;
     }
     DriveBase_ResetWheels(&ta_wheels);
-    TurnArc_Reset(&arc);
-    arc.target_angle_deg = TurnArc_TargetAngleDeg(cfg.kind, cfg.dir);
+    if (direct_arc) {
+        TurnArc_Start(&arc, &cfg, yaw_deg);
+    } else {
+        TurnArc_Reset(&arc);
+        arc.target_angle_deg = TurnArc_TargetAngleDeg(cfg.kind, cfg.dir);
+    }
     start_l = last_l = Encoder_GetLeftCount();
     start_r = last_r = Encoder_GetRightCount();
     dl = dr = 0;
     stall_l = stall_r = 0U;
-    front_near = arc_started = edge_pending = trigger_pending = 0U;
+    front_near = edge_pending = trigger_pending = 0U;
+    arc_started = direct_arc;
     start_yaw = previous_yaw = yaw_deg;
     arc_start_mm = 0.0f;
     sample = (TA_Sample){0};
-    sample.stage = TA_APPROACH;
+    sample.stage = direct_arc ? TA_ARC : TA_APPROACH;
     sample.gz = gz_dps;
     started = lease = last_log = now;
     ticks = 0U;
-    phase = TA_APPROACH;
+    phase = direct_arc ? TA_ARC : TA_APPROACH;
     unlock(x);
 
     BT_Printf("TURN,START,kind=%u,name=%s,dir=%d,speed_mm_s=%u,max_w_dps=%u,alpha_dps2=%u,entry_mm=%u,exit_mm=%u,target_deg=%d,max_pwm=%u,feature=%u,side=%u,landmark10=%u,lead10=%u,fl_ref=%u,fr_ref=%u\r\n",

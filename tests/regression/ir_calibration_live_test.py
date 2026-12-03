@@ -42,8 +42,8 @@ assert "IRC_MIN_SEPARATION_ADC" in cal and "wall_p10" in cal and "open_p90" in c
 assert "data.has_open_calib = 1U" in cal
 finish = cal.split("static void IRC_FinishOpenStage", 1)[1].split("void IRC_Update", 1)[0]
 assert "IRC_Save(c)" in finish
-assert "IRC_OPEN_TRANSITION_MS     4000UL" in cal
-assert "elapsed >= IRC_OPEN_TRANSITION_MS" in cal
+assert "if (c->state == IRC_WAIT_OPEN)" in cal
+assert "request_calibration_open" in dashboard
 assert "save=AUTO_IF_VALID" in cal
 assert "CAL,END,result=SUCCESS" in cal.split("uint8_t IRC_Save(", 1)[1]
 assert 'self.cal_phase="REVIEW"' in dashboard
@@ -54,8 +54,8 @@ assert "CAL,RESTART_ACCEPTED" in runtime
 assert "EncoderOneBox_StartCalibrationPivot" not in cal
 assert "MPU6050_GetSnapshot" not in cal
 assert "IRC_Update(&ir_calibration,now)" in runtime
-assert "IRC_ConfirmOpen(c, now)" in cal
-assert "IRC_ConfirmOpen(&ir_calibration, now)" not in runtime
+assert "IRC_ConfirmOpen" in cal and "CAL,WAIT,stage=OPEN" in cal
+assert "IRC_ConfirmOpen(&ir_calibration, now)" in runtime
 assert "return TEST_RES_IR;" in resources
 assert "Confirm open-space capture (O)" not in dashboard
 assert "Save Flash manually (V)" not in dashboard

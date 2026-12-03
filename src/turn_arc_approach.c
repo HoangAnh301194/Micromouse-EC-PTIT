@@ -6,7 +6,7 @@
 #define TAA_STANDARD_START_FROM_CENTER_MM 93.1f
 #define TAA_STANDARD_SEARCH_LIMIT_MM     280.0f
 #define TAA_LANDMARK_WINDOW_MM            15.0f
-#define TAA_MIN_LEAD_MM                    5.0f
+#define TAA_MIN_LEAD_MM                    0.0f
 #define TAA_MIN_ARM_DISTANCE_MM            3.0f
 #define TAA_START_OVERRUN_MM               2.0f
 #define TAA_YAW_MAX_DEG                    5.0f

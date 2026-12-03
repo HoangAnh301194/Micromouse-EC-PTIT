@@ -1,0 +1,2 @@
+2026-12-03T14:05:41.433 TURN,START,kind=4,name=DS45,dir=1,speed_mm_s=220,max_w_dps=260,alpha_dps2=1600,entry_mm=20,exit_mm=15,target_deg=45,max_pwm=1000,feature=0,side=0,landmark10=0,lead10=0,fl_ref=1347,fr_ref=1287
+2026-12-03T14:05:42.533 TURN,RESULT,reason=FRONT_NEAR,kind=4,name=DS45,dir=1,ms=1009,yaw_cd=-59,target_cd=4500,err_cd=4559,dist10=0,dl=2457,dr=2457,locked=1,run_dist10=1835,triggered=0

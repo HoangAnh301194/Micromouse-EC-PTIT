@@ -1,0 +1,2 @@
+2026-12-03T14:26:15.005 TURN,START,kind=5,name=SD135,dir=1,speed_mm_s=210,max_w_dps=230,alpha_dps2=1400,entry_mm=5,exit_mm=10,target_deg=135,max_pwm=1000,feature=0,side=0,landmark10=0,lead10=0,fl_ref=1601,fr_ref=1512
+2026-12-03T14:26:16.153 TURN,RESULT,reason=DONE,kind=5,name=SD135,dir=1,ms=1061,yaw_cd=13253,target_cd=13500,err_cd=247,dist10=2121,dl=1563,dr=4117,locked=1,run_dist10=2121,triggered=1

@@ -859,8 +859,9 @@ int Main_Runtime(void)
              * Motors remain locked regardless of Bluetooth traffic. */
             char command = BT_ReceiveChar();
             ModeMenuEvent remote = MODE_MENU_EVENT_NONE;
-            if (mode_menu.page==MODE_MENU_PAGE_CAL && (command=='G'||command=='P'||command=='R'||command=='C')) {
+            if (mode_menu.page==MODE_MENU_PAGE_CAL && (command=='G'||command=='P'||command=='R'||command=='C'||command=='O')) {
                 if(command=='P')CalHub_Abort(&ir_calibration);
+                else if(command=='O')(void)IRC_ConfirmOpen(&ir_calibration, now);
                 else if(command=='R') CalHub_Retake(&mode_menu,&ir_calibration,mpu_status==MPU6050_OK?&mpu:0,now);
                 else if(command=='G'||mode_menu.active_encoder_option==MENU_CAL_MPU)CalHub_Start(&mode_menu,&ir_calibration,mpu_status==MPU6050_OK?&mpu:0,now);
             } else if (MazeRun_Consume(command,&mode_menu,mpu_status==MPU6050_OK?&mpu:0,test_resource_mask,now,(DW_Busy() || FA_Busy() || TA_Busy() || DIAG_Busy() || EncoderOneBox_IsRunning() || IRC_IsMotionActive(&ir_calibration))) || DW_Consume(command,&mode_menu,now) || FA_Consume(command,&mode_menu,now) || TA_Consume(command,&mode_menu,now) || DIAG_Consume(command,&mode_menu,now) || MultiMenu_Consume(command,&mode_menu,now) || PidMenu_Consume(command, &mode_menu, now)) {
@@ -1031,7 +1032,9 @@ int Main_Runtime(void)
                 } else {
                     BT_SendString("CAL,RESTART_REJECTED,reason=NOT_IN_MODE1\r\n");
                 }
-            } else if (command == 'O' || command == 'V') {
+            } else if (command == 'O') {
+                (void)IRC_ConfirmOpen(&ir_calibration, now);
+            } else if (command == 'V') {
                 BT_SendString("CAL,COMMAND_REJECT,reason=AUTOMATIC_MODE\r\n");
             } else if (command == 'E' && ModeMenu_CanResetSensor(&mode_menu, 1U)) {
                 Encoder_Reset(); /* Atomic relative to TIM11. Motor locked. */

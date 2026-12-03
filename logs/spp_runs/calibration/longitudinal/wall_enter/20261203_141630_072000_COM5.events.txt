@@ -1,0 +1,2 @@
+2026-12-03T14:16:30.072 LC_CAL,START,kind=3,repeat=1,cell_mm=180,locked=1
+2026-12-03T14:16:43.430 LC_CAL,END,reason=STOP

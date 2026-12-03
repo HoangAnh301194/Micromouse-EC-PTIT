@@ -4,6 +4,19 @@
 
 **Nguyên tắc:** trạng thái *đã bàn giao* chỉ áp dụng trong phạm vi đã kiểm tra; CI PASS không thay thế phép đo trên MCU và encoder có xung không chứng minh đã đo được điện áp/dòng điện. Khi có kết quả mới, cập nhật hồ sơ này và giữ nguyên các log gốc.
 
+## Calibration Hub & Solve Maze — Tinh chỉnh thực nghiệm trên sa bàn 5×5 & 6×6 (03/12/2026 — `giomuadongbac`)
+
+- **Calibration Hub & LC (`src/calibration_hub.c`, `src/lc_manual_fit.c`, `src/longitudinal_cal_core.c`):**
+  - Bổ sung dump chi tiết từ Flash trong `CalHub_Report()` (`CALH,IR_FLASH`, `CALH,DW_FLASH`, `CALH,FA_FLASH`, `CALH,MPU_FLASH`, `CALH,LC_VALUES`) và log đẩy tay (`LC_CAL,PROGRESS`, `LC_CAL,HOLD_START`, `LC_CAL,HOLD_RESET`, `LC_CAL,BAD_PUSH`), đồng thời bỏ giới hạn lố `185 mm` khi đẩy tay (`trace` chỉ ghi `0..181 mm`).
+  - Hỗ trợ **wall-only LC** (`post=0, lost=3, enter=3`, đặt `x_edge_post_mm=0.0f` để tắt nhận diện cột khi tín hiệu `L0` của cột trụ yếu) và chỉ bật `LC` trong `MazeRun`/`DoubleWall` khi đã có bản ghi `FLASH_OK`. Đã lưu đủ 5 calib vào Flash trên MCU (`ir=1, mpu=1, dw=1, fa=1, lc=1`).
+- **Solve Maze `Run Slow` & `Run Faster` (`src/maze_run.c`, `src/maze_path.c`):**
+  - Tinh chỉnh `lookahead` (khởi đầu `1600` xung, voting `5` mẫu; khi `L90>=70 || R90>=70` chờ tới `lookahead_rem = seg_cell_end_counts - cur_pos <= 100L`), thêm `imu_stale_ticks < 10`, sửa lỗi cộng đúp `seg_cells_done` bằng cách cập nhật ngay `seg_cell_end_counts`, và giữ `decel` không tụt dưới tốc độ cua khi `arc_armed=1`.
+  - Tối ưu `Run Faster` (`mode=3`): bỏ quét IR thừa trong `PREMOVE`, giới hạn tìm `MazePath_Plan` (`changes <= 4`, lưới `10`/`6`) để hết treo 1–1.8s mỗi góc, mở ngưỡng nối cua `ONEBOX_TARGET_L/2`, thêm mốc `93.1 mm` cho `SS90F` (`310 mm/s` đa ô / `250 mm/s` 1 ô đứng yên), rút `BRAKE` (`35 ms`), `PIVOT` (`settle 6 ticks`, min `380 PPS`) và nới `WHEEL_DIVERGENCE` (`800` xung).
+- **Trạng thái xác minh tách bạch (03/12/2026):**
+  - *Build PlatformIO (`PASS`):* `genericSTM32F411CE` (`5.7%` RAM `7.428 B` / `19.2%` Flash `50.280 B`) và `mode_menu_96m` (`42.6%` RAM `55.856 B` / `53.8%` Flash `140.924 B`) đều **SUCCESS**; đã nạp `mode_menu_96m` xuống STM32F411CE qua ST-Link (`Verified OK`).
+  - *Native / Python (`PASS` một phần):* `tests/regression/calibration_hub_native_test.py` và `py_compile tools/classic_spp_dashboard.py` **PASS**; `tests/regression/maze_arc_native_test.py` fail ở bước link trên `mingw64` (thiếu stub `Control_SetTestResources`, `IR_Stop`, `Flash_SaveMapData` trong harness).
+  - *Thực nghiệm trên sa bàn (`logs/spp_runs/maze_runs/`):* `Run Slow` đã hoàn thành đủ lượt đi/về (`solved=1`) trên cả sa bàn 5×5 ([20261203_153931_135000_COM5.events.txt](logs/spp_runs/maze_runs/20261203_153931_135000_COM5.events.txt)) và 6×6 ([20261203_155523_461000_COM5.events.txt](logs/spp_runs/maze_runs/20261203_155523_461000_COM5.events.txt)); `Run Faster` đã đạt đích 5×5 ở bản trước ([20261203_153901_941000_COM5.events.txt](logs/spp_runs/maze_runs/20261203_153901_941000_COM5.events.txt)) và bản mới nhất đã nạp nhưng chưa chạy thử lại trên sàn 6×6.
+
 ## Solve Maze — Tích hợp đủ tám preset vào tuyến tự động (03/12/2026)
 
 - Run Slow và Run Faster dùng quỹ đạo tám hướng cho các đoạn liên tiếp đủ khoảng hở trên map. Cua 90° đơn dùng `SS90E` ở Mode 2 và `SS90F` ở Mode 3. Bộ lập quỹ đạo có thể ghép `SD45`, `SD135`, `DD90`, `DS45` và `DS135`. `SS180` chuyển sang làn liền kề với tốc độ tham chiếu tính theo mô hình để khớp khoảng cách tim làn 180 mm. Cạnh chưa đo được coi là tường.

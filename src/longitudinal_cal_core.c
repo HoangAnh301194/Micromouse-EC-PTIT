@@ -82,7 +82,7 @@ static LC_EdgeKind StepSideStateMachine(LC_SideRuntime *rt,
             fired = LC_EDGE_WALL_ENTER;
         }
         rt->state = LC_STATE_SEEN_WALL;
-    } else if (sig > sc->t_post && rt->state == LC_STATE_IDLE) {
+    } else if (sc->x_edge_post_mm > 0.0f && sig > sc->t_post && rt->state == LC_STATE_IDLE) {
         rt->state = LC_STATE_SEEN_POST;
     }
 

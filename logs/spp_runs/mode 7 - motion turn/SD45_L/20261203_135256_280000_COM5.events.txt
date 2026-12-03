@@ -1,0 +1,2 @@
+2026-12-03T13:52:56.280 TURN,START,kind=3,name=SD45,dir=1,speed_mm_s=220,max_w_dps=260,alpha_dps2=1600,entry_mm=20,exit_mm=15,target_deg=45,max_pwm=1000,feature=0,side=0,landmark10=0,lead10=0,fl_ref=1347,fr_ref=1287
+2026-12-03T13:52:57.752 TURN,RESULT,reason=NO_EVENT,kind=3,name=SD45,dir=1,ms=1464,yaw_cd=-47,target_cd=4500,err_cd=4547,dist10=0,dl=3828,dr=3841,locked=1,run_dist10=2864,triggered=0
