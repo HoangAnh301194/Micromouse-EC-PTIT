@@ -10,7 +10,11 @@ thao tác Start và kiểm tra điều kiện chạy của bài đó.
 
 ## Solve Maze — Mode 2 Run Slow và Mode 6 Reset Map (02/12/2026, giomuadongbac)
 
-**Mặc định:** `base_pps = 5000` (~373.44 mm/s theo 180 mm / 2410 counts); PWM danh định 900‰; dự trữ 100‰ dành riêng cho bánh có PPS tham chiếu cao hơn (nội suy tới toàn bộ dự trữ khi chênh lệch PPS hai bánh đạt 1000). PWM tuyệt đối ≤1000‰; pivot giữ trần 500‰, Front Align giữ trần 350‰. Ramp và steering vẫn điều chỉnh tốc độ từng bánh. Anti-windup dùng giới hạn thực tế của từng bánh; không bảo đảm loại bỏ bão hòa khi tải quá lớn. 5000 PPS là setpoint, chưa phải vận tốc đo. Không dùng Turn Arc. Mode 3–5 chưa triển khai coordinator, lệnh G bị từ chối.
+**Mặc định:** `base_pps = 5000` (~373.44 mm/s theo 180 mm / 2410 counts); PWM danh định 900‰; dự trữ 100‰ dành riêng cho bánh có PPS tham chiếu cao hơn (nội suy tới toàn bộ dự trữ khi chênh lệch PPS hai bánh đạt 1000). PWM tuyệt đối ≤1000‰; pivot giữ trần 950‰, Front Align giữ trần 350‰. Ramp và steering vẫn điều chỉnh tốc độ từng bánh. Anti-windup dùng giới hạn thực tế của từng bánh; không bảo đảm loại bỏ bão hòa khi tải quá lớn. 5000 PPS là setpoint, chưa phải vận tốc đo. Mode 3–5 chưa triển khai coordinator, lệnh G bị từ chối.
+
+**Cua mềm 90° trong Run Slow.** Firmware dùng preset `SS90E` (180 mm/s) và bộ nhận mốc L0/R0 của Mode 7. Cua mềm chỉ được chọn khi ô rẽ đã biết đủ bốn cạnh, Flood-Fill chọn lối rẽ trái/phải đã xác minh và Base PPS đủ cho preset (~2410 PPS). Xe giữ hướng khi tiếp cận, xác nhận cạnh mất tường hoặc trụ ở bên rẽ, rồi nối cung vào đoạn thẳng theo hướng mới. Firmware dùng encoder và yaw để tính phần quãng đường đã đi theo hướng mới trước khi cập nhật tọa độ. Nếu chưa đủ dữ liệu map, cần quay đầu/dừng đích hoặc không xác nhận được điều kiện vào cung, xe tiếp tục quan sát, Front Align và pivot theo luồng Run Slow. Nếu gặp lỗi sau khi vào cung, xe khóa motor.
+
+Log `MAZE,SEG,kind=ARC` ghi điểm kích hoạt `start10` và loại mốc `edge`. `MAZE,SEG_DONE,kind=ARC` ghi tọa độ và hướng sau cua, cùng độ dịch chuyển theo hướng vào (`fwd10`) và hướng ra (`out10`). Các trường khoảng cách này dùng đơn vị 0,1 mm. `st=13` trong CSV là đang chạy cung. Sau cung, `dl/dr` tính từ điểm ra cung, còn `target` tính từ tâm ô rẽ.
 
 ### Quy trình nghiệm thu trên sa bàn
 1. Pull nhánh, build `python -m platformio run -e mode_menu_96m -e genericSTM32F411CE`. Kiểm tra CI tại [Solve Maze regression](https://github.com/HoangAnh301194/Micromouse-EC-PTIT/actions/runs/46825417384).

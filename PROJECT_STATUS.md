@@ -4,6 +4,11 @@
 
 **Nguyên tắc:** trạng thái *đã bàn giao* chỉ áp dụng trong phạm vi đã kiểm tra; CI PASS không thay thế phép đo trên MCU và encoder có xung không chứng minh đã đo được điện áp/dòng điện. Khi có kết quả mới, cập nhật hồ sơ này và giữ nguyên các log gốc.
 
+## Solve Maze — Tích hợp cua mềm SS90E vào Run Slow (03/12/2026)
+
+- Mode 2 gọi `TurnArc` và bộ nhận mốc L0/R0 của Mode 7 cho ô rẽ 90° đã đủ thông tin map. Firmware kiểm tra yaw và chiếu quãng đường encoder lên hai trục mê cung khi ra cung, sau đó nối đoạn thẳng với quãng đường còn lại. Luồng quan sát, Front Align và pivot xử lý các ô chưa đủ dữ liệu, giao điểm thiếu mốc và các lượt quay đầu.
+- [Hướng dẫn và trường log](docs/mode_menu/README.md#solve-maze--mode-2-run-slow-và-mode-6-reset-map-02122026-giomuadongbac). [Regression native](tests/regression/maze_arc_native_test.py) mô phỏng rẽ trái/phải, chuyển tiếp vào đoạn thẳng, thiếu mốc, dừng PA0 và IR trước quá gần. PlatformIO build hai profile chính. Chưa nạp bản tích hợp lên STM32 hoặc đo đường chạy/WCET TIM11 trên sa bàn.
+
 ## Unified Calibration Hub — Mode 1 (02/12/2026)
 
 - Mode 1 is now a submenu: IR WALL/OPEN, MPU Bias, Side Center, Front Center, Post Sweep, Wall Lost Sweep, Wall Enter Sweep, Save LC, Cal Status, Back. All hub options keep motor locked; Mode 7 legacy motion tests remain available.
