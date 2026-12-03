@@ -67,24 +67,24 @@ void TurnArc_GetPreset(uint8_t kind, int8_t dir, TurnArc_Config *out)
         break;
     case TURN_ARC_SD45:
     case TURN_ARC_DS45:
-        out->speed_mm_s = 308.0f;
-        out->max_w_dps = 364.0f;
-        out->alpha_dps2 = 3150.0f;
+        out->speed_mm_s = 246.4f;
+        out->max_w_dps = 291.2f;
+        out->alpha_dps2 = 2007.0f;
         out->entry_mm = 20.0f;
         out->exit_mm = 15.0f;
         break;
     case TURN_ARC_SD135:
     case TURN_ARC_DS135:
-        out->speed_mm_s = 294.0f;
-        out->max_w_dps = 322.0f;
-        out->alpha_dps2 = 2750.0f;
+        out->speed_mm_s = 241.5f;
+        out->max_w_dps = 264.5f;
+        out->alpha_dps2 = 1852.0f;
         out->entry_mm = 5.0f;
         out->exit_mm = 10.0f;
         break;
     case TURN_ARC_DD90:
-        out->speed_mm_s = 260.0f;
-        out->max_w_dps = 416.0f;
-        out->alpha_dps2 = 3380.0f;
+        out->speed_mm_s = 230.0f;
+        out->max_w_dps = 368.0f;
+        out->alpha_dps2 = 2645.0f;
         out->entry_mm = 24.0f;
         out->exit_mm = 5.0f;
         break;
