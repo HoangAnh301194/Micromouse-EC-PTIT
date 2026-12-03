@@ -39,9 +39,9 @@
 #define MAZE_ARC_WHEEL_SAFE_PPS 6500.0f
 #define MAZE_ARC_SPEED_MM_S 285.0f
 #define MAZE_ARC_MAX_W_DPS 260.0f
-#define MAZE_ARC_ALPHA_DPS2 5500.0f
+#define MAZE_ARC_ALPHA_DPS2 5000.0f
 #define MAZE_ARC_ENTRY_MM 12.5f
-#define MAZE_ARC_EXIT_MM 0.0f
+#define MAZE_ARC_EXIT_MM 1.5f
 #define MAZE_ARC_ANGLE_KP 15.0f
 #define PATH_ACCEL_MM_S2 1300.0f
 #define PATH_RAD 0.01745329252f
@@ -80,7 +80,7 @@ static volatile MazeDiagEvent evq[MAZE_EVQ_CAP];
 static volatile uint8_t evq_head, evq_tail;
 static volatile MazeTraceSample trace_buf[MAZE_TRACE_CAP];
 static volatile uint8_t trace_head, trace_count, trace_dump_pending;
-static uint8_t prev_steer_state, prev_brake_state, arc_defer_logged, steer_slew_ticks;
+static uint8_t prev_steer_state, prev_brake_state, arc_defer_logged, steer_slew_ticks, dw_yaw_hold;
 static float steer_smoothed;
 static void evq_push(uint8_t type, uint8_t a, uint8_t b, uint8_t c, uint8_t d,
                      int32_t i1, int32_t i2, int32_t i3, int32_t i4) {
@@ -328,7 +328,7 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
     if(sm==2U)memset(grid.visited,0,sizeof grid.visited);
     fast_terminal_pps=fminf(MAZE_ARC_SPEED_MM_S,(float)fast_pps/TURN_ARC_COUNTS_PER_MM)*TURN_ARC_COUNTS_PER_MM;
     dw_cfg=DW_Default;dw_cfg.speed_pps=sm==3U?fast_pps:explore_pps;
-    dw_cfg.cells=1U;dw_cfg.cap=(sm==3U)?fminf(650.0f,0.12f*(float)dw_cfg.speed_pps):(0.4f*dw_cfg.speed_pps);
+    dw_cfg.cells=1U;dw_cfg.cap=(sm==3U)?fminf(1150.0f,0.18f*(float)dw_cfg.speed_pps):(0.4f*dw_cfg.speed_pps);
     wheel_cfg=DriveWheel_CorridorDefault;wheel_cfg.max_pwm=SLOW_PWM;
     pivot_cfg=wheel_cfg;pivot_cfg.max_pwm=SLOW_PIVOT_PWM;pivot_cfg.ff.ks=120.0f;pivot_cfg.ff.kv=0.145f;
     fa_cfg=FA_Default;fa_cfg.hold=0U;if(fa_cfg.max_pwm>350U)fa_cfg.max_pwm=350U;
@@ -374,6 +374,7 @@ static void reset_leg(int32_t l,int32_t r,int32_t offset_counts){
     prev_brake_state=0xFFU;
     steer_slew_ticks=0U;
     steer_smoothed=0.0f;
+    dw_yaw_hold=0U;
 }
 static uint8_t begin_motion(uint8_t expect,uint8_t next,uint8_t heading,uint32_t now){
     uint32_t p=irq_lock();
@@ -710,7 +711,11 @@ void MazeRun_Tick(void){
         if(seg_cell_end_counts<avg-50L)seg_cell_end_counts=avg;
         target_counts=mode==3U?(int32_t)fast_leg_cells*ONEBOX_TARGET_L-corr_counts:
                                seg_cell_end_counts+(seg_continue?ONEBOX_TARGET_L:0L);
-        uint8_t use_fusion=(uint8_t)(mask && !arc_armed && !(mode==3U && fabsf(e)>5.0f));
+        if(mode==3U){
+            if(fabsf(e)>8.0f)dw_yaw_hold=1U;
+            else if(fabsf(e)<4.0f)dw_yaw_hold=0U;
+        }else dw_yaw_hold=0U;
+        uint8_t use_fusion=(uint8_t)(mask && !arc_armed && !dw_yaw_hold);
         if(use_fusion){
             if(!DW_StepFusion(&dw,&dw_cfg,ir.ema10_adc[IR_WALL_L0],ir.ema10_adc[IR_WALL_R0],center_l,center_r,gz,DW_DT,mask)){fail("WALL_PID");return;}
         }else if(!DW_StepHeading(&dw,&dw_cfg,target_yaw,yaw,gz,45.0f)){fail("HEADING_PID");return;}
@@ -719,7 +724,7 @@ void MazeRun_Tick(void){
             steer_smoothed=dw.output;
             steer_slew_ticks=0U;
         }else if(sstate!=prev_steer_state){
-            steer_slew_ticks=8U;
+            if(((sstate^prev_steer_state)&4U)!=0U)steer_slew_ticks=6U;
             evq_push(EV_STEER_SW,mask,(uint8_t)(prev_steer_state&3U),
                      use_fusion,arc_armed,(int32_t)lroundf(dw.output*10.0f),(int32_t)lroundf(e*10.0f),0L,0L);
         }
