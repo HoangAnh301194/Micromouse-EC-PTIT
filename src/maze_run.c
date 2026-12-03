@@ -51,6 +51,7 @@ enum { IDLE, COUNTDOWN, OBSERVE, STRAIGHT, PIVOT, ALIGN, BRAKE,
        ARRIVED, TURNED, ALIGNED, PREMOVE, COMPLETE, FAILED, ARC, SMOOTH_PATH, PATH_ARRIVED };
 static MazeGrid grid;
 static volatile uint8_t phase, key_latch;
+static uint8_t smooth_entry_step[MAX_STEPS];
 static const char * volatile failure;
 static uint8_t brake_next, armed_mode, returning, finish_after_turn, next_dir;
 static uint8_t endpoint_align_req, side_align_dir, side_align_final, full_map_done;
@@ -273,6 +274,7 @@ static uint8_t stopped(void){
 }
 static uint8_t plan_fast_route(uint8_t use_diag){
     fast_count=0U;fast_goal_steps=0U;
+    memset(smooth_entry_step,0,sizeof smooth_entry_step);
     if(use_diag){
         uint8_t cx=0U,cy=0U,cdir=0U;
         if(!Maze_FloodFill(&grid,MAZE_FLOOD_VERIFIED,0U))return 0U;
@@ -316,6 +318,35 @@ static uint8_t plan_fast_route(uint8_t use_diag){
             cx=(uint8_t)(cx+dx[nd]);cy=(uint8_t)(cy+dy[nd]);
         }
         if(cx!=0U || cy!=0U)return 0U;
+    }
+    if(use_diag){
+        float diag_mm_s=fast_pps*MOTION_MM_PER_COUNT;
+        uint16_t leg_start[2]={0U,fast_goal_steps};
+        uint16_t leg_end[2]={fast_goal_steps,fast_count};
+        uint8_t legs=grid.end_mode?2U:1U;
+        for(uint8_t lg=0U;lg<legs;lg++){
+            uint8_t cx=0U,cy=0U;
+            for(uint16_t i=0U;i<leg_start[lg];i++){
+                uint8_t d=fast_route[i];cx=(uint8_t)(cx+dx[d]);cy=(uint8_t)(cy+dy[d]);
+            }
+            for(uint16_t s=leg_start[lg];s+2U<leg_end[lg];){
+                uint8_t d0=fast_route[s];
+                if(fast_route[s+1U]!=d0 && fast_route[s+2U]!=fast_route[s+1U]){
+                    uint8_t nlen=(uint8_t)((leg_end[lg]-s>MAZE_PATH_MAX_CELLS)?MAZE_PATH_MAX_CELLS:(leg_end[lg]-s));
+                    MazePath probe;
+                    if(MazePath_Plan(&grid,cx,cy,d0,&fast_route[s],nlen,diag_mm_s,&probe)){
+                        smooth_entry_step[s]=1U;
+                        for(uint8_t k=0U;k<probe.cells;k++){
+                            uint8_t dk=fast_route[s+k];cx=(uint8_t)(cx+dx[dk]);cy=(uint8_t)(cy+dy[dk]);
+                        }
+                        s+=probe.cells;
+                        continue;
+                    }
+                }
+                cx=(uint8_t)(cx+dx[d0]);cy=(uint8_t)(cy+dy[d0]);
+                s++;
+            }
+        }
     }
     return 1U;
 }
@@ -964,7 +995,7 @@ static void arm_arc(void){
     if(heading>3U){reason="NO_NEXT_DIR";goto done_arm;}
     uint8_t diff=(uint8_t)((heading+4U-dir)&3U);
     if(diff!=1U && diff!=3U){arc_blind_chain=0U;reason="NO_TURN";goto done_arm;}
-    if(mode==5U && steps+2U<fast_leg_limit && fast_route[steps+2U]!=heading){
+    if(mode==5U && smooth_entry_step[steps+1U]){
         arc_blind_chain=0U;fast_end_turn=0U;reason="SMOOTH_ENTRY";goto done_arm;
     }
     if(arc_blind_chain>=5U &&
@@ -1137,6 +1168,9 @@ static void plan_cell(uint32_t now){
     dispatch_cell_action(OBSERVE,obs_mask,now);
 }
 static uint8_t try_smooth_path(void){
+    if(mode==5U && !smooth_entry_step[steps])return 0U;
+    float a,g;
+    if(!fresh_imu(run_mpu,&a,&g) || !stopped())return 0U;
     uint8_t route[MAZE_PATH_MAX_CELLS],length=0U,x=px,y=py,heading=dir;
     uint16_t leg_limit=(is_fast_mode() && !seen_goal && grid.end_mode)?fast_goal_steps:fast_count;
     while(length<MAZE_PATH_MAX_CELLS && steps+length<MAX_STEPS){
@@ -1153,8 +1187,6 @@ static uint8_t try_smooth_path(void){
         }
     }
     if(!MazePath_Plan(&grid,px,py,dir,route,length,dw_cfg.speed_pps*MOTION_MM_PER_COUNT,&path))return 0U;
-    float a,g;
-    if(!fresh_imu(run_mpu,&a,&g) || !stopped())return 0U;
     if(fabsf(DriveHeading_WrapDeg(grid_yaw(dir)-a))>5.0f || fabsf(g)>3.0f){
         fail("PATH_START_POSE");return 1U;
     }
