@@ -328,7 +328,7 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
     if(sm==2U)memset(grid.visited,0,sizeof grid.visited);
     fast_terminal_pps=fminf(MAZE_ARC_SPEED_MM_S,(float)fast_pps/TURN_ARC_COUNTS_PER_MM)*TURN_ARC_COUNTS_PER_MM;
     dw_cfg=DW_Default;dw_cfg.speed_pps=sm==3U?fast_pps:explore_pps;
-    dw_cfg.cells=1U;dw_cfg.cap=0.4f*dw_cfg.speed_pps;
+    dw_cfg.cells=1U;dw_cfg.cap=(sm==3U)?fminf(650.0f,0.12f*(float)dw_cfg.speed_pps):(0.4f*dw_cfg.speed_pps);
     wheel_cfg=DriveWheel_CorridorDefault;wheel_cfg.max_pwm=SLOW_PWM;
     pivot_cfg=wheel_cfg;pivot_cfg.max_pwm=SLOW_PIVOT_PWM;pivot_cfg.ff.ks=120.0f;pivot_cfg.ff.kv=0.145f;
     fa_cfg=FA_Default;fa_cfg.hold=0U;if(fa_cfg.max_pwm>350U)fa_cfg.max_pwm=350U;
@@ -408,6 +408,7 @@ static uint8_t try_start_arc(int32_t avg,float heading_error,uint16_t fl,uint16_
     TAA_Status status=TAA_Step(&arc_approach,&in,fresh);
     if(mode==3U || returning){
         if(status!=TAA_START_ARC && dist_mm<93.1f)return 0U;
+        if(status==TAA_START_ARC && dist_mm<88.0f)return 0U;
         uint8_t reason=0U;
         if(speed<0.70f*arc_cfg.speed_mm_s)reason=4U;
         else if(speed>1.30f*arc_cfg.speed_mm_s)reason=5U;
@@ -709,7 +710,7 @@ void MazeRun_Tick(void){
         if(seg_cell_end_counts<avg-50L)seg_cell_end_counts=avg;
         target_counts=mode==3U?(int32_t)fast_leg_cells*ONEBOX_TARGET_L-corr_counts:
                                seg_cell_end_counts+(seg_continue?ONEBOX_TARGET_L:0L);
-        uint8_t use_fusion=(uint8_t)(mask && !arc_armed);
+        uint8_t use_fusion=(uint8_t)(mask && !arc_armed && !(mode==3U && fabsf(e)>5.0f));
         if(use_fusion){
             if(!DW_StepFusion(&dw,&dw_cfg,ir.ema10_adc[IR_WALL_L0],ir.ema10_adc[IR_WALL_R0],center_l,center_r,gz,DW_DT,mask)){fail("WALL_PID");return;}
         }else if(!DW_StepHeading(&dw,&dw_cfg,target_yaw,yaw,gz,45.0f)){fail("HEADING_PID");return;}
