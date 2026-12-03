@@ -25,9 +25,9 @@
 #include <string.h>
 
 #define RES_ALL (TEST_RES_IR|TEST_RES_MPU|TEST_RES_ENCODER|TEST_RES_MOTOR)
-#define SLOW_PWM 900.0f
-#define SLOW_STEER_RESERVE_PWM 100.0f
-#define SLOW_PIVOT_PWM 950.0f
+#define SLOW_PWM 1000.0f
+#define SLOW_STEER_RESERVE_PWM 0.0f
+#define SLOW_PIVOT_PWM 1000.0f
 #define MAX_STEPS 512U
 #define MAP_RECORD_MAX (MAZE_PERSIST_MAX+4U)
 #define OBS_TIMEOUT 1000U
@@ -36,7 +36,7 @@
 #define ARC_EXIT_MAX_MM (0.75f * ONEBOX_CELL_MM)
 #define FAST_DECEL_PPS2 16000.0f
 #define FAST_TURN_PRESET TURN_ARC_SS90F
-#define MAZE_ARC_WHEEL_SAFE_PPS 7500.0f
+#define MAZE_ARC_WHEEL_SAFE_PPS TURN_ARC_WHEEL_MAX_PPS
 #define MAZE_ARC_SPEED_MM_S 335.0f
 #define MAZE_ARC_MAX_W_DPS 280.0f
 #define MAZE_ARC_ALPHA_DPS2 6000.0f
@@ -334,7 +334,7 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
     dw_cfg=DW_Default;dw_cfg.speed_pps=sm==3U?fast_pps:explore_pps;
     dw_cfg.cells=1U;dw_cfg.ki=500.0f;dw_cfg.kd=35.0f;dw_cfg.kg=2.5f;
     dw_cfg.cap=(sm==3U)?fminf(1150.0f,0.18f*(float)dw_cfg.speed_pps):fminf(700.0f,0.16f*(float)dw_cfg.speed_pps);
-    wheel_cfg=DriveWheel_CorridorDefault;wheel_cfg.max_pwm=sm==3U?1000.0f:SLOW_PWM;
+    wheel_cfg=DriveWheel_CorridorDefault;wheel_cfg.max_pwm=SLOW_PWM;
     pivot_cfg=wheel_cfg;pivot_cfg.max_pwm=SLOW_PIVOT_PWM;pivot_cfg.ff.ks=120.0f;pivot_cfg.ff.kv=0.145f;
     fa_cfg=FA_Default;fa_cfg.hold=0U;fa_cfg.max_pwm=750U;fa_cfg.max_pps=4200U;
     fa_cfg.kp_dist=5600.0f;fa_cfg.kd_dist=70.0f;fa_cfg.kp_yaw=3400.0f;fa_cfg.kd_yaw=55.0f;fa_cfg.kg=7.0f;
@@ -842,9 +842,9 @@ void MazeRun_Tick(void){
     int32_t ramp_rem=(arc_armed || mode==3U)?target_counts:rem;
     float ramp=DriveProfile_Ramp(dp,ramp_ticks,target_counts,ramp_rem,base);
     float ref_l=0.0f,ref_r=0.0f;
-    DriveBase_DesaturateDiff(base*ramp,steer*ramp,mode==3U?TURN_ARC_WHEEL_MAX_PPS:7000.0f,
+    DriveBase_DesaturateDiff(base*ramp,steer*ramp,DW_WHEEL_MAX,
                              200.0f,&ref_l,&ref_r);
-    DriveWheel_StepForwardReserve(&wheels,&wheel_cfg,mode==3U?0.0f:SLOW_STEER_RESERVE_PWM,ref_l,ref_r,
+    DriveWheel_StepForwardReserve(&wheels,&wheel_cfg,SLOW_STEER_RESERVE_PWM,ref_l,ref_r,
                                   Encoder_GetLeftSpeedPPS(),Encoder_GetRightSpeedPPS(),&pl,&pr);
     Motor_SetPairPermille(pl,pr);
 }
@@ -1189,7 +1189,7 @@ static void countdown(uint32_t now){
     if(!center_l || !center_r){fail("NEED_CENTERED_START");return;}
     north_yaw=a;Board_StatusLed(1U);started=now;last_log=now;
     BT_Printf("MAZE,START,mode=%u,size=%u,end_mode=%u,speed_pps=%u,pwm_max=%u,pwm_reserve=%u,pivot_pwm_max=%u,gx1=%u,gy1=%u,gx2=%u,gy2=%u,lr=%u,rr=%u,fast_pps=%u,arc_safe_pps=%u,arc_speed10=%u\r\n",
-       mode,grid.size,grid.end_mode,dw_cfg.speed_pps,(unsigned)wheel_cfg.max_pwm,mode==3U?0U:(unsigned)SLOW_STEER_RESERVE_PWM,(unsigned)SLOW_PIVOT_PWM,grid.gx1,grid.gy1,grid.gx2,grid.gy2,center_l,center_r,fast_pps,(unsigned)MAZE_ARC_WHEEL_SAFE_PPS,(unsigned)lroundf(MAZE_ARC_SPEED_MM_S*10.0f));
+       mode,grid.size,grid.end_mode,dw_cfg.speed_pps,(unsigned)wheel_cfg.max_pwm,(unsigned)SLOW_STEER_RESERVE_PWM,(unsigned)SLOW_PIVOT_PWM,grid.gx1,grid.gy1,grid.gx2,grid.gy2,center_l,center_r,fast_pps,(unsigned)MAZE_ARC_WHEEL_SAFE_PPS,(unsigned)lroundf(MAZE_ARC_SPEED_MM_S*10.0f));
     if(mode==3U)BT_Printf("MAZE,PLAN,cells=%u,fast_pps=%u\r\n",fast_count,fast_pps);
     set_wait(COUNTDOWN,OBSERVE,now);
 }
