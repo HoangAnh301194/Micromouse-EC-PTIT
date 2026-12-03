@@ -1301,7 +1301,6 @@ void MazeRun_Service(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t resources,u
         uint32_t p=irq_lock();
         int32_t cur_pos=straight_position();
         int32_t lookahead_pos=cur_pos-seg_last_center_counts;
-        int32_t lookahead_rem=seg_cell_end_counts-cur_pos;
         uint8_t lookahead=phase==STRAIGHT && !seg_decided &&
             seg_cells_done==seg_reported_cells && lookahead_pos>=1600L;
         irq_unlock(p);
@@ -1309,7 +1308,7 @@ void MazeRun_Service(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t resources,u
             IR_WallSnapshot s;
             if(Control_GetWallIRSnapshot(&s)==IR_WALL_VALID && s.scan_count!=lookahead_scan){
                 lookahead_scan=s.scan_count;
-                if(lookahead_rem>100L && (s.ema10_adc[IR_WALL_L90]>=70U || s.ema10_adc[IR_WALL_R90]>=70U)){
+                if(s.ema10_adc[IR_WALL_L90]>=70U || s.ema10_adc[IR_WALL_R90]>=70U){
                     lookahead_obs_n=0U;
                 }else{
                 int mask=sense(&s);
