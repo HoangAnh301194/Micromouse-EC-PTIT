@@ -156,6 +156,44 @@ static Flash_Status_t Flash_WriteBytes(uint32_t address, const void *src, uint32
   return FLASH_OK;
 }
 
+static Flash_Status_t Flash_EraseMapSector(void)
+{
+  uint32_t start;
+  if (FLASH->CR & FLASH_CR_LOCK) {
+    FLASH->KEYR = FLASH_KEY1;
+    FLASH->KEYR = FLASH_KEY2;
+  }
+  if (FLASH->CR & FLASH_CR_LOCK) return FLASH_ERR_CONTROLLER;
+  start = micros();
+  while (FLASH->SR & FLASH_SR_BSY) {
+    if ((uint32_t)(micros() - start) >= 3000000UL) {
+      FLASH->CR |= FLASH_CR_LOCK;
+      return FLASH_ERR_TIMEOUT;
+    }
+  }
+  FLASH->SR = FLASH_ERR_MASK | FLASH_SR_EOP;
+  FLASH->CR &= ~(FLASH_CR_PG | FLASH_CR_SER | FLASH_CR_SNB | FLASH_CR_PSIZE);
+  FLASH->CR |= FLASH_PSIZE_WORD | FLASH_CR_SER | (7U << FLASH_CR_SNB_Pos);
+  FLASH->CR |= FLASH_CR_STRT;
+  __DSB();
+  start = micros();
+  while (FLASH->SR & FLASH_SR_BSY) {
+    if ((uint32_t)(micros() - start) >= 3000000UL) {
+      FLASH->CR &= ~(FLASH_CR_SER | FLASH_CR_SNB);
+      FLASH->CR |= FLASH_CR_LOCK;
+      return FLASH_ERR_TIMEOUT;
+    }
+  }
+  FLASH->CR &= ~(FLASH_CR_SER | FLASH_CR_SNB);
+  if (FLASH->SR & FLASH_ERR_MASK) {
+    FLASH->CR |= FLASH_CR_LOCK;
+    return FLASH_ERR_CONTROLLER;
+  }
+  Flash_FlushDataCache();
+  FLASH->CR |= FLASH_CR_LOCK;
+  return FLASH_OK;
+}
+
 static Flash_Status_t Flash_Append(uint32_t type, const void *data, uint32_t length)
 {
   Flash_RecordHeader_t h;
@@ -173,7 +211,12 @@ static Flash_Status_t Flash_Append(uint32_t type, const void *data, uint32_t len
     uint32_t candidate = Flash_SlotAddr(base, i);
     if (Flash_IsErased(candidate)) { addr = candidate; break; }
   }
-  if (addr == 0U) return FLASH_ERR_FULL;
+  if (addr == 0U) {
+    if (type != REC_MAP) return FLASH_ERR_FULL;
+    status = Flash_EraseMapSector();
+    if (status != FLASH_OK) return status;
+    addr = Flash_SlotAddr(base, 1U);
+  }
 
   h.magic = REC_MAGIC;
   h.version_type = (REC_VERSION << 16U) | type;
