@@ -1,0 +1,61 @@
+Firmware source commit cc92a1cf4979295ab32554892f0833fd5451a2c9
+
+$ python tests/regression/calibration_hub_native_test.py
+PASS calibration navigation and motor-free resources
+PASS LC fit post=133.34 lost=133.83 enter=119.25
+PASS rejection of missing, saturated, mislabeled and inconsistent sweeps
+
+$ python tests/regression/calibration_hub_spp_test.py
+PASS manual calibration CSV schema, separate folders and lifecycle
+
+$ python tests/regression/maze_solver_native_test.py
+PASS boundaries, symmetry, unknown-edge rejection
+PASS explore/return 5x5, steps=18, U-turns=1
+PASS explore/return 16x16, steps=30, U-turns=1
+PASS verified Dijkstra, corridor merging, output capacity
+PASS longer corridor beats shorter zig-zag
+PASS front-align ordering and exact estimated cost
+PASS MZP1, MAP1 conservative fallback, corruption rejection
+MazeGrid=1290 bytes; planner scratch=10240 bytes
+
+$ python tests/regression/maze_arc_native_test.py
+PASS Run Slow turn arc, pose handoff, fallback and PA0 stop
+
+$ python tests/regression/maze_spp_test.py
+PASS Maze SPP configuration, MAP1, pose, strict CSV, run lifecycle and event sidecar
+
+$ python tests/regression/mode_menu_native_test.py
+Mode menu native tests: PASS
+
+$ python tests/regression/classic_spp_protocol_test.py
+..........
+----------------------------------------------------------------------
+Ran 10 tests in 0.001s
+
+OK
+
+$ python tests/regression/spp_dual_log_test.py
+spp_dual_log: PASS — Encoder Start/Stop creates independent timestamped CSV files
+
+$ python tests/regression/longitudinal_cal_native_test.py
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.275s
+
+OK
+
+$ python tests/regression/front_align_native_test.py
+Front align native tests: PASS
+
+$ python tests/regression/drive_base_native_test.py
+PASS Run Slow 90% nominal / 10% differential reserve and anti-windup
+Drive base native tests: PASS
+
+$ python tests/regression/turn_arc_native_test.py
+Turn arc native tests: PASS
+
+$ python tests/regression/turn_arc_approach_native_test.py
+Turn arc approach native tests: PASS
+
+$ python -m py_compile tools/classic_spp_protocol.py tools/classic_spp_dashboard.py tools/spp_dual_log.py
+PASS Python compilation
