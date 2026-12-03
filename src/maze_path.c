@@ -260,7 +260,8 @@ uint8_t MazePath_Plan(const MazeGrid *grid,uint8_t x,uint8_t y,uint8_t dir,
         search.max_distance=(i+1U)*ONEBOX_CELL_MM+25.0f;
         search.best=search.max_distance+1.0f;
         search.out=&candidate;
-        route_patterns(&search,dir*2U,d*2U,changes<=4U);
+        uint8_t allow_3=(changes<=4U && !(i+1U<cells && i>=1U && route[i+1U]==route[i-1U] && route[i+1U]!=d));
+        route_patterns(&search,dir*2U,d*2U,allow_3);
         if(candidate.count){
             candidate.x=x;candidate.y=y;candidate.dir=d;candidate.cells=i+1U;
             *out=candidate;
