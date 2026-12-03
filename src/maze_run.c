@@ -332,7 +332,7 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
     dw_cfg=DW_Default;dw_cfg.speed_pps=sm==3U?fast_pps:explore_pps;
     dw_cfg.cells=1U;dw_cfg.ki=500.0f;dw_cfg.kd=35.0f;dw_cfg.kg=2.5f;
     dw_cfg.cap=(sm==3U)?fminf(1150.0f,0.18f*(float)dw_cfg.speed_pps):fminf(1100.0f,0.35f*(float)dw_cfg.speed_pps);
-    wheel_cfg=DriveWheel_CorridorDefault;wheel_cfg.max_pwm=SLOW_PWM;
+    wheel_cfg=DriveWheel_CorridorDefault;wheel_cfg.max_pwm=sm==3U?1000.0f:SLOW_PWM;
     pivot_cfg=wheel_cfg;pivot_cfg.max_pwm=SLOW_PIVOT_PWM;pivot_cfg.ff.ks=120.0f;pivot_cfg.ff.kv=0.145f;
     fa_cfg=FA_Default;fa_cfg.hold=0U;if(fa_cfg.max_pwm>350U)fa_cfg.max_pwm=350U;
     lc_cfg=loaded_lc;LC_Reset(&lc);lc_pending=0U;
@@ -814,7 +814,7 @@ void MazeRun_Tick(void){
     float ref_l=0.0f,ref_r=0.0f;
     DriveBase_DesaturateDiff(base*ramp,steer*ramp,mode==3U?TURN_ARC_WHEEL_MAX_PPS:6000.0f,
                              200.0f,&ref_l,&ref_r);
-    DriveWheel_StepForwardReserve(&wheels,&wheel_cfg,SLOW_STEER_RESERVE_PWM,ref_l,ref_r,
+    DriveWheel_StepForwardReserve(&wheels,&wheel_cfg,mode==3U?0.0f:SLOW_STEER_RESERVE_PWM,ref_l,ref_r,
                                   Encoder_GetLeftSpeedPPS(),Encoder_GetRightSpeedPPS(),&pl,&pr);
     Motor_SetPairPermille(pl,pr);
 }
@@ -1149,7 +1149,7 @@ static void countdown(uint32_t now){
     if(!center_l || !center_r){fail("NEED_CENTERED_START");return;}
     north_yaw=a;Board_StatusLed(1U);started=now;last_log=now;
     BT_Printf("MAZE,START,mode=%u,size=%u,end_mode=%u,speed_pps=%u,pwm_max=%u,pwm_reserve=%u,pivot_pwm_max=%u,gx1=%u,gy1=%u,gx2=%u,gy2=%u,lr=%u,rr=%u,fast_pps=%u,arc_safe_pps=%u,arc_speed10=%u\r\n",
-       mode,grid.size,grid.end_mode,dw_cfg.speed_pps,(unsigned)SLOW_PWM,(unsigned)SLOW_STEER_RESERVE_PWM,(unsigned)SLOW_PIVOT_PWM,grid.gx1,grid.gy1,grid.gx2,grid.gy2,center_l,center_r,fast_pps,(unsigned)MAZE_ARC_WHEEL_SAFE_PPS,(unsigned)lroundf(MAZE_ARC_SPEED_MM_S*10.0f));
+       mode,grid.size,grid.end_mode,dw_cfg.speed_pps,(unsigned)wheel_cfg.max_pwm,mode==3U?0U:(unsigned)SLOW_STEER_RESERVE_PWM,(unsigned)SLOW_PIVOT_PWM,grid.gx1,grid.gy1,grid.gx2,grid.gy2,center_l,center_r,fast_pps,(unsigned)MAZE_ARC_WHEEL_SAFE_PPS,(unsigned)lroundf(MAZE_ARC_SPEED_MM_S*10.0f));
     if(mode==3U)BT_Printf("MAZE,PLAN,cells=%u,fast_pps=%u\r\n",fast_count,fast_pps);
     set_wait(COUNTDOWN,OBSERVE,now);
 }
