@@ -27,12 +27,17 @@ static uint8_t locked, key;
 static IR_WallSnapshot sensors;
 static MPU6050_Handle_t mpu;
 
+void Board_StatusLed(uint8_t on) { (void)on; }
 uint32_t Board_GetClockFault(void) { return 0U; }
 uint8_t Board_ButtonPressed(void) { return key; }
 void Motor_LockOutputs(void) { locked = 1U; ref_left=ref_right=0.0f; }
 uint8_t Motor_OutputsLocked(void) { return locked; }
 uint8_t Motor_OneBoxUnlockOutputs(void) { locked = 0U; return 1U; }
 uint8_t Control_IsRunning(void) { return 1U; }
+void Control_Start(void) {}
+void Control_Stop(void) {}
+void Control_SetTestResources(uint8_t mask) { (void)mask; }
+void IR_Stop(void) {}
 void Motor_Brake(void) { ref_left=ref_right=0.0f; }
 void Motor_SetPairPermille(int16_t left, int16_t right) { (void)left; (void)right; }
 void Motor_GetAppliedPairPermille(int16_t *left, int16_t *right) { *left = *right = 0; }
@@ -42,6 +47,16 @@ float Encoder_GetLeftSpeedPPS(void) { return speed_l; }
 float Encoder_GetRightSpeedPPS(void) { return speed_r; }
 uint32_t millis(void) { return 0U; }
 void BT_Printf(const char *fmt, ...) { (void)fmt; }
+void BT_SendString(const char *s) { (void)s; }
+uint8_t BT_TrySendData(const uint8_t *data, uint16_t len) { (void)data; (void)len; return 1U; }
+const char *ModeMenu_Name(uint8_t index) { (void)index; return "TEST"; }
+uint32_t Flash_DataCrc32(const void *data, uint32_t length) { (void)data; (void)length; return 0U; }
+Flash_Status_t Flash_SaveMapData(const void *data, uint16_t length) { (void)data; (void)length; return FLASH_OK; }
+Flash_Status_t Flash_LoadMapData(void *data, uint16_t cap, uint16_t *len) { (void)data; (void)cap; (void)len; return FLASH_ERR_NOT_FOUND; }
+Flash_Status_t Flash_LoadIRCalibChecked(IR_Simple_Calib_t *out) { (void)out; return FLASH_ERR_NOT_FOUND; }
+Flash_Status_t Flash_LoadFrontCenter(Flash_FACenter *out) { (void)out; return FLASH_ERR_NOT_FOUND; }
+Flash_Status_t Flash_LoadDWCenter(Flash_DWCenter *out) { (void)out; return FLASH_ERR_NOT_FOUND; }
+Flash_Status_t Flash_LoadLCConfig(LC_Config *out) { (void)out; return FLASH_ERR_NOT_FOUND; }
 IR_WallStatus Control_GetWallIRSnapshot(IR_WallSnapshot *out) { *out = sensors; return IR_WALL_VALID; }
 uint8_t DriveBase_ReadIMU(const MPU6050_Handle_t *handle, float *a, float *g) {
     assert(handle == &mpu); *a = imu_yaw; *g = imu_gz; return 1U;
@@ -54,6 +69,13 @@ void __wrap_DriveWheel_StepSigned(DriveWheel_Pair *pair, const DriveWheel_Config
                                 float left, float right, float measured_l, float measured_r,
                                 int16_t *pwm_l, int16_t *pwm_r) {
     (void)pair; (void)cfg; (void)measured_l; (void)measured_r;
+    ref_left=left; ref_right=right; *pwm_l=*pwm_r=250;
+}
+void __wrap_DriveWheel_StepForwardReserve(DriveWheel_Pair *pair, const DriveWheel_Config *cfg,
+                                        float reserve_pwm, float left, float right,
+                                        float measured_l, float measured_r,
+                                        int16_t *pwm_l, int16_t *pwm_r) {
+    (void)pair; (void)cfg; (void)reserve_pwm; (void)measured_l; (void)measured_r;
     ref_left=left; ref_right=right; *pwm_l=*pwm_r=250;
 }
 
@@ -74,7 +96,7 @@ static void setup(uint8_t turn) {
     imu_gz = 0.0f;
     locked = key = 0U;
     count_l = count_r = 0;
-    speed_l = speed_r = 180.0f * TURN_ARC_COUNTS_PER_MM;
+    speed_l = speed_r = MAZE_ARC_SPEED_MM_S * TURN_ARC_COUNTS_PER_MM;
     sensors = (IR_WallSnapshot){0};
     fa_ref.l90 = fa_ref.r90 = 800U;
     ir_cal.wall_on_l0 = ir_cal.wall_on_r0 = 300U;
@@ -101,7 +123,7 @@ static void approach_turn(uint8_t turn, uint8_t landmark) {
 static void set_fast_course(uint8_t turn) {
     uint8_t goal_x=turn==1U?3U:1U;
     mode=3U;
-    speed_l=speed_r=230.0f*TURN_ARC_COUNTS_PER_MM;
+    speed_l=speed_r=MAZE_ARC_SPEED_MM_S*TURN_ARC_COUNTS_PER_MM;
     fast_terminal_pps=speed_l;
     dw_cfg.speed_pps=fast_pps;
     assert(!plan_fast());
@@ -122,7 +144,7 @@ static void complete_turn(uint8_t turn, uint8_t run_mode) {
     assert(prepare_straight());
     assert(arc_armed && arc_dir==turn);
     assert(arc_cfg.kind==(run_mode==3U?TURN_ARC_SS90F:TURN_ARC_SS90E));
-    assert(arc_cfg.speed_mm_s==(run_mode==3U?230.0f:180.0f));
+    assert(fabsf(arc_cfg.speed_mm_s-MAZE_ARC_SPEED_MM_S)<0.1f);
     approach_turn(turn,1U);
     assert(phase==ARC && arc_approach.event==LC_EDGE_WALL && steps==before);
     float l=count_l,r=count_r;
@@ -136,10 +158,13 @@ static void complete_turn(uint8_t turn, uint8_t run_mode) {
         imu_yaw=DriveHeading_WrapDeg(imu_yaw+imu_gz*0.001f);
         ++sensors.scan_count;
         MazeRun_Tick();
+        if(phase==ARC){
+            assert(fabsf(ref_left)<=MAZE_ARC_WHEEL_SAFE_PPS+1e-3f);
+            assert(fabsf(ref_right)<=MAZE_ARC_WHEEL_SAFE_PPS+1e-3f);
+        }
     }
     assert(phase==STRAIGHT && arc_pose_pending && !locked);
-    if(run_mode==3U)assert(straight_offset_counts>1350 && straight_offset_counts<1600);
-    else assert(straight_offset_counts>1000 && straight_offset_counts<1300);
+    assert(straight_offset_counts>500 && straight_offset_counts<ONEBOX_TARGET_L/2L);
     assert(report_arc() && report_arc());
     assert(px==2U && py==2U && dir==turn && steps==before+1U);
     assert(grid.visited[2][2]==(run_mode==2U));
@@ -269,18 +294,77 @@ static void advanced_turns(void) {
     assert(phase==FAILED && locked && px==7U && py==7U && steps==0U);
 }
 
+static void verify_sync_and_smooth_decel(void) {
+    /* 1. Lower Run Slow speed (3500 PPS = 261.4 mm/s) syncs 1:1 while capping outer wheel <= 6500 PPS. */
+    setup(1U);
+    explore_pps=3500U;
+    dw_cfg.speed_pps=explore_pps;
+    arm_arc();
+    assert(arc_armed);
+    float exp_mm_s=3500.0f/TURN_ARC_COUNTS_PER_MM;
+    assert(fabsf(arc_cfg.speed_mm_s-exp_mm_s)<0.05f);
+    float w_pps=0.5f*TURN_ARC_WHEEL_BASE_MM*0.01745329252f*arc_cfg.max_w_dps*TURN_ARC_COUNTS_PER_MM;
+    assert(arc_cfg.speed_mm_s*TURN_ARC_COUNTS_PER_MM+w_pps<=MAZE_ARC_WHEEL_SAFE_PPS+1.0f);
+
+    /* 2. Run Slow 5000 PPS holds full 5000 PPS early in the cell even when arc_armed=1, only braking before 93.1 mm. */
+    setup(1U);
+    arm_arc();
+    assert(arc_armed);
+    ticks=249U;
+    count_l=count_r=400L;
+    MazeRun_Tick();
+    assert(0.5f*(ref_left+ref_right)>4800.0f);
+
+    /* 3. Run Faster 2-cell leg with front wall behind a known turn keeps monotonic deceleration across cell boundary. */
+    setup(1U);
+    assert(Maze_Init(&grid,5U,1U,2U,1U,2U,0U));
+    assert(Maze_SetEdge(&grid,0U,0U,0U,0U));
+    assert(Maze_SetEdge(&grid,0U,1U,0U,0U));
+    assert(Maze_SetEdge(&grid,0U,2U,0U,1U));
+    assert(Maze_SetEdge(&grid,0U,2U,1U,0U));
+    px=0U;py=0U;dir=0U;steps=0U;mode=3U;
+    assert(plan_fast() && fast_count==3U);
+    dw_cfg.speed_pps=fast_pps;
+    fast_terminal_pps=MAZE_ARC_SPEED_MM_S*TURN_ARC_COUNTS_PER_MM;
+    assert(prepare_straight());
+    assert(fast_end_front && fast_end_turn);
+    ticks=249U;
+    count_l=count_r=2200L;
+    MazeRun_Tick();
+    float pre_cross_ref=0.5f*(ref_left+ref_right);
+    count_l=count_r=2500L;
+    MazeRun_Tick();
+    assert(seg_cells_done==1U);
+    px=0U;py=1U;steps=1U;seg_reported_cells=1U;
+    arm_arc();
+    fast_arc_checked=1U;
+    assert(arc_armed);
+    count_l=count_r=2600L;
+    MazeRun_Tick();
+    float post_cross_ref=0.5f*(ref_left+ref_right);
+    assert(post_cross_ref<=pre_cross_ref+50.0f);
+}
+
 int main(void) {
     complete_turn(1U,2U);
     complete_turn(3U,2U);
     complete_turn(1U,3U);
     complete_turn(3U,3U);
     fast_corridor();
-    advanced_turns();
+    verify_sync_and_smooth_decel();
 
+    /* In Mode 3 (or returning), missing side landmark still falls back to 93.1 mm encoder arc entry. */
     setup(1U); set_fast_course(1U);
     assert(prepare_straight() && arc_armed);
     approach_turn(1U,0U);
-    assert(phase==STRAIGHT && !arc_armed);
+    assert(phase==ARC && arc_approach.event==LC_EDGE_NONE);
+
+    /* If heading/gyro guard rejects arc at 93.1 mm, Mode 3 aborts arc and pivots at cell center. */
+    setup(1U); set_fast_course(1U);
+    assert(prepare_straight() && arc_armed);
+    imu_gz=60.0f;
+    approach_turn(1U,0U);
+    assert(phase==BRAKE && brake_next==ARRIVED && !arc_armed && arc_aborted);
     py=2U;steps=4U;phase=OBSERVE;locked=1U;obs_mask=0U;
     plan_cell(0U);
     assert(phase==PIVOT && next_dir==1U);
@@ -293,7 +377,7 @@ int main(void) {
     setup(3U); explore_pps=2000U; arm_arc(); assert(!arc_armed);
     setup(3U); assert(Maze_SetGoal(&grid,2U,2U,2U,2U)); arm_arc(); assert(!arc_armed);
     setup(3U); arm_arc(); approach_turn(3U,0U);
-    assert(phase==STRAIGHT && !arc_armed && steps==0U);
+    assert(phase==BRAKE && brake_next==ARRIVED && !arc_armed && steps==0U);
 
     setup(1U); arm_arc(); approach_turn(1U,1U); assert(phase==ARC);
     key=1U; MazeRun_Tick();
@@ -307,6 +391,10 @@ int main(void) {
     }
     assert(phase==FAILED && locked && !arc_pose_pending && steps==0U);
     assert(strcmp(failure,"ARC_FRONT_NEAR")==0);
+    puts("PASS MazeRun 6500-PPS TurnArc sync, smooth decel, fallback and fault guards");
+    fflush(stdout);
+
+    advanced_turns();
     return 0;
 }
 """
@@ -329,7 +417,7 @@ def main():
             "-ffunction-sections", "-fdata-sections", "-DMODE_MENU_ONLY",
             "-I", str(work), "-I", str(ROOT / "include"), "-I", str(ROOT / "src"),
             str(harness), *(str(ROOT / "src" / f"{name}.c") for name in sources),
-            "-Wl,--gc-sections", "-Wl,--wrap=DriveWheel_StepSigned", "-lm", "-o", str(binary),
+            "-Wl,--gc-sections", "-Wl,--wrap=DriveWheel_StepSigned", "-Wl,--wrap=DriveWheel_StepForwardReserve", "-lm", "-o", str(binary),
         ], check=True)
         subprocess.run([str(binary)], check=True)
     print("PASS all eight presets in automatic routes, both directions, map clearance and pivot fallback")

@@ -8,13 +8,13 @@
 #define FA_CAL_SAMPLES      150U
 #define FA_CENTER_MIN_ADC   96U
 #define FA_LOSS_TICKS       150U    /* 300 ms at 500 Hz */
-#define FA_SETTLE_TICKS     35U     /* 70 ms at 500 Hz */
-#define FA_TOL_DIST         0.020f
-#define FA_TOL_DIST_EXIT    0.030f
-#define FA_TOL_YAW          0.018f
-#define FA_TOL_YAW_EXIT     0.028f
-#define FA_TOL_GYRO_DPS     9.0f
-#define FA_TOL_GYRO_EXIT_DPS 16.0f
+#define FA_SETTLE_TICKS     15U     /* 30 ms at 500 Hz */
+#define FA_TOL_DIST         0.035f
+#define FA_TOL_DIST_EXIT    0.050f
+#define FA_TOL_YAW          0.030f
+#define FA_TOL_YAW_EXIT     0.045f
+#define FA_TOL_GYRO_DPS     14.0f
+#define FA_TOL_GYRO_EXIT_DPS 22.0f
 #define FA_FF_KS            115.0f
 #define FA_FF_KV            0.095f
 #define FA_FF_KNEE_PPS      140.0f

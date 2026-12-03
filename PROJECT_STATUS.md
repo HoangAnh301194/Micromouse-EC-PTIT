@@ -4,6 +4,20 @@
 
 **Nguyên tắc:** trạng thái *đã bàn giao* chỉ áp dụng trong phạm vi đã kiểm tra; CI PASS không thay thế phép đo trên MCU và encoder có xung không chứng minh đã đo được điện áp/dòng điện. Khi có kết quả mới, cập nhật hồ sơ này và giữ nguyên các log gốc.
 
+## Solve Maze — Đồng bộ TurnArc trần bánh 6500 PPS, phanh mượt & nối cua (03/12/2026 — `giomuadongbac`)
+
+- **Firmware (`src/maze_run.c`, `include/front_align_core.h`):**
+  - Đồng bộ `TurnArc` cho cả **Run Slow (`mode=2`)** và **Run Faster (`mode=3`)** theo cùng trần an toàn bánh ngoài **`MAZE_ARC_WHEEL_SAFE_PPS = 6500.0f`** (cách ngưỡng bão hòa `7500 PPS` `1000 PPS`, giữ nguyên base chạy thẳng `5000 / 7000 PPS`):
+    - Khi `mode_mm_s >= 285.0f` (`~3816 PPS`), cả hai mode dùng chung cấu hình cua: `speed = 285.0 mm/s`, `max_w = 265.0 dps`, `alpha = 4000.0 dps²`, `entry = 10.0 mm`, `exit = 4.0 mm`, `angle_kp = 15.0f`; `step_arc()` kẹp đối xứng tham chiếu hai bánh ở `±6500 PPS`.
+    - Khi `mode_mm_s < 285.0f`, `arm_arc()` đồng bộ `1:1` theo `mode_mm_s` và tự kẹp `max_w` để bánh ngoài không vượt `6500 PPS`.
+  - Bỏ kẹp tốc độ sớm từ đầu ô của `Mode 2` (`arc_armed`) và đoạn thoát cua (`straight_offset_counts && !arc_armed`), dùng phanh `sqrtf` ngay trước mốc `93.1 mm` giống `Mode 3`.
+  - Sửa giật ga `entry_rem` trên đoạn nhiều ô `Mode 3` bằng `fast_end_turn` + `fast_arc_checked` và cho phép `try_start_arc` fallback tại `93.1 mm` ngay cả khi `TAA_Step` đang `TAA_RUNNING` do thiếu tường bên.
+  - `include/front_align_core.h`: giữ cấu hình nới điều kiện thoát (`FA_SETTLE_TICKS = 15U`, `FA_TOL_DIST = 0.035f`, rút `ALIGN` xuống `~221–224 ms` trong log `163010`/`163104`).
+- **Trạng thái xác minh tách bạch (03/12/2026):**
+  - *Biên dịch & Nạp STM32 (`PASS`):* `genericSTM32F411CE` (`7,428 B` RAM / `50,280 B` Flash) và `mode_menu_96m` (`55,864 B` RAM / `141,684 B` Flash) **SUCCESS**; đã nạp `mode_menu_96m` xuống STM32F411CE qua ST-Link (`Verified OK`, `8.68 s`).
+  - *Native C (`PASS` theo phạm vi):* `turn_arc_native_test.py`, `drive_base_native_test.py`, `maze_solver_native_test.py` **PASS**; `maze_arc_native_test.py` đã bổ sung stub & test `6500 PPS` và in `PASS MazeRun 6500-PPS TurnArc sync, smooth decel, fallback and fault guards`, nhưng hàm `advanced_turns()` có sẵn vẫn fail tại `route 0` (`MazePath_Plan` trên `samples=6` từ commit `b315aeb`); `front_align_native_test.py` vẫn fail assert `< 1.8f` do nới `FA_TOL_DIST`.
+  - *Chưa nghiệm thu trên sa bàn cho bản nạp mới:* cần chạy lại `Run Slow` và `Run Faster` qua Classic SPP để kiểm chứng `out10`, độ mượt tốc độ, `sp_l/sp_r <= 6500 PPS` và nối cua liên tục trên sàn thật.
+
 ## Calibration Hub & Solve Maze — Tinh chỉnh thực nghiệm trên sa bàn 5×5 & 6×6 (03/12/2026 — `giomuadongbac`)
 
 - **Calibration Hub & LC (`src/calibration_hub.c`, `src/lc_manual_fit.c`, `src/longitudinal_cal_core.c`):**
