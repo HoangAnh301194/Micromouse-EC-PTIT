@@ -1255,6 +1255,7 @@ static void telemetry(uint32_t now){
     if(pending)BT_Printf("MAZE,LC,step=%u,edge=%u,side=%u,cell=%ld,dx100=%ld,cum100=%ld\r\n",steps,(unsigned)ev.edge_kind,(unsigned)ev.side_used,(long)ev.cell_index,(long)lroundf(ev.dx_err_mm*100.0f),(long)cum);
 }
 static void countdown(uint32_t now){
+    if((int32_t)(now-phase_ms)<0L)return;
     uint32_t elapsed=now-phase_ms;IR_WallSnapshot s;float a,g;
     Board_StatusLed((uint8_t)((elapsed/(elapsed<2000U?100U:50U))&1U));
     if(elapsed<3000U){
