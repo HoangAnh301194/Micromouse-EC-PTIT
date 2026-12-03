@@ -177,8 +177,8 @@ static void fit(Search *search,const Pattern *p){
     if(fabsf(det)<0.5f)return;
     for(uint8_t i=0;i<=p->arcs;i++)if(i!=a && i!=b)free_index[free_count++]=i;
     uint8_t ha=p->h[a],hb=p->h[b];
-    float spacing=p->arcs==3U?36.0f:16.0f;
-    unsigned samples=p->arcs==3U?6U:(unsigned)fmaxf(18.0f,(search->max_distance-min_length[free_index[0]])/spacing);
+    float spacing=p->arcs==3U?36.0f:24.0f;
+    unsigned samples=p->arcs==3U?6U:(unsigned)fmaxf(12.0f,(search->max_distance-min_length[free_index[0]])/spacing);
     for(unsigned i=0;i<=samples;i++)for(unsigned j=0;j<=(free_count==2U?samples:0U);j++){
         uint8_t u=free_index[0];
         float lens[MAX_ARCS+1U]={0.0f};
@@ -247,7 +247,8 @@ uint8_t MazePath_Plan(const MazeGrid *grid,uint8_t x,uint8_t y,uint8_t dir,
         }
     }
     Search search={grid,x*ONEBOX_CELL_MM,y*ONEBOX_CELL_MM,0.0f,0.0f,0.0f,speed_limit,0.0f,out};
-    uint8_t changes=0U;
+    uint8_t cx[MAZE_PATH_MAX_CELLS],cy[MAZE_PATH_MAX_CELLS],cd[MAZE_PATH_MAX_CELLS],cch[MAZE_PATH_MAX_CELLS],ci[MAZE_PATH_MAX_CELLS];
+    uint8_t n=0U,changes=0U;
     for(uint8_t i=0U;i<cells;i++){
         uint8_t d=route[i];
         if(!Maze_CanMove(grid,x,y,d,MAZE_FLOOD_VERIFIED))break;
@@ -255,17 +256,22 @@ uint8_t MazePath_Plan(const MazeGrid *grid,uint8_t x,uint8_t y,uint8_t dir,
         changes+=(i>0U && route[i-1U]!=d);
         if(changes<2U)continue;
         if(changes>4U && !(changes<=16U && i>=2U && route[i]==route[i-2U]))break;
+        cx[n]=x;cy[n]=y;cd[n]=d;cch[n]=changes;ci[n]=i;n++;
+    }
+    for(int k=(int)n-1;k>=0;k--){
+        uint8_t i=ci[k],d=cd[k];
         MazePath candidate={0};
-        search.goal_x=x*ONEBOX_CELL_MM;search.goal_y=y*ONEBOX_CELL_MM;
+        search.goal_x=cx[k]*ONEBOX_CELL_MM;search.goal_y=cy[k]*ONEBOX_CELL_MM;
         search.max_distance=(i+1U)*ONEBOX_CELL_MM+25.0f;
         search.best=search.max_distance+1.0f;
         search.out=&candidate;
-        uint8_t allow_3=(changes<=4U && !(i+1U<cells && i>=1U && route[i+1U]==route[i-1U] && route[i+1U]!=d));
+        uint8_t allow_3=(cch[k]<=4U && !(i+1U<cells && i>=1U && route[i+1U]==route[i-1U] && route[i+1U]!=d));
         route_patterns(&search,dir*2U,d*2U,allow_3);
         if(candidate.count){
-            candidate.x=x;candidate.y=y;candidate.dir=d;candidate.cells=i+1U;
+            candidate.x=cx[k];candidate.y=cy[k];candidate.dir=d;candidate.cells=i+1U;
             *out=candidate;
+            return 1U;
         }
     }
-    return out->count!=0U;
+    return 0U;
 }
