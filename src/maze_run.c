@@ -46,7 +46,7 @@
 #define MAZE_ARC_GYRO_RATE_KP 0.55f
 #define IR_WALL_CENTER_DIST_MM 42.0f
 #define PATH_ACCEL_MM_S2 2000.0f
-#define PATH_START_ACCEL_MM_S2 1300.0f
+#define PATH_START_ACCEL_MM_S2 1800.0f
 #define PATH_RAD 0.01745329252f
 enum { IDLE, COUNTDOWN, OBSERVE, STRAIGHT, PIVOT, ALIGN, BRAKE,
        ARRIVED, TURNED, ALIGNED, PREMOVE, COMPLETE, FAILED, ARC, SMOOTH_PATH, PATH_ARRIVED };
@@ -672,7 +672,8 @@ static void step_smooth_path(void){
         if(remaining<=0.0f){
             if(last){phase_ms=millis();brake(PATH_ARRIVED);return;}
             float speed=0.5f*(speed_l+speed_r)*MOTION_MM_PER_COUNT;
-            if(speed<0.75f*end_speed || speed>1.25f*end_speed ||
+            float min_ratio=(path_leg==0U)?0.65f:0.75f;
+            if(speed<min_ratio*end_speed || speed>1.25f*end_speed ||
                fabsf(cross)>12.0f || fabsf(heading_error)>5.0f || fabsf(gz)>30.0f){
                 fail("PATH_ARC_ENTRY");return;
             }
