@@ -1174,7 +1174,7 @@ static void plan_cell(uint32_t now){
     dispatch_cell_action(OBSERVE,obs_mask,now);
 }
 static uint8_t try_smooth_path(void){
-    if(mode==5U && !smooth_entry_step[steps])return 0U;
+    if(mode!=5U || !smooth_entry_step[steps])return 0U;
     float a,g;
     if(!fresh_imu(run_mpu,&a,&g) || !stopped())return 0U;
     uint8_t route[MAZE_PATH_MAX_CELLS],length=0U,x=px,y=py,heading=dir;
