@@ -689,8 +689,8 @@ static void step_smooth_path(void){
         float ir_bias=0.0f;
         if((leg->heading&1U)!=0U){
             uint16_t l0=ir.ema10_adc[IR_WALL_L0],r0=ir.ema10_adc[IR_WALL_R0];
-            if(l0>420U && l0>r0+120U)ir_bias=-clampf((float)(l0-420U)*0.015f,0.0f,5.0f);
-            else if(r0>420U && r0>l0+120U)ir_bias=clampf((float)(r0-420U)*0.015f,0.0f,5.0f);
+            if(l0>260U && l0>r0+60U)ir_bias=-clampf((float)(l0-260U)*0.025f,0.0f,8.0f);
+            else if(r0>260U && r0>l0+60U)ir_bias=clampf((float)(r0-260U)*0.025f,0.0f,8.0f);
         }
         float correction=clampf(cross*0.4f,-5.0f,5.0f);
         float steer=DriveHeading_Steer(north_yaw-heading+correction+ir_bias,yaw,gz,45.0f,5.0f,0.4f*base);
