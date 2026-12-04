@@ -13,6 +13,7 @@
 #include "turn_arc_core.h"
 #include "arc_diag_trace.h"
 #include "arc_diag_wire.h"
+#include "arc_diag_tune.h"
 #include "mode_test_resources.h"
 #include "flash_storage.h"
 #include "flash_record_format.h"
@@ -1297,14 +1298,9 @@ static void diag_command(uint8_t sm,uint8_t other_busy){
     }
     if(diag_frame_n==7U && diag_frame[0]=='T'){
         if(sm!=3U || other_busy || diag_export_pending){reject("ARC_TUNE_BUSY");return;}
-        unsigned v[3]={0U,0U,0U};
-        for(unsigned i=1U;i<7U;i++){
-            if(diag_frame[i]<'0'||diag_frame[i]>'9'){reject("ARC_TUNE_FORMAT");return;}
-            v[(i-1U)/2U]=v[(i-1U)/2U]*10U+(unsigned)(diag_frame[i]-'0');
-        }
-        if((v[0]!=30U && v[0]!=35U) || v[1]!=25U || (v[2]!=70U && v[2]!=80U && v[2]!=90U)){
-            reject("ARC_TUNE_RANGE");return;
-        }
+        uint8_t v[3];
+        AD_TuneResult parsed=AD_TuneParse(diag_frame,diag_frame_n,v);
+        if(parsed!=AD_TUNE_OK){reject(parsed==AD_TUNE_RANGE?"ARC_TUNE_RANGE":"ARC_TUNE_FORMAT");return;}
         if((v[0]!=35U || v[2]!=70U) && (diag_level!=3U || fast_pps<4500U)){
             reject("ARC_TUNE_NEEDS_LEVEL3_SPEED");return;
         }
