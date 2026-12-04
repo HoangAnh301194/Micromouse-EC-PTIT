@@ -116,9 +116,14 @@ def shadow(base):
             dx=pose["x_mm"]-180*(cx+math.sin(hi));dy=pose["y_mm"]-180*(cy+math.cos(hi))
             pose["estimated_progress_mm"]=dx*math.sin(ho)+dy*math.cos(ho)
             pose["estimated_cross_track_mm"]=dx*math.cos(ho)-dy*math.sin(ho)
-        f=number(a,"fwd10"); raw=number(a,"raw10"); applied=number(a,"applied10")
+        f=number(a,"fwd10"); raw=number(a,"raw10"); applied=number(a,"applied10"); capped=number(a,"clamp10")
         out.append(dict(arc_id=a.get("id"),ms=t,**pose,forward_residual_mm=f/10-180 if f is not None and a.get("geom_valid")=="1" else None,
                         unretained_offset_mm=(raw-applied)/10 if raw is not None and applied is not None and a.get("offset_valid")=="1" else None,
+                        raw_offset_mm=raw/10 if raw is not None and a.get("offset_valid")=="1" else None,
+                        clamped_offset_mm=capped/10 if capped is not None and a.get("offset_valid")=="1" else None,
+                        applied_offset_mm=applied/10 if applied is not None and a.get("offset_valid")=="1" else None,
+                        clamp_loss_mm=(raw-capped)/10 if raw is not None and capped is not None and a.get("offset_valid")=="1" else None,
+                        quantization_loss_mm=(capped-applied)/10 if capped is not None and applied is not None and a.get("offset_valid")=="1" else None,
                         lateral_input_mm=number(a,"lat10")/10 if a.get("lat_valid")=="1" and number(a,"lat10") is not None else None,
                         heading_error_deg=number(a,"yaw_end_err_cd",0)/100,
                         pose_valid=int(bool(pair))))
