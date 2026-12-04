@@ -6,7 +6,14 @@
  * These are proximity triggers, not calibrated metric distances.
  * Front L90/R90 are additional early-warning cues in B2/B3.
  * Positive differential PPS = turn right (left wheel faster). */
-#define DB_SCHEMA 4U
+#define DB_SCHEMA 5U
+#define DB_RECOVERY_GAIN 0.50f
+#define DB_RECOVERY_MAX_DEG 5.0f
+#define DB_RECOVERY_CLEAR_MS 50U
+#define DB_RECOVERY_SETTLE_MS 100U
+#define DB_RECOVERY_SPEED_SCALE 0.65f
+#define DB_RECOVERY_MAX_MM 300.0f
+#define DB_RECOVERY_MAX_MS 4500U
 #define DB_PRIORITY_PPS 100.0f
 #define DB_STRONG_PPS 250.0f
 #define DB_APPROACH_MM 90.0f
@@ -55,6 +62,22 @@ typedef struct {
     float edge_s[2],peak_s[2],width[2];
     float steer_pps,diag_pps,side_pps,front_pps,speed_scale,cue_pps;
 } DB_Output;
+typedef enum {DB_TRACKING=0,DB_AVOIDANCE=1,DB_RECOVERY=2} DB_Mode;
+typedef struct {
+    uint8_t mode;
+    uint16_t clear_ticks,settle_ticks,elapsed_ticks;
+    float start_mm;
+} DB_Recovery;
+typedef struct {
+    float correction_deg,speed_scale;
+    uint8_t mode,blocked,timeout;
+} DB_RecoveryOutput;
+void DB_RecoveryReset(DB_Recovery *r);
+/* cross and yaw_error are RIGHT-positive. correction is added to CCW yaw
+ * reference. method selects enabled IR pairs. variant: 0 schema4, 1 high gain,
+ * 2 recovery, 3 recovery + error scheduled slowdown. Called once per 1ms. */
+DB_RecoveryOutput DB_RecoveryStep(DB_Recovery *r,DB_Output *o,unsigned method,
+    unsigned variant,float distance,float remaining,float cross,float yaw_error,float gz);
 void DB_Reset(DB_State *s);
 float DB_CombineSteer(const DB_Output *o,float heading_pps,float cap_pps);
 /* ADC: L45,R45,L0,R0,L90,R90. Fresh scan advances hysteresis only once.
