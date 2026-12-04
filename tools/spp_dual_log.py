@@ -23,7 +23,8 @@ DGC_KEYS = ('ms','offset_mm','dir','repeat','s100','enc_l','enc_r','yaw_cd','gz_
 LC_CAL_KEYS = ('ms','kind','repeat','x100','enc_l','enc_r','L0','R0','L45','R45','L90','R90','yaw_cd')
 MAZE_LEGACY_KEYS = ('ms','mode','st','x','y','dir','l0','r0','l90','r90','wl','wr','wf','dl','dr','sp_l','sp_r','pwm_l','pwm_r','yaw_cd','gz_cd','target')
 MAZE_DIAG_IR_KEYS = ('l45','r45')
-MAZE_KEYS = MAZE_LEGACY_KEYS + MAZE_DIAG_IR_KEYS
+MAZE_MOTION_KEYS = ('enc_l','enc_r','arc_id','arc_phase','wall_mask','steer_mode')
+MAZE_KEYS = MAZE_LEGACY_KEYS + MAZE_DIAG_IR_KEYS + MAZE_MOTION_KEYS
 DATA_PREFIXES = ("DGC_CSV,", "LC_CAL_CSV,", "MAZE_CSV,", "DW_CSV,", "DW,CAL_SAMPLE,", "FA_CSV,", "FA,CAL_SAMPLE,", "TURN_CSV,", "TURN_OBS,", "DIAG_CSV,", "CAL_IR,", "PIVOT_CSV,", "MPU,", "IR,", "ENC,", "ALL,", "ONEBOX_CSV,", "ENC_CSV,", "CSV,", "DATA,", "MW,", "WI,", "WS,")
 MENU_NAVIGATION_PREFIXES = (
     "Mode ", "Selected mode ", "System Test ", "System Test:",
@@ -221,7 +222,10 @@ def sensor_test_csv(line, host_time=None):
         diag_present = tuple(k in fields for k in MAZE_DIAG_IR_KEYS)
         if any(diag_present) and not all(diag_present):
             return None
-        keys = MAZE_KEYS if all(diag_present) else MAZE_LEGACY_KEYS
+        motion_present = tuple(k in fields for k in MAZE_MOTION_KEYS)
+        if any(motion_present) and (not all(motion_present) or not all(diag_present)):
+            return None
+        keys = MAZE_LEGACY_KEYS + (MAZE_DIAG_IR_KEYS if all(diag_present) else ()) + (MAZE_MOTION_KEYS if all(motion_present) else ())
         if not all(_DECIMAL.fullmatch(fields.get(k, "")) for k in keys):
             return None
         d = {k: int(fields[k]) for k in keys}
@@ -231,6 +235,10 @@ def sensor_test_csv(line, host_time=None):
                 or any(d[k] not in (0,1) for k in ("wl","wr","wf"))
                 or any(abs(d[k]) > 1000 for k in ("pwm_l","pwm_r"))
                 or d["ms"] < 0):
+            return None
+        if all(motion_present) and (not 0 <= d["arc_id"] <= 0xFFFFFFFF or not 0 <= d["arc_phase"] <= 5
+                or not 0 <= d["wall_mask"] <= 7 or not 0 <= d["steer_mode"] <= 2
+                or any(not -2147483648 <= d[k] <= 2147483647 for k in ("enc_l","enc_r"))):
             return None
         return ("MAZE", MAZE_KEYS, tuple(fields.get(k, "") for k in MAZE_KEYS))
     if line.startswith(("DW_CSV,", "DW,CAL_SAMPLE,")):
