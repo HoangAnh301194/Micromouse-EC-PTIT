@@ -5,6 +5,12 @@
 #endif
 #include "maze_core.h"
 #include "maze_path.h"
+#ifdef DIAG_BENCH_METHOD
+#include "diagonal_bench.h"
+#if DIAG_BENCH_METHOD < 0 || DIAG_BENCH_METHOD > 3 || defined(DIAG_FUSION_SHADOW)
+#error "Invalid diagonal benchmark profile"
+#endif
+#endif
 #include "drive_base.h"
 #include "double_wall_core.h"
 #include "front_align_core.h"
@@ -151,6 +157,15 @@ static uint8_t path_reported,path_front_near;
 static uint32_t path_scan;
 static float path_x,path_y,path_prev_heading,path_distance,path_ref_speed;
 static float path_last_ir_bias,path_last_correction;
+#ifdef DIAG_BENCH_METHOD
+static DB_State db;
+static DB_Output db_out;
+static float db_cumulative;
+static uint32_t db_log,db_event_drops;
+static uint8_t db_last_i[2],db_last_j[2];
+typedef struct {uint8_t pending,leg,i,j,isolated,unique;uint16_t peak;float edge,peak_s,width,error,applied,cum,lat;} DB_Event;
+static DB_Event db_event[2];
+#endif
 static int32_t path_prev_sum;
 static volatile uint8_t lc_pending;
 static LC_StepResult lc_event;
@@ -391,6 +406,9 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
         values();queue_map("RESET");return;
     }
     if(sm!=2U && sm!=3U && sm!=4U && sm!=5U){reject("MODE_NOT_IMPLEMENTED");return;}
+#ifdef DIAG_BENCH_METHOD
+    if(sm==5U && fast_pps>DB_MAX_PPS){reject("DIAG_BENCH_SPEED_MAX_4000");return;}
+#endif
     /* Evaluate the same pre-start guard, but retain the exact measurements
        responsible for a rejection. Never relax stationarity or freshness. */
     MPU6050_Snapshot_t pre={0};
@@ -439,6 +457,9 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
     uint32_t t0=millis();
     started=phase_ms=t0;last_log=t0;log_drops=0U;ev_drops=0U;
     evq_head=evq_tail=0U;trace_head=trace_count=trace_dump_pending=0U;
+#ifdef DIAG_BENCH_METHOD
+    db_reset_leg();memset(db_event,0,sizeof db_event);db_event_drops=0;db_log=t0;
+#endif
     center_n=center_sum_l=center_sum_r=center_scan=0U;center_ms=t0;
     center_min_l=center_min_r=4095U;center_max_l=center_max_r=0U;
     center_l=saved_l;center_r=saved_r;last_countdown=0U;failure=0;
@@ -657,9 +678,56 @@ static void path_odometry(void){
     path_distance+=ds;
     path_prev_sum=sum;path_prev_heading=heading;
 }
+#ifdef DIAG_BENCH_METHOD
+static void db_reset_leg(void){
+    DB_Reset(&db);memset(&db_out,0,sizeof db_out);
+    db_cumulative=0;db_last_i[0]=db_last_i[1]=255U;db_last_j[0]=db_last_j[1]=255U;
+}
+/* All four incident edges must be verified open, not just absent in walls. */
+static uint8_t db_isolated(int i,int j){
+    if(i<=0 || j<=0 || i>=grid.size || j>=grid.size)return 0;
+    uint8_t a=grid.known[j][i]&~grid.walls[j][i];
+    uint8_t b=grid.known[j-1][i]&~grid.walls[j-1][i];
+    uint8_t c=grid.known[j][i-1]&~grid.walls[j][i-1];
+    return (a&WALL_W)&&(a&WALL_S)&&(b&WALL_W)&&(c&WALL_S);
+}
+static void db_post(unsigned side,const DB_Output *o,float fx,float fy,float cross,float heading_error){
+    float delay=path_distance-o->edge_s[side];
+    float ex=path_x-delay*fx,ey=path_y-delay*fy;
+    float off=side?DB_POST_R_EDGE_MM:DB_POST_L_EDGE_MM;
+    const float pitch=ONEBOX_CELL_MM;
+    int ci=(int)floorf((ex+0.5f*pitch)/pitch+0.5f);
+    int cj=(int)floorf((ey+0.5f*pitch)/pitch+0.5f);
+    float best=1e9f,err=0,lat=0;int bi=-1,bj=-1;unsigned matches=0;
+    for(int j=cj-1;j<=cj+1;j++)for(int i=ci-1;i<=ci+1;i++){
+        if(i<=0 || j<=0 || i>=grid.size || j>=grid.size)continue;
+        float dx=i*pitch-0.5f*pitch-ex,dy=j*pitch-0.5f*pitch-ey;
+        float e=dx*fx+dy*fy+off,l=-dx*fy+dy*fx;
+        if(side)l=-l;
+        if(l<40 || l>90 || fabsf(e)>70)continue;
+        if(fabsf(e)<=8)matches++;
+        if(fabsf(e)<best){best=fabsf(e);err=e;lat=l;bi=i;bj=j;}
+    }
+    unsigned isolated=bi>=0&&db_isolated(bi,bj);
+    unsigned unique=matches==1&&bi>=0&&(db_last_i[side]!=bi||db_last_j[side]!=bj);
+    float delta=DB_PostCorrection(DB_POST_CAL_VALID,unique&&isolated,err,db_cumulative,cross,heading_error);
+    if(delta!=0 && MazePath_ClearPose(&grid,path_x+delta*fx,path_y+delta*fy,path_prev_heading,0.5f)){
+        path_x+=delta*fx;path_y+=delta*fy;db_cumulative+=delta;
+        db_last_i[side]=(uint8_t)bi;db_last_j[side]=(uint8_t)bj;
+    }else delta=0;
+    /* Raw encoder distance and ARC integrator are never reset or jumped. */
+    DB_Event e={1,path_leg,(uint8_t)(bi<0?255:bi),(uint8_t)(bj<0?255:bj),(uint8_t)isolated,(uint8_t)unique,
+        o->peak[side],o->edge_s[side],o->peak_s[side],o->width[side],err,delta,db_cumulative,lat};
+    if(db_event[side].pending)db_event_drops++;
+    else db_event[side]=e;
+}
+#endif
 static void path_next_leg(void){
     path_leg++;
     path_distance=0.0f;path_last_ir_bias=path_last_correction=0.0f;
+#ifdef DIAG_BENCH_METHOD
+    db_reset_leg();
+#endif
     const MazePathLeg *leg=&path.legs[path_leg];
     target_counts=(int32_t)lroundf(leg->length_mm*TURN_ARC_COUNTS_PER_MM);
     if(leg->kind==MAZE_PATH_STRAIGHT)return;
@@ -730,6 +798,21 @@ static void step_smooth_path(void){
         path_ref_speed+=clampf(target-path_ref_speed,-change,change);
         float base=path_ref_speed*TURN_ARC_COUNTS_PER_MM;
         float ir_bias=0.0f,cross_gain=0.4f;
+#ifdef DIAG_BENCH_METHOD
+        if(mode==5U && (leg->heading&1U)){
+            /* Same odometry heading feedback for all methods. B0 excludes IR. */
+            cross_gain=remaining>90.0f?0.15f:0.4f;
+            uint16_t a[6]={ir.ema10_adc[IR_WALL_L90],ir.ema10_adc[IR_WALL_R90],
+                ir.ema10_adc[IR_WALL_L45],ir.ema10_adc[IR_WALL_R45],
+                ir.ema10_adc[IR_WALL_L0],ir.ema10_adc[IR_WALL_R0]};
+            db_out=DB_Step(&db,DIAG_BENCH_METHOD,ir.scan_count,a,path_distance,remaining,heading_error);
+            ir_bias=db_out.bias;
+            if(DIAG_BENCH_METHOD==3 && db_out.event_mask){
+                for(unsigned side=0;side<2;side++)if(db_out.event_mask&(1U<<side))
+                    db_post(side,&db_out,fx,fy,cross,heading_error);
+            }
+        }else
+#endif
         if((leg->heading&1U)!=0U && remaining>90.0f){
             cross_gain=0.15f;
             uint16_t l0=ir.ema10_adc[IR_WALL_L0],r0=ir.ema10_adc[IR_WALL_R0];
@@ -1281,6 +1364,9 @@ static uint8_t try_smooth_path(void){
         fail("PATH_START_CLEARANCE");return 1U;
     }
     path_prev_sum=0;path_distance=path_ref_speed=0.0f;path_last_ir_bias=path_last_correction=0.0f;
+#ifdef DIAG_BENCH_METHOD
+    db_reset_leg();
+#endif
     path_front_near=0U;path_scan=0U;
     if(begin_motion(PREMOVE,SMOOTH_PATH,dir,millis())){
         BT_Printf("MAZE,PATH,legs=%u,cells=%u,x=%u,y=%u,dir=%u\r\n",
@@ -1495,6 +1581,35 @@ static void shadow_service(uint32_t now){
 }
 #endif
 
+#ifdef DIAG_BENCH_METHOD
+static void db_telemetry(uint32_t now){
+    if(mode!=5U)return;
+    uint32_t p=irq_lock();
+    DB_Event events[2]={db_event[0],db_event[1]};
+    db_event[0].pending=db_event[1].pending=0;
+    uint8_t leg=path_leg,active=phase==SMOOTH_PATH && leg<path.count &&
+        path.legs[leg].kind==MAZE_PATH_STRAIGHT && (path.legs[leg].heading&1U);
+    DB_Output o=db_out;
+    float s=path_distance,x=path_x,y=path_y,h=path_prev_heading,cum=db_cumulative,corr=path_last_correction;
+    float hd=active?path.legs[leg].heading*45.0f:0;
+    float ex=active?path.legs[leg].x-x:0,ey=active?path.legs[leg].y-y:0;
+    uint32_t drops=db_event_drops;irq_unlock(p);
+    for(unsigned i=0;i<2;i++)if(events[i].pending){
+        DB_Event *e=&events[i];
+        BT_Printf("MAZE,DB_POST,b=%u,leg=%u,side=%u,i=%u,j=%u,iso=%u,unique=%u,edge100=%ld,peak100=%ld,peak=%u,width100=%ld,err100=%ld,apply100=%ld,cum100=%ld,lat100=%ld\r\n",
+            DIAG_BENCH_METHOD,e->leg,i,e->i,e->j,e->isolated,e->unique,(long)lroundf(e->edge*100),
+            (long)lroundf(e->peak_s*100),e->peak,(long)lroundf(e->width*100),(long)lroundf(e->error*100),
+            (long)lroundf(e->applied*100),(long)lroundf(e->cum*100),(long)lroundf(e->lat*100));
+    }
+    if(!active || now-db_log<50U)return;
+    db_log=now;float fx=sinf(hd*PATH_RAD),fy=cosf(hd*PATH_RAD);
+    BT_Printf("MAZE,DB_SAMPLE,b=%u,ms=%lu,leg=%u,s100=%ld,cross100=%ld,yawerr100=%ld,rem100=%ld,fb100=%ld,sb100=%ld,bias100=%ld,corr100=%ld,fmask=%u,smask=%u,cum100=%ld,edrops=%lu\r\n",
+        DIAG_BENCH_METHOD,(unsigned long)(now-started),leg,(long)lroundf(s*100),
+        (long)lroundf((ey*fx-ex*fy)*100),(long)lroundf(DriveHeading_WrapDeg(h-hd)*100),
+        (long)lroundf((ex*fx+ey*fy)*100),(long)lroundf(o.front_bias*100),(long)lroundf(o.side_bias*100),
+        (long)lroundf(o.bias*100),(long)lroundf(corr*100),o.front_mask,o.side_mask,(long)lroundf(cum*100),(unsigned long)drops);
+}
+#endif
 static void telemetry(uint32_t now){
     if(now-last_log<50U)return;
     last_log=now;
@@ -1542,6 +1657,12 @@ static void countdown(uint32_t now){
     north_yaw=a;Board_StatusLed(1U);started=now;last_log=now;
     BT_Printf("MAZE,START,mode=%u,size=%u,end_mode=%u,speed_pps=%u,pwm_max=%u,pwm_reserve=%u,pivot_pwm_max=%u,gx1=%u,gy1=%u,gx2=%u,gy2=%u,lr=%u,rr=%u,fast_pps=%u,arc_safe_pps=%u,arc_speed10=%u\r\n",
        mode,grid.size,grid.end_mode,dw_cfg.speed_pps,(unsigned)wheel_cfg.max_pwm,(unsigned)SLOW_STEER_RESERVE_PWM,(unsigned)SLOW_PIVOT_PWM,grid.gx1,grid.gy1,grid.gx2,grid.gy2,center_l,center_r,fast_pps,(unsigned)MAZE_ARC_WHEEL_SAFE_PPS,(unsigned)lroundf(MAZE_ARC_SPEED_MM_S*10.0f));
+#ifdef DIAG_BENCH_METHOD
+    if(mode==5U)BT_Printf("MAZE,DB_CONFIG,b=%u,speed_pps=%u,front_l=%u,front_r=%u,side_l=%u,side_r=%u,post_cal=%u,post_l_on=%u,post_r_on=%u,post_l_off=%u,post_r_off=%u\r\n",
+        DIAG_BENCH_METHOD,fast_pps,DB_FRONT_L_ON,DB_FRONT_R_ON,DB_SIDE_L_ON,DB_SIDE_R_ON,
+        DB_POST_CAL_VALID,DB_POST_L_ON,DB_POST_R_ON,DB_POST_L_OFF,DB_POST_R_OFF);
+#endif
+
     if(is_fast_mode())BT_Printf("MAZE,PLAN,cells=%u,fast_pps=%u\r\n",fast_count,fast_pps);
     set_wait(COUNTDOWN,OBSERVE,now);
 }
@@ -1634,6 +1755,9 @@ void MazeRun_Service(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t resources,u
     uint8_t st=phase;
     if(st==COUNTDOWN){map_service(now);countdown(now);return;}
     if(st!=FAILED && st!=COMPLETE)telemetry(now);
+#ifdef DIAG_BENCH_METHOD
+    db_telemetry(now);
+#endif
 #ifdef DIAG_FUSION_SHADOW
     shadow_service(now);
 #endif
