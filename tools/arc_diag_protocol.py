@@ -35,8 +35,18 @@ class ArcFramer:
             magic = self.pending.find(MAGIC)
             eol = self.pending.find(b"\n")
             if self.resync:
+                # Recovery must not permanently hide later ASCII status after
+                # a damaged final frame. Only accept clean printable lines.
+                if eol >= 0 and (magic < 0 or eol < magic):
+                    raw=bytes(self.pending[:eol]).rstrip(b"\r")
+                    del self.pending[:eol+1]
+                    if raw and all(32<=b<127 for b in raw):
+                        self.resync=False
+                        out.append(("line",raw.decode("ascii").strip()))
+                    continue
                 if magic < 0:
-                    self.pending[:] = self.pending[-1:] if self.pending.endswith(MAGIC[:1]) else b""
+                    if len(self.pending)>self.max_pending:
+                        self.pending.clear()
                     break
                 del self.pending[:magic]
                 self.resync = False
