@@ -21,7 +21,7 @@ with tempfile.TemporaryDirectory() as tmp:
         for j in (1,2,3):
             chain=int(j>1);entry=p[1] if chain else p[0]
             if bad_profile:entry+=1
-            xx,yy,hi,ho,turn=((0,0,0,2,-1),(1,0,2,0,1),(1,1,0,2,-1))[j-1]
+            xx,yy,hi,ho,turn=((0,0,0,2,-1),(0,1,2,0,1),(1,1,0,2,-1))[j-1]
             result=reason if j==3 else "DONE";ok=int(result=="DONE")
             ir="10:20:704:10:20:10" if j<3 else "10:30:804:10:20:10"
             lines.append(f"MAZE,ARC_SUMMARY,id={j},kind=1,path=0,x={xx},y={yy},h_in45={hi},h_out45={ho},turn={turn},result={result},geom_valid=1,offset_valid={ok},pose_ok={ok},yaw_end_err_cd=150,gz_out_d10=450,gz_in_d10=100,fwd10=1800,raw10=860,clamp10=860,applied10=860,ir_in={ir},ir_out={ir},wall_in=1,wall_out=1,exit_reason=2,start_us={j*120000},end_us={j*120000+100000},gap_us={4294967295 if j==1 else 20000},entry_ms=8,exit_ms=60,lat_valid=0,cfg={entry}:{p[2]}:3350:2800:6000:1350:55:900:1000:{chain},start_fwd10=931")
