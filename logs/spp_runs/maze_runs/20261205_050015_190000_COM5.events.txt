@@ -206,3 +206,7 @@
 2026-12-05T05:01:07.474 MAZE,ARC_DIAG,level=3,pending=1,run=53370448
 2026-12-05T05:01:07.478 MAZE,ARC_TUNE,entry10=35,chain10=25,exit10=70,grid=3,armed=0,fast_pps=7500,route_crc=0
 2026-12-05T05:01:07.637 MAZE,POSE,x=0,y=0,dir=0
+2026-12-05T05:05:00.800 MAZE,VALUES,size=6,gx1=5,gy1=5,gx2=5,gy2=5,end_mode=2,exp_pps=5000,fast_pps=7500,known_cells=22,solved=1,flash=1,busy=0
+2026-12-05T05:05:00.807 MAZE,ARC_DIAG,level=3,pending=1,run=53370448
+2026-12-05T05:05:00.812 MAZE,ARC_TUNE,entry10=35,chain10=25,exit10=70,grid=3,armed=0,fast_pps=7500,route_crc=0
+2026-12-05T05:05:01.060 MAZE,POSE,x=0,y=0,dir=0
