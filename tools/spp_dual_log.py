@@ -19,11 +19,12 @@ ONEBOX_CELL_MM = 180.0
 ONEBOX_CELL_COUNTS = 2410
 ONEBOX_MM_PER_COUNT = ONEBOX_CELL_MM / ONEBOX_CELL_COUNTS
 
+DGC_KEYS = ('ms','offset_mm','dir','repeat','s100','enc_l','enc_r','yaw_cd','gz_cd','scan','L0','R0','L45','R45','L90','R90','l0','r0','l45','r45','l90','r90')
 LC_CAL_KEYS = ('ms','kind','repeat','x100','enc_l','enc_r','L0','R0','L45','R45','L90','R90','yaw_cd')
 MAZE_LEGACY_KEYS = ('ms','mode','st','x','y','dir','l0','r0','l90','r90','wl','wr','wf','dl','dr','sp_l','sp_r','pwm_l','pwm_r','yaw_cd','gz_cd','target')
 MAZE_DIAG_IR_KEYS = ('l45','r45')
 MAZE_KEYS = MAZE_LEGACY_KEYS + MAZE_DIAG_IR_KEYS
-DATA_PREFIXES = ("LC_CAL_CSV,", "MAZE_CSV,", "DW_CSV,", "DW,CAL_SAMPLE,", "FA_CSV,", "FA,CAL_SAMPLE,", "TURN_CSV,", "TURN_OBS,", "DIAG_CSV,", "CAL_IR,", "PIVOT_CSV,", "MPU,", "IR,", "ENC,", "ALL,", "ONEBOX_CSV,", "ENC_CSV,", "CSV,", "DATA,", "MW,", "WI,", "WS,")
+DATA_PREFIXES = ("DGC_CSV,", "LC_CAL_CSV,", "MAZE_CSV,", "DW_CSV,", "DW,CAL_SAMPLE,", "FA_CSV,", "FA,CAL_SAMPLE,", "TURN_CSV,", "TURN_OBS,", "DIAG_CSV,", "CAL_IR,", "PIVOT_CSV,", "MPU,", "IR,", "ENC,", "ALL,", "ONEBOX_CSV,", "ENC_CSV,", "CSV,", "DATA,", "MW,", "WI,", "WS,")
 MENU_NAVIGATION_PREFIXES = (
     "Mode ", "Selected mode ", "System Test ", "System Test:",
     "Selected test ", "Encoder Test:", "Encoder Test option ",
@@ -37,7 +38,7 @@ MENU_NAVIGATION_PREFIXES = (
 def is_menu_navigation_line(line):
     """Menu navigation and discrete calibration events; never sensor samples."""
     return line.strip().startswith(MENU_NAVIGATION_PREFIXES + (
-        "CALH,", "LC_CAL,", "MAZE,", "CELL:", "DW,MENU,", "DW,VALUES,", "DW,START,", "DW,RESULT,", "DW,REJECT,",
+        "CALH,", "DGC,", "LC_CAL,", "MAZE,", "CELL:", "DW,MENU,", "DW,VALUES,", "DW,START,", "DW,RESULT,", "DW,REJECT,",
         "DW,CAL_START,", "DW,CAL_RESULT,", "DW,CAL_STAGE,", "DW,COUNTDOWN,", "DW,GUARD,", "DW,GUARD_WAIT,",
         "DW,FA_BEGIN,", "DW,FA_END,", "DW,LC,",
         "FA,VALUES,", "FA,START,", "FA,RESULT,", "FA,REJECT,", "FA,CAL_START,", "FA,CAL_RESULT,",
@@ -94,6 +95,7 @@ def classify_spp_line(line):
 TEST_CSV_COLUMNS = {
     "MAZE": MAZE_KEYS,
     "LC_CAL": LC_CAL_KEYS,
+    "DGC": DGC_KEYS,
     "CAL": ("t_ms","stage","L0","L45","L90","R0","R45","R90"),
     "ENC": ("timestamp", "ENC_L", "ENC_R"),
     "ONEBOX": ("timestamp", "t_ms", "ENC_L", "ENC_R", "PWM_L", "PWM_R",
@@ -176,6 +178,22 @@ def sensor_test_csv(line, host_time=None):
     time in ISO 8601 local time; it is not MCU millis or a synchronization
     guarantee. No speed/IR/MPU fields leak into an encoder CSV row.
     """
+    if line.startswith("DGC_CSV,"):
+        fields = {}
+        for item in line.strip().split(",")[1:]:
+            k, sep, v = item.partition("=")
+            if not sep or k in fields:
+                return None
+            fields[k] = v
+        if not all(_DECIMAL.fullmatch(fields.get(k, "")) for k in DGC_KEYS):
+            return None
+        d = {k:int(fields[k]) for k in DGC_KEYS}
+        if (d["offset_mm"] not in (-10,-5,0,5,10) or d["dir"] not in (0,1)
+                or d["repeat"] < 1 or d["ms"] < 0 or d["scan"] < 0
+                or not -200 <= d["s100"] <= 77400
+                or any(not 0 <= d[k] <= 4095 for k in DGC_KEYS[10:])):
+            return None
+        return ("DGC", DGC_KEYS, tuple(fields[k] for k in DGC_KEYS))
     if line.startswith("LC_CAL_CSV,"):
         fields = {}
         for item in line.strip().split(",")[1:]:
@@ -469,6 +487,26 @@ class DualSessionLog:
 
     def _observe_status(self, line, host_time=None):
         """Route status and record discrete events for active LC_CAL, Maze and Turn Arc runs."""
+        if line.startswith("DGC,START,"):
+            f = dict(x.split("=",1) for x in line.split(",")[2:] if "=" in x)
+            if f.get("offset_mm") not in ("-10","-5","0","5","10") or f.get("dir") not in ("0","1") or not re.fullmatch(r"[1-9][0-9]*", f.get("repeat","")):
+                return
+            self._has_menu_context=True
+            self._close_active()
+            self.active_sensor="DGC"
+            self._streaming=True
+            self._dgc_label=(f["offset_mm"], f["dir"], f["repeat"])
+            self._open_run("DGC", DGC_KEYS, host_time)
+            self._maze_event_file=self.paths["DGC"].with_suffix(".events.txt").open("x",encoding="utf-8",buffering=1)
+            self._maze_event_file.write((host_time or datetime.now().isoformat())+" "+line+"\n")
+            return
+        if line.startswith("DGC,"):
+            if self.active_sensor=="DGC" and self._maze_event_file:
+                self._maze_event_file.write((host_time or datetime.now().isoformat())+" "+line+"\n")
+                if line.startswith("DGC,END,"):
+                    self._streaming=False
+                    self._close_active()
+            return
         if line.startswith("LC_CAL,START,"):
             f = dict(x.split("=",1) for x in line.split(",")[2:] if "=" in x)
             if f.get("kind") not in ("1","2","3") or f.get("repeat") not in ("1","2","3"):
@@ -769,8 +807,11 @@ class DualSessionLog:
             sample = datetime.now()
         stamp = sample.strftime("%Y%m%d_%H%M%S_%f")
 
-        if sensor in ("LC_CAL","MAZE","DW","DW_CAL","FA","FA_CAL","TURN","DIAG","ENC", "ONEBOX", "HEADING", "CAL","MULTI","MULTI_ENC"):
-            if sensor=="LC_CAL":
+        if sensor in ("DGC","LC_CAL","MAZE","DW","DW_CAL","FA","FA_CAL","TURN","DIAG","ENC", "ONEBOX", "HEADING", "CAL","MULTI","MULTI_ENC"):
+            if sensor=="DGC":
+                offset,direction,_=self._dgc_label
+                folder=self.root/"calibration"/"diagonal"/("forward" if direction=="0" else "reverse")/("offset_"+offset+"_mm")
+            elif sensor=="LC_CAL":
                 folder=self.root/"calibration"/"longitudinal"/("post","wall_lost","wall_enter")[self.lc_kind-1]
             elif sensor=="MAZE":
                 folder=self.root/"maze_runs"
@@ -853,7 +894,7 @@ class DualSessionLog:
             self._turn_obs_file.write(",".join(values) + "\n")
             return path
         if self.active_sensor is None:
-            if self._has_menu_context or sensor in ("ENC", "ONEBOX", "HEADING", "MPU", "PIVOT", "CAL","MULTI","MULTI_ENC","DW","DW_CAL","FA","FA_CAL","TURN","DIAG","MAZE","LC_CAL"):
+            if self._has_menu_context or sensor in ("ENC", "ONEBOX", "HEADING", "MPU", "PIVOT", "CAL","MULTI","MULTI_ENC","DW","DW_CAL","FA","FA_CAL","TURN","DIAG","MAZE","LC_CAL","DGC"):
                 # Encoder and MPU angle log is STRICTLY opt-in via Log Receive even after
                 # reconnect; never infer it from an unsolicited ENC frame.
                 return None
@@ -873,6 +914,8 @@ class DualSessionLog:
             self._dw_fa_file.write(",".join(row) + "\n")
             return self._dw_fa_path
         if sensor != self.active_sensor or not self._streaming:
+            return None
+        if sensor=="DGC" and tuple(values[1:4]) != self._dgc_label:
             return None
 
         if self._active_file is None:
