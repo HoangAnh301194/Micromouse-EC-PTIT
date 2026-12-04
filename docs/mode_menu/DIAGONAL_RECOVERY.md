@@ -1,0 +1,90 @@
+# Diagonal recovery — Schema 5 test/acceptance
+
+## Current decision
+
+Keep SD45 and DS45 presets and Mode 5 planning. The existing System Test >
+Motion Turn > DIAG option (9) is extended in experimental B0-B3 builds.
+Default production and shadow builds retain the old test controller.
+B2/B3 maze mode uses M2 experimentally; no hardware approval yet.
+
+The native benchmark on commit 3f008636 (CI 47437519313) passed execution and
+priority-sign invariants, all six firmware builds, and logger regression.
+It did NOT pass the obstacle-pulse scenario acceptance:
+540 total scenarios, 135 per variant, 45 without IR pulses and 90 with
+repeated exogenous pulses. No-cue cases: 45/45 settled for every variant.
+Cue cases: M0 0/90, M1 2/90, M2 2/90, M3 0/90 reached 509 mm; 0/90
+settled for all variants. This synthetic pulse model is deliberately not
+a calibrated optical/maze simulation. It does not establish collision rates.
+Do not run repeated obstacle or Mode 5 trials on this basis.
+
+## Existing DIAG panel
+
+Build `mode_menu_96m_diag_b2`. Restart the Python dashboard after pull.
+ACK `DIAG,VALUES,...,schema=5,variant=2,chain=0,offset100=0`.
+
+- M0 = Schema 4 arbitration, baseline cross gain.
+- M1 = high cross gain 0.5 deg/mm.
+- M2 = stateful Recovery, 65% speed and 0.5 deg/mm during Recovery.
+- M3 = Recovery plus lateral-error speed scheduling and initial offset trigger.
+- IR checkbox selects B2 six-channel control when ON; OFF = no IR steering,
+  front stop remains. Legacy Post Th/Kp have no effect in experimental builds.
+- Offset is RIGHT-positive, physical axle initial lateral offset relative
+  to marked reference. Offset is a user measurement, not a sensor estimate.
+- Chain=0: independent straight, initial offset +/-10 mm allowed.
+- Chain=1: right SD45 and right DS45, chain=2: mirrored left.
+- Chain requires centered start and speed >= preset 246.4 mm/s (~3300 PPS).
+  90 mm approach and 90 mm exit are included; SD/DS geometry comes from the
+  same ideal preset integration as planner. No map clearance check is
+  available in standalone test. Use a measured, unobstructed fixture with
+  stopping space, not an arbitrary maze start.
+- At ARC boundaries, speed, heading, gyro, cross-track and IR/Recovery gates
+  are enforced. A blocked transition is a failure, never an accepted run.
+
+## Hardware acceptance sequence (pending physical operator)
+
+1. First test in obstacle-free space, wheels safely clear for sign check
+   only if necessary; then ground run with marked 509 mm reference and a
+   clear stopping area. Chain 0, 4 half-cells, 2000 PPS, offset 0, M2,
+   IR enabled. Verify stop and motor lock; abort if oscillation/incorrect
+   signs. Measure actual endpoint independently.
+2. Offset +/-5 mm, then +/-10 mm: set the actual measured initial offset
+   before Apply. M0/M1/M2/M3 comparison if needed. No wall/post at this
+   stage; do not interpret the odometry error as true error.
+3. Only once a pose-dependent IR/geometry model or separate safe low-speed
+   controlled hazard validation establishes a credible gate, test a post
+   fixture. Begin one run at low speed with plenty of abort space; stop
+   at any collision, recovery timeout, or incorrect steering.
+4. Chain 1/2 in open space only, centered start, 3500 PPS, 4 half-cells;
+   require SD45 and DS45 transition gates plus physical endpoint check.
+5. Maze Mode 5 only after above tests and hazard response acceptance.
+
+Do not recalibrate MPU/IR without evidence. Do not weaken safety guards to
+improve DONE counts. All physical acceptance remains pending.
+
+## Logging
+
+The dashboard writes legacy DIAG CSV plus a companion events.txt under
+`logs/spp_runs/mode 7 - motion turn/DIAG_4hc/`.
+The sidecar contains DIAG,START, REC_START, DIAG_REC samples, CHAIN_PLAN,
+REC_RESULT, RESULT. Stage 0=approach, 1=SD45, 2=DIAG, 3=DS45, 4=exit.
+Cross100 and err_cd are right-positive odometry and heading errors.
+REC_RESULT pose is at stopping decision, not independently measured
+final pose after braking. Use video/physical ruler for ground truth.
+The log sample period is 50 ms; no claim of 1ms measured reaction timing.
+
+Offline: `python tools/diagonal_recovery_bench.py`.
+Artifacts: results/diagonal_recovery_bench/{simulation,summary,replay,replay_summary}.csv.
+Open-loop replay uses 282 samples from three actual schema4 runs; synthetic
+motor lag 20,40,80 ms is a sensitivity sweep, not an identified motor model.
+
+## Outstanding
+
+- All software changes are experimental; hardware Task 04 pending.
+- Strong/prolonged IR pulses still cause tracking-limit violations.
+  Further work must examine avoidance angular envelope and pose-dependent
+  hazard release before repeated maze trials.
+- Earlier broader CI 47436937569 and 47436937513 also failed in
+  turn_arc_approach_native_test.py (TAA_LATE), front_align_native_test.py
+  (distance assertion) and maze_arc_native_test.py (unused now parameter).
+  These are outside the focused diagonal suite; not claimed resolved.
+- No changes to arc-debug, ARC presets, wheel gains or B3 calibration gate.
