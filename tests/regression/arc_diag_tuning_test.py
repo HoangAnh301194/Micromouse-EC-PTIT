@@ -28,12 +28,15 @@ with tempfile.TemporaryDirectory() as tmp:
     write(BASE);r=score(b)
     assert r["eligible"] and abs(r["cost"]-.5)<1e-9,r
     assert select_next([])["params"]==BASE
-    assert select_next([r]*REPEATS)["params"]==GRID[1]
+    def repeats(r,n=REPEATS,prefix="baseline"):
+        return [dict(r,run=f"{prefix}{j}") for j in range(n)]
+    assert select_next(repeats(r))["params"]==GRID[1]
+    assert select_next([r]*REPEATS)["state"]=="blocked"
     rows=[]
     for p in GRID:
-        write(p);rows.extend([score(b)]*REPEATS)
+        write(p);rows.extend(repeats(score(b),prefix=str(p)))
     assert select_next(rows)["state"]=="complete"
-    write(GRID[1],"ARC_YAW_LIMIT");assert select_next([r]*REPEATS+[score(b)])["state"]=="blocked"
+    write(GRID[1],"ARC_YAW_LIMIT");assert select_next(repeats(r)+[score(b)])["state"]=="blocked"
     write(BASE,tag=False);assert not score(b)["eligible"] and score(b)["cost"] is not None
     write(BASE);b.with_suffix(".arc_transfer.json").write_text("{}");assert not score(b)["eligible"]
     b.write_text("ms,enc_l,enc_r,yaw_cd\n50,0,0,0\n100,100,100,0\n150,200,200,0\n")
@@ -52,5 +55,5 @@ with tempfile.TemporaryDirectory() as tmp:
                 y=.9*y+.1*u[max(0,k-4)]
     fit=identify(bases)
     assert len(fit["folds"])==3,fit
-    assert all(x["delay_ms"]==4 and abs(x["gain"]-1)<1e-5 for x in fit["folds"]),fit
+    assert all(x["delay_ms"]==4 and abs(x["gain"]-1)<1e-5 and x["rollout_rmse"]<1e-4 for x in fit["folds"]),fit
 print("Arc tuning score, rejection, grid and synthetic identification PASS")
