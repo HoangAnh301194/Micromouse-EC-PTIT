@@ -82,7 +82,8 @@ def test_cleanup():
     assert "-DMODE_MENU_ONLY=1" in unified
     assert "-DOLED_SHARED_I2C=1" in unified
     assert "-DDIAG_FUSION_SHADOW=1" not in unified
-    assert effective_flags(active, "mode_menu_96m_diag_shadow") == unified + ("-DDIAG_FUSION_SHADOW=1",)
+    assert effective_flags(active, "mode_menu_96m_diag_shadow") == unified + ("-DDIAG_FUSION_SHADOW=1", "-mfpu=fpv4-sp-d16", "-mfloat-abi=softfp")
+    assert "-mfloat-abi=softfp" not in unified
     assert "-DIR_FILTER_DIAG=1" in effective_flags(legacy, "ir_burst_diag_96m")
     assert "-DIR_BURST_DIAG=1" in effective_flags(legacy, "ir_burst_diag_96m")
     spp_rate = effective_flags(legacy, "classic_spp_rate_diag_96m")
