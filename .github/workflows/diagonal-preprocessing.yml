@@ -9,6 +9,8 @@ on:
       - 'tools/diagonal_lut_builder.py'
       - 'tools/diagonal_lut_benchmark.py'
       - 'tools/diagonal_benchmark_report.py'
+      - 'tools/diagonal_fusion_replay.py'
+      - 'tools/diagonal_fusion_report.py'
       - 'logs/spp_runs/calibration/diagonal/**'
       - '.github/workflows/diagonal-preprocessing.yml'
 permissions:
@@ -78,4 +80,13 @@ jobs:
         with:
           name: diagonal-ir-benchmark
           path: results/diagonal_calibration/benchmark/
+          if-no-files-found: error
+      - name: Fusion observer self-test
+        run: python -u tools/diagonal_fusion_replay.py --self-test
+      - name: Causal observer replay and report
+        run: python -u tools/diagonal_fusion_replay.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: diagonal-fusion-replay
+          path: results/diagonal_calibration/fusion/
           if-no-files-found: error
