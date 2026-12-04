@@ -26,18 +26,19 @@ def main():
             try:
                 if "MAZE,DB_CONFIG," in line:
                     config={k:int(v) for k,v in fields(line,"MAZE,DB_CONFIG,").items()}
+                    config.setdefault("schema",1)
                 elif config is not None and "MAZE,GOAL_REACHED," in line:
                     goal+=1;direction="return"
                 elif config is not None and "MAZE,DB_SAMPLE," in line:
                     d={k:int(v) for k,v in fields(line,"MAZE,DB_SAMPLE,").items()}
                     if d["b"]!=config["b"]:raise ValueError("method mismatch")
                     if prev is None or prev["leg"]!=d["leg"] or d["s100"]<prev["s100"]-200 or prev["direction"]!=direction:segment+=1
-                    d.update(run_id=rid,segment=segment,direction=direction,speed_pps=config["speed_pps"],post_cal=config["post_cal"])
+                    d.update(run_id=rid,segment=segment,direction=direction,schema=config["schema"],speed_pps=config["speed_pps"],post_cal=config["post_cal"])
                     samples.append(d);prev=d
                 elif config is not None and "MAZE,DB_POST," in line:
                     d={k:int(v) for k,v in fields(line,"MAZE,DB_POST,").items()}
                     if d["b"]!=config["b"]:raise ValueError("method mismatch")
-                    posts.append(dict(run_id=rid,segment=segment,direction=direction,speed_pps=config["speed_pps"],post_cal=config["post_cal"],**d))
+                    posts.append(dict(run_id=rid,segment=segment,direction=direction,schema=config["schema"],speed_pps=config["speed_pps"],post_cal=config["post_cal"],**d))
                 elif config is not None and "MAZE,RESULT," in line:
                     result=fields(line,"MAZE,RESULT,")
             except (ValueError,KeyError):bad+=1
@@ -49,19 +50,19 @@ def main():
     if not runs:raise SystemExit("No B0-B3 logs. Flash an explicit benchmark environment.")
     a.out.mkdir(parents=True,exist_ok=True)
     r=pd.DataFrame(runs);r.to_csv(a.out/"runs.csv",index=False)
-    group=r.groupby(["b","speed_pps","post_cal"],dropna=False)
+    group=r.groupby(["schema","b","speed_pps","post_cal"],dropna=False)
     summary=group.agg(runs=("run_id","size"),goals=("goal_reached","sum"),done=("done","sum"),mean_duration_ms=("duration_ms","mean")).reset_index()
     summary.to_csv(a.out/"summary.csv",index=False)
-    r.groupby(["b","speed_pps","post_cal","result"]).size().rename("count").reset_index().to_csv(a.out/"outcomes.csv",index=False)
+    r.groupby(["schema","b","speed_pps","post_cal","result"]).size().rename("count").reset_index().to_csv(a.out/"outcomes.csv",index=False)
     print(summary.to_string(index=False))
     if posts:
         q=pd.DataFrame(posts);q.to_csv(a.out/"post_events.csv",index=False)
-        print(q.groupby(["b","speed_pps","post_cal","direction"]).agg(events=("side","size"),isolated=("iso","sum"),applied=("apply100",lambda x:(x!=0).sum())).to_string())
+        print(q.groupby(["schema","b","speed_pps","post_cal","direction"]).agg(events=("side","size"),isolated=("iso","sum"),applied=("apply100",lambda x:(x!=0).sum())).to_string())
     if samples:
         d=pd.DataFrame(samples);d.to_csv(a.out/"samples.csv",index=False)
         fig,axs=plt.subplots(3,1,figsize=(12,9),sharex=True)
         for (rid,seg),g in d.groupby(["run_id","segment"]):
-            label=f"B{g.b.iloc[0]} {g.direction.iloc[0]} {Path(rid).name[9:15]}"
+            label=f"v{g.schema.iloc[0]} B{g.b.iloc[0]} {g.direction.iloc[0]} {Path(rid).name[9:15]}"
             x=g.s100/100
             axs[0].plot(x,-g.cross100/100,label=label)
             axs[1].plot(x,g.yawerr100/100)
@@ -71,6 +72,7 @@ def main():
         axs[2].set_ylabel("IR heading bias (deg)");axs[2].set_xlabel("Leg distance (mm)")
         axs[0].legend(fontsize=6,ncol=2);fig.tight_layout()
         fig.savefig(a.out/"tracking.png",dpi=150);plt.close(fig)
+    print("Schema 1 uses front IR; schema 2 uses L45/R45 then L0/R0. Never pool their results.")
     print("B3 post_cal=0 is capture only, not a longitudinal correction trial.")
     print("Durations include failed attempts; compare speed and DONE separately. No measured collision count or ground truth inferred.")
 if __name__=="__main__":main()
