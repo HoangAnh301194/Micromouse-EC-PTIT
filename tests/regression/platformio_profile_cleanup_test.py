@@ -11,6 +11,10 @@ ACTIVE = (
     "genericSTM32F411CE",
     "mode_menu_96m",
     "mode_menu_96m_diag_shadow",
+    "mode_menu_96m_diag_b0",
+    "mode_menu_96m_diag_b1",
+    "mode_menu_96m_diag_b2",
+    "mode_menu_96m_diag_b3",
 )
 ARCHIVED_ACTIVE = (
     "genericSTM32F411CE",
@@ -84,6 +88,9 @@ def test_cleanup():
     assert "-DDIAG_FUSION_SHADOW=1" not in unified
     assert effective_flags(active, "mode_menu_96m_diag_shadow") == unified + ("-DDIAG_FUSION_SHADOW=1", "-mfpu=fpv4-sp-d16", "-mfloat-abi=softfp")
     assert "-mfloat-abi=softfp" not in unified
+    for i in range(4):
+        assert effective_flags(active, f"mode_menu_96m_diag_b{i}") == unified + (f"-DDIAG_BENCH_METHOD={i}", "-mfpu=fpv4-sp-d16", "-mfloat-abi=softfp")
+    assert not any(f.startswith("-DDIAG_BENCH_METHOD") for f in unified)
     assert "-DIR_FILTER_DIAG=1" in effective_flags(legacy, "ir_burst_diag_96m")
     assert "-DIR_BURST_DIAG=1" in effective_flags(legacy, "ir_burst_diag_96m")
     spp_rate = effective_flags(legacy, "classic_spp_rate_diag_96m")
