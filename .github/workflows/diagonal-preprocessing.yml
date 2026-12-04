@@ -1,0 +1,50 @@
+name: Diagonal calibration preprocessing
+on:
+  workflow_dispatch:
+  push:
+    branches: [giomuadongbac]
+    paths:
+      - 'tools/diagonal_preprocessing.py'
+      - 'logs/spp_runs/calibration/diagonal/**'
+      - '.github/workflows/diagonal-preprocessing.yml'
+permissions:
+  contents: read
+jobs:
+  preprocess:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install numpy pandas matplotlib
+      - run: python -u tools/diagonal_preprocessing.py --self-test
+      - run: python -u tools/diagonal_preprocessing.py --per-run
+      - name: Validate and summarize outputs
+        run: |
+          python - <<'PY'
+          import pandas as pd
+          from pathlib import Path
+          p=Path('results/diagonal_calibration/preprocessing')
+          s=pd.read_csv(p/'summary.csv')
+          raw=pd.read_csv(p/'raw_all.csv')
+          res=pd.read_csv(p/'resampled.csv')
+          print(s.to_string(index=False))
+          print('RAW_ROWS',len(raw),'RESAMPLED_ROWS',len(res))
+          assert s.parse_error.isna().all()
+          assert set(s.run_id)==set(raw.run_id)==set(res.run_id)
+          assert len(s)==len(list(Path('logs/spp_runs/calibration/diagonal').rglob('*.csv')))
+          assert len(raw)==s.input_rows.sum()
+          for name,g in res.groupby('run_id'):
+              r=raw[raw.run_id==name]
+              assert g.s_mm.min()>=r.s_mm.min()-1e-7
+              assert g.s_mm.max()<=r.s_mm.max()+1e-7
+          assert len(list((p/'per_run').glob('*.png')))==len(s)
+          print('PASS: all runs retained, no extrapolation, per-run plots present')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: diagonal-preprocessing
+          path: results/diagonal_calibration/preprocessing/
+          if-no-files-found: error
