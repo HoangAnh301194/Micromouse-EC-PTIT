@@ -5,6 +5,7 @@ on:
     branches: [giomuadongbac]
     paths:
       - 'tools/diagonal_preprocessing.py'
+      - 'tools/diagonal_phase_alignment.py'
       - 'logs/spp_runs/calibration/diagonal/**'
       - '.github/workflows/diagonal-preprocessing.yml'
 permissions:
@@ -47,4 +48,13 @@ jobs:
         with:
           name: diagonal-preprocessing
           path: results/diagonal_calibration/preprocessing/
+          if-no-files-found: error
+      - name: Phase alignment self-test
+        run: python -u tools/diagonal_phase_alignment.py --self-test
+      - name: Align all diagonal profiles
+        run: python -u tools/diagonal_phase_alignment.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: diagonal-phase-alignment
+          path: results/diagonal_calibration/phase_alignment/
           if-no-files-found: error
