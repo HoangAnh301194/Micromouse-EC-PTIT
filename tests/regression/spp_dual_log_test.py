@@ -334,8 +334,16 @@ def main():
         dg1 = log.write("DIAG_CSV,ms=20,hcells=2,yaw_cd=15,err_cd=15,gz_cd=100,l45=120,r45=110,steer_h=12,steer_p=0,u=12,ref_l=5512,ref_r=5488,sp_l=5400,sp_r=5390,pwm_l=560,pwm_r=555,dl=110,dr=109,rem=3299,imu=1", host_time=t1)
         assert dg1 and dg1.parent == (root / "mode 7 - motion turn" / "DIAG_2hc")
         assert read_csv(dg1)[-1][:3] == ["20", "2", "15"]
+        assert classify_spp_line("DIAG_REC,ms=50,stage=2,recovery=1") == "status"
+        log.write("DIAG,REC_START,schema=5,variant=2,chain=0,offset100=0,ir=1", host_time=t1)
+        log.write("DIAG_REC,ms=50,stage=2,recovery=1", host_time=t1)
+        log.write("DIAG,REC_RESULT,stage=2,s100=50900,cross100=20,rem100=0,drops=0", host_time=t2)
         log.write("DIAG,RESULT,reason=DONE,ms=620,hcells=2,err_cd=8,dl=3410,dr=3409,target=3408,locked=1", host_time=t2)
         assert log.last_saved_path == dg1
+        dg_events=dg1.with_suffix(".events.txt").read_text(encoding="utf-8").splitlines()
+        assert len(dg_events)==5
+        assert "DIAG_REC,ms=50,stage=2,recovery=1" in dg_events[2]
+        assert "DIAG,REC_RESULT," in dg_events[3] and "DIAG,RESULT," in dg_events[4]
 
         assert not list(root.rglob("*_status.log"))
         assert not list(root.rglob("connections"))
