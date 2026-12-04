@@ -811,7 +811,12 @@ static void step_smooth_path(void){
                 ir.ema10_adc[IR_WALL_L0],ir.ema10_adc[IR_WALL_R0],ir.ema10_adc[IR_WALL_L90],ir.ema10_adc[IR_WALL_R90]};
             db_out=DB_Step(&db,DIAG_BENCH_METHOD,ir.scan_count,a,path_distance,remaining,heading_error);
             ir_pps=db_out.steer_pps;
-            if(remaining>90.0f)target=fmaxf(end_speed, target*db_out.speed_scale);
+            if(remaining>90.0f){
+                float slow=target*db_out.speed_scale;
+                /* Recover speed before the next ARC; never accelerate above planner target. */
+                float blend=clampf((180.0f-remaining)/90.0f,0.0f,1.0f);
+                target=slow+blend*(target-slow);
+            }
             if(DIAG_BENCH_METHOD==3 && db_out.event_mask){
                 for(unsigned side=0;side<2;side++)if(db_out.event_mask&(1U<<side))
                     db_post(side,&db_out,fx,fy,cross,heading_error);
