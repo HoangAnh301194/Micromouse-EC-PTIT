@@ -380,7 +380,7 @@ static uint8_t plan_astar(void){
     return 1U;
 }
 static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t resources,uint32_t now,uint8_t other_busy,const char *trigger){
-    uint8_t sm=selected_mode(m);float a,g;IR_WallSnapshot s;
+    uint8_t sm=selected_mode(m);IR_WallSnapshot s;
     if(!sm || phase!=IDLE || other_busy || !Motor_OutputsLocked() || Board_ButtonPressed() || Board_GetClockFault() || !Control_IsRunning()){reject("NOT_IDLE");return;}
     if(sm==6U){
         (void)Maze_Init(&grid,grid.size,grid.gx1,grid.gy1,grid.gx2,grid.gy2,grid.end_mode);
@@ -390,7 +390,28 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
         values();queue_map("RESET");return;
     }
     if(sm!=2U && sm!=3U && sm!=4U && sm!=5U){reject("MODE_NOT_IMPLEMENTED");return;}
-    if(resources!=RES_ALL || !fresh_imu(mpu,&a,&g) || fabsf(g)>3.0f || !stopped()){reject("MPU_OR_NOT_STILL");return;}
+    /* Evaluate the same pre-start guard, but retain the exact measurements
+       responsible for a rejection. Never relax stationarity or freshness. */
+    MPU6050_Snapshot_t pre={0};
+    uint8_t snap_ok=mpu && MPU6050_GetSnapshot(mpu,&pre);
+    uint32_t age=snap_ok?(uint32_t)(micros()-pre.completed_us):0xFFFFFFFFU;
+    uint8_t cal=mpu?mpu->calibrated:0U,calibrating=mpu?mpu->calibrating:0U;
+    float vl=Encoder_GetLeftSpeedPPS(),vr=Encoder_GetRightSpeedPPS();
+    uint8_t flags=0U;
+    if(resources!=RES_ALL)flags|=1U;
+    if(!cal || calibrating)flags|=2U;
+    if(!snap_ok || !pre.valid || age>DRIVE_IMU_MAX_AGE_US ||
+       !isfinite(pre.yaw_deg) || !isfinite(pre.gyro_z_dps))flags|=4U;
+    if(snap_ok && isfinite(pre.gyro_z_dps) && fabsf(pre.gyro_z_dps)>3.0f)flags|=8U;
+    if(!(fabsf(vl)<150.0f && fabsf(vr)<150.0f))flags|=16U;
+    if(flags){
+        BT_Printf("MAZE,START_CHECK,mode=%u,flags=%u,mask=%u,required=%u,cal=%u,calibrating=%u,snap=%u,valid=%u,age_us=%lu,seq=%lu,gz_cd=%ld,sp_l=%ld,sp_r=%ld\r\n",
+            sm,flags,resources,RES_ALL,cal,calibrating,snap_ok,pre.valid,
+            (unsigned long)age,(unsigned long)pre.sequence,
+            (long)(isfinite(pre.gyro_z_dps)?lroundf(pre.gyro_z_dps*100.0f):0),
+            (long)(isfinite(vl)?lroundf(vl):0),(long)(isfinite(vr)?lroundf(vr):0));
+        reject("MPU_OR_NOT_STILL");return;
+    }
     if(Control_GetWallIRSnapshot(&s)!=IR_WALL_VALID){reject("IR_NOT_READY");return;}
     const char *why=load_cal();if(why){reject(why);return;}
     if((sm==3U && !plan_fast()) || (sm==4U && !plan_astar()) || (sm==5U && !plan_fast_route(1U))){reject("NO_VERIFIED_ROUTE");return;}
