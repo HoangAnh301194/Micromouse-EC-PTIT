@@ -146,7 +146,7 @@ static uint8_t diag_has_data,diag_export_started,diag_fault_seen;
 static uint8_t diag_frame_active,diag_frame_n;
 static char diag_frame[10];
 static uint32_t diag_frame_ms,diag_run_id,diag_origin_us,diag_end_ms;
-static uint32_t diag_tick,diag_last_arc_tick,diag_last_ir_scan,diag_last_mpu_seq;
+static uint32_t diag_tick,diag_last_arc_tick,diag_last_ir_scan,diag_last_mpu_seq,diag_last_exit_tick;
 static uint8_t diag_last_mask,diag_last_sat,diag_tick_ir,diag_tick_imu,diag_ref_valid,diag_steer_valid;
 static volatile uint8_t diag_chain_align_pending;
 static uint8_t diag_lat_valid;
@@ -450,7 +450,7 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
     diag_summary_active=diag_sum_head=diag_sum_tail=0U;diag_sum_drops=diag_last_end_us=diag_finish_wait_ms=0U;diag_lat_us=0U;
     diag_run_id=micros();if(!diag_run_id)diag_run_id=1U;
     diag_origin_us=diag_run_id;
-    diag_tick=diag_last_arc_tick=diag_last_ir_scan=diag_last_mpu_seq=0U;
+    diag_tick=diag_last_arc_tick=diag_last_ir_scan=diag_last_mpu_seq=diag_last_exit_tick=0U;
     diag_last_mask=diag_last_sat=diag_fault_seen=diag_lat_valid=diag_chain_align_pending=0U;
     diag_has_data=diag_export_started=diag_end_requested=diag_end_fault=0U;
     diag_capture=0U; /* Enable only after the normal countdown succeeds. */
@@ -1154,6 +1154,8 @@ void MazeRun_Tick(void){
     uint8_t entered=(uint8_t)(in_arc && (!was_arc || prev_id!=diag_arc_id));
     uint8_t exited=(uint8_t)(was_arc && (!in_arc || prev_id!=diag_arc_id));
     diag_tick++;
+    if(exited)diag_last_exit_tick=diag_tick;
+    uint8_t chain=(uint8_t)(entered && diag_last_exit_tick && diag_tick-diag_last_exit_tick<=100U);
     if(was_arc || in_arc)diag_last_arc_tick=diag_tick;
     uint8_t relevant=(uint8_t)(was_arc || in_arc || arc_armed ||
         (diag_last_arc_tick && diag_tick-diag_last_arc_tick<=100U) || diag_chain_align_pending);
@@ -1188,7 +1190,7 @@ void MazeRun_Tick(void){
     uint8_t saturated=(uint8_t)((abs(sample.pwm_l)>=1000?1U:0U)|(abs(sample.pwm_r)>=1000?2U:0U));
     uint16_t reasons=(uint16_t)((exited?1U:0U)|(entered?2U:0U)|
         (diag_tick_ir && mask!=diag_last_mask?4U:0U)|
-        ((saturated&~diag_last_sat)?8U:0U)|(diag_chain_align_pending?16U:0U));
+        ((saturated&~diag_last_sat)?8U:0U)|(diag_chain_align_pending?16U:0U)|(chain?32U:0U));
     diag_last_mask=mask;diag_last_sat=saturated;diag_chain_align_pending=0U;
     if(diag_level>=3U){
         AD_Push(&diag_trace,&sample);
@@ -1642,7 +1644,7 @@ static void countdown(uint32_t now){
     diag_origin_us=micros();diag_capture=(uint8_t)(diag_level>=2U);
     BT_Printf("MAZE,START,mode=%u,size=%u,end_mode=%u,speed_pps=%u,pwm_max=%u,pwm_reserve=%u,pivot_pwm_max=%u,gx1=%u,gy1=%u,gx2=%u,gy2=%u,lr=%u,rr=%u,fast_pps=%u,arc_safe_pps=%u,arc_speed10=%u\r\n",
        mode,grid.size,grid.end_mode,dw_cfg.speed_pps,(unsigned)wheel_cfg.max_pwm,(unsigned)SLOW_STEER_RESERVE_PWM,(unsigned)SLOW_PIVOT_PWM,grid.gx1,grid.gy1,grid.gx2,grid.gy2,center_l,center_r,fast_pps,(unsigned)MAZE_ARC_WHEEL_SAFE_PPS,(unsigned)lroundf(MAZE_ARC_SPEED_MM_S*10.0f));
-    BT_Printf("MAZE,ARC_DIAG_RUN,run=%lu,level=%u\r\n",(unsigned long)diag_run_id,diag_level);
+    BT_Printf("MAZE,ARC_DIAG_RUN,run=%lu,level=%u,north_yaw_cd=%ld\r\n",(unsigned long)diag_run_id,diag_level,(long)lroundf(north_yaw*100.0f));
     if(is_fast_mode())BT_Printf("MAZE,PLAN,cells=%u,fast_pps=%u\r\n",fast_count,fast_pps);
     set_wait(COUNTDOWN,OBSERVE,now);
 }
