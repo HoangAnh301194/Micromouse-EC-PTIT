@@ -1,5 +1,9 @@
 # PROJECT_STATUS — Micromouse STM32F411CEU6
 
+## Direct Exit 10 mm trial (arc-debug, 2026-12-05)
+
+- Operator requested Exit 10 mm after V3 session 050604 blocked on a changed executed arc route despite identical planned CRC and two DONE baseline runs. Dedicated Dashboard "Exit 10 mm test" selects only 3.5/2.5/10 mm at Mode 3 high-speed / Level 3, max three supervised trials, stops on any fault or invalid evidence. Existing baseline and grid unchanged. Exact command jT3525100; preserves +3 mm combined nominal envelope (4.1 mm arithmetic reserve, not clearance). Firmware resets after run; no auto-start or deployment. Direct session records executed-route variants without claiming matched-route ranking; planned route and config must match. Implementation/tests at aaf0630; CI and hardware qualification pending at this entry.
+
 ## Fault-aware Transition Auto Tuning V3 — arc-debug (2026-12-05 ICT)
 
 - Base logs through 119738a: 4000 PPS uses scaled SS90F, not requested high-speed geometry; 7500 PPS baseline failed twice at ARC_EXIT_POSE. V3 requires high-speed Mode 3 / fast PPS >=4500 / Level 3, freezes acknowledged session config and planned route CRC, verifies effective config per arc. No V2 log in V3 rankings.
