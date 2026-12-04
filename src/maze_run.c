@@ -1298,10 +1298,11 @@ static void telemetry(uint32_t now){
     uint32_t p=irq_lock();int32_t l=dl,r=dr,t=target_counts;uint8_t st=phase;
     uint8_t pending=lc_pending;LC_StepResult ev=lc_event;int32_t cum=lc_cum100;lc_pending=0U;irq_unlock(p);
     char line[320];
-    int n=snprintf(line,sizeof line,"MAZE_CSV,ms=%lu,mode=%u,st=%u,x=%u,y=%u,dir=%u,l0=%u,r0=%u,l90=%u,r90=%u,wl=%u,wr=%u,wf=%u,dl=%ld,dr=%ld,sp_l=%ld,sp_r=%ld,pwm_l=%d,pwm_r=%d,yaw_cd=%ld,gz_cd=%ld,target=%ld\r\n",
+    int n=snprintf(line,sizeof line,"MAZE_CSV,ms=%lu,mode=%u,st=%u,x=%u,y=%u,dir=%u,l0=%u,r0=%u,l90=%u,r90=%u,wl=%u,wr=%u,wf=%u,dl=%ld,dr=%ld,sp_l=%ld,sp_r=%ld,pwm_l=%d,pwm_r=%d,yaw_cd=%ld,gz_cd=%ld,target=%ld,l45=%u,r45=%u\r\n",
         (unsigned long)(now-started),mode,st,px,py,dir,v.ema10_adc[IR_WALL_L0],v.ema10_adc[IR_WALL_R0],v.ema10_adc[IR_WALL_L90],v.ema10_adc[IR_WALL_R90],
         v.ema10_adc[IR_WALL_L0]>=ir_cal.wall_on_l0,v.ema10_adc[IR_WALL_R0]>=ir_cal.wall_on_r0,v.ema10_adc[IR_WALL_L90]>=fa_ref.wall_on_l90 && v.ema10_adc[IR_WALL_R90]>=fa_ref.wall_on_r90,
-        (long)l,(long)r,(long)Encoder_GetLeftSpeedPPS(),(long)Encoder_GetRightSpeedPPS(),pl,pr,(long)lroundf(a*100.0f),(long)lroundf(g*100.0f),(long)t);
+        (long)l,(long)r,(long)Encoder_GetLeftSpeedPPS(),(long)Encoder_GetRightSpeedPPS(),pl,pr,(long)lroundf(a*100.0f),(long)lroundf(g*100.0f),(long)t,
+        v.ema10_adc[IR_WALL_L45],v.ema10_adc[IR_WALL_R45]);
     if(n<=0 || n>=(int)sizeof line || !BT_TrySendData((const uint8_t*)line,(uint16_t)n))log_drops++;
     if(pending)BT_Printf("MAZE,LC,step=%u,edge=%u,side=%u,cell=%ld,dx100=%ld,cum100=%ld\r\n",steps,(unsigned)ev.edge_kind,(unsigned)ev.side_used,(long)ev.cell_index,(long)lroundf(ev.dx_err_mm*100.0f),(long)cum);
 }
