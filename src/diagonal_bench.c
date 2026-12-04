@@ -3,7 +3,7 @@
 #include <string.h>
 
 static float clip(float x,float lo,float hi){return x<lo?lo:(x>hi?hi:x);}
-static const uint16_t on[4]={DB_DIAG_L_ON,DB_DIAG_R_ON,DB_SIDE_L_ON,DB_SIDE_R_ON};
+static const uint16_t on[6]={DB_DIAG_L_ON,DB_DIAG_R_ON,DB_SIDE_L_ON,DB_SIDE_R_ON,DB_FRONT_L_ON,DB_FRONT_R_ON};
 static const uint16_t post_on[2]={DB_POST_L_ON,DB_POST_R_ON};
 static const uint16_t post_off[2]={DB_POST_L_OFF,DB_POST_R_OFF};
 void DB_Reset(DB_State *s){memset(s,0,sizeof *s);}
@@ -20,25 +20,25 @@ static void hysteresis(DB_State *s,unsigned k,uint16_t a){
 }
 /* One-sided proximity only. Both active => ambiguous; no differential ADC.
  * No integral memory. Independent thresholds account for sensor asymmetry. */
-static float pair_bias(const DB_State *s,const uint16_t a[4],unsigned k,float gain,float cap){
+static float pair_bias(const DB_State *s,const uint16_t a[6],unsigned k,float gain,float cap){
     if(s->active[k]==s->active[k+1])return 0;
     unsigned j=s->active[k]?k:k+1;
     float e=clip(((float)a[j]-(float)on[j])/(float)on[j],0,2);
-    return (j==k?-1.0f:1.0f)*clip(gain*e,0,cap);
+    return (j==k?1.0f:-1.0f)*clip(gain*e,0,cap);
 }
-DB_Output DB_Step(DB_State *s,unsigned method,uint32_t scan,const uint16_t adc[4],
+DB_Output DB_Step(DB_State *s,unsigned method,uint32_t scan,const uint16_t adc[6],
                   float distance,float remaining,float yaw_error){
-    DB_Output o={0};
+    DB_Output o={0};o.speed_scale=1.0f;
     if(method>3 || !isfinite(distance)||!isfinite(remaining)||!isfinite(yaw_error)){
         DB_Reset(s);return o;
     }
     /* Suppress assistance during arc approach and large yaw errors. */
-    if(remaining<=90.0f || fabsf(yaw_error)>8.0f){
+    if(remaining<=90.0f){
         DB_Reset(s);s->scan=scan;return o;
     }
     if(scan!=s->scan){
         s->scan=scan;
-        for(unsigned k=0;k<4;k++)hysteresis(s,k,adc[k]);
+        for(unsigned k=0;k<6;k++)hysteresis(s,k,adc[k]);
         if(method==3){
             for(unsigned j=0;j<2;j++){
                 uint16_t a=adc[j+2];
@@ -69,15 +69,23 @@ DB_Output DB_Step(DB_State *s,unsigned method,uint32_t scan,const uint16_t adc[4
     }
     o.diag_mask=s->active[0]|(s->active[1]<<1);
     o.side_mask=s->active[2]|(s->active[3]<<1);
-    float diag=method>=1?pair_bias(s,adc,0,3.0f,3.0f):0;
-    float side=method>=2?pair_bias(s,adc,2,2.0f,2.0f):0;
-    /* Diagonal pair first. If either enabled pair is ambiguous or the
-     * two pairs disagree, do not choose a side from conflicting cues. */
-    float target=(method>=1 && o.diag_mask==3) || (method>=2 && o.side_mask==3) ||
-                 (diag*side<0)?0:(diag!=0?diag:side);
-    /* 1 kHz call: 0.04 deg/tick -> 40 deg/s. No abrupt steering at post edges. */
-    s->bias+=clip(target-s->bias,-.04f,.04f);
-    o.bias=s->bias;o.diag_bias=diag;o.side_bias=side;
+    o.front_mask=s->active[4]|(s->active[5]<<1);
+    o.diag_pps=method>=1?pair_bias(s,adc,0,450.0f,550.0f):0;
+    o.side_pps=method>=2?pair_bias(s,adc,2,350.0f,450.0f):0;
+    o.front_pps=method>=2?pair_bias(s,adc,4,300.0f,650.0f):0;
+    /* Strongest same-direction cue, never sum dissimilar ADC channels. */
+    float pos=fmaxf(0,fmaxf(o.diag_pps,fmaxf(o.side_pps,o.front_pps)));
+    float neg=fminf(0,fminf(o.diag_pps,fminf(o.side_pps,o.front_pps)));
+    o.conflict=(pos>0 && neg<0) || (method>=1 && o.diag_mask==3) ||
+        (method>=2 && (o.side_mask==3 || o.front_mask==3));
+    float target=o.conflict?0:pos+neg;
+    if(method && (o.conflict || fmaxf(pos,-neg)>=250.0f))o.speed_scale=0.65f;
+    /* Do not command further departure once already turning away by 8 deg.
+       Slowdown remains active even when steering is suppressed. */
+    if(target*yaw_error>0)target*=clip((8.0f-fabsf(yaw_error))/3.0f,0,1);
+    if(o.conflict)s->steer_pps=0;
+    else s->steer_pps+=clip(target-s->steer_pps,-DB_STEER_SLEW_PPS,DB_STEER_SLEW_PPS);
+    o.steer_pps=clip(s->steer_pps,-DB_STEER_MAX_PPS,DB_STEER_MAX_PPS);
     return o;
 }
 
