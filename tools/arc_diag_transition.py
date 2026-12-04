@@ -5,6 +5,7 @@ from pathlib import Path
 from arc_diag_analysis import events,read_csv,save_csv,number
 from arc_diag_tuning import BASE,params,shadow,score as legacy_score
 GRID=tuple((35,c,e) for c in (25,35,45) for e in (70,80,90) if c+e<=125)
+DIRECT_EXIT10=(35,25,100)
 REPEATS=3
 MAX_TRIALS=len(GRID)*REPEATS
 MOTION_FAULTS={"ARC_EXIT_POSE","ARC_YAW_LIMIT"}
@@ -13,7 +14,7 @@ FIXED_PROFILE=(3350,2800,6000,1350,55,900,1000)
 
 def preflight(p):
     p=tuple(p)
-    if p not in GRID:raise ValueError("outside V3 transition envelope")
+    if p not in GRID and p!=DIRECT_EXIT10:raise ValueError("outside V3 transition envelope")
     added=(p[1]-25+p[2]-70)/10
     return dict(extra_mm=added,nominal_remaining_mm=7.1-added,limitation="Nominal 93.1 - 86 mm budget, NOT physical clearance.")
 def frame(p):
@@ -125,6 +126,22 @@ def score(base):
     except (KeyError,ValueError,TypeError,IndexError,ZeroDivisionError,OverflowError,OSError) as exc:
         report.update(eligible=False,evidence_valid=False,motion_fault=False,reason="INVALID_EVIDENCE: "+str(exc),cost=None)
     return report
+
+def direct_next(records):
+    """Fixed 10 mm experimental session, no candidate ranking or auto START.
+    Compare only descriptive metrics across executed-route variants.
+    """
+    meta=dict(completed=len(records),total=3,ranks=[],rejected=[],review_required=False,stage=1)
+    if records:
+        first=records[0]
+        if len({r["run"] for r in records})!=len(records):return dict(state="blocked",reason="duplicate evidence",**meta)
+        for r in records:
+            if tuple(r.get("params") or ())!=DIRECT_EXIT10 or not r.get("eligible") or r["config"]!=first["config"] or r["plan"]!=first["plan"]:
+                return dict(state="blocked",reason="direct trial fault, invalid evidence or changed config/plan: "+r["run"]+" "+r["reason"],**meta)
+        # Keep route variation visible, do not pretend it is matched evidence.
+        meta["executed_route_variants"]=len({json.dumps([r["route"],r["steps"]]) for r in records})
+    if len(records)>=3:return dict(state="direct_complete",**meta)
+    return dict(state="next",params=DIRECT_EXIT10,**meta)
 
 def select_next(records):
     if not records:return dict(state="next",params=BASE,completed=0,total=MAX_TRIALS,ranks=[],rejected=[],review_required=False)
