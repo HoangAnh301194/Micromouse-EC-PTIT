@@ -40,6 +40,33 @@ ACK `DIAG,VALUES,...,schema=5,variant=2,chain=0,offset100=0`.
 - At ARC boundaries, speed, heading, gyro, cross-track and IR/Recovery gates
   are enforced. A blocked transition is a failure, never an accepted run.
 
+## Aligning with the original heading after avoidance
+
+The 06:32–06:35 runs on 05/12/2026 exercised M2 at 4000 PPS over six
+half-cells with real offsets. Four of 17 runs reported `DONE`. In
+[06:35:20](../../logs/spp_runs/mode%207%20-%20motion%20turn/DIAG_6hc/20261205_063520_866000_COM5.events.txt),
+Tracking resumed at +0.58 mm odometry cross-track and +1.52° yaw error.
+At 1700 ms the robot had drifted to +1.27 mm and L45 triggered Avoidance
+again. In [06:34:00](../../logs/spp_runs/mode%207%20-%20motion%20turn/DIAG_6hc/20261205_063400_998000_COM5.events.txt),
+the mirrored heading error at release was −1.43°.
+
+Recovery projects lateral error 75 mm ahead using the current heading
+error. This tapers the turn as the axle approaches the reference line
+and counters heading drift when it crosses. Return to Tracking requires
+100 ms with lateral and projected errors each within 3 mm, heading
+error within 1°, and gyro within 15°/s. Recovery begins after IR release,
+uses a 65% speed scale, and caps heading correction at 5°.
+DIAG sidecars now include `rec_corr100`, the signed correction to the
+heading reference in hundredths of a degree.
+
+In a focused kinematic check with the IR clear, across four recorded
+starting poses and motor lag of 20/40/80 ms, all 12 cases returned to
+Tracking with absolute yaw error below 0.9°. The repeated-pulse
+benchmark still had 0/90 settled for M2. Its fixed-input Schema 4 replay
+flagged 37 timeout samples for M2, up from 7, because replay retains
+the old trajectory while enforcing the stricter settling rule. Physical
+acceptance of the new handoff is pending.
+
 ## Hardware acceptance sequence (pending physical operator)
 
 1. First test in obstacle-free space, wheels safely clear for sign check

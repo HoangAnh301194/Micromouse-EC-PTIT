@@ -8,7 +8,9 @@
  * Positive differential PPS = turn right (left wheel faster). */
 #define DB_SCHEMA 5U
 #define DB_RECOVERY_GAIN 0.50f
+#define DB_RECOVERY_LOOKAHEAD_MM 75.0f
 #define DB_RECOVERY_MAX_DEG 5.0f
+#define DB_RECOVERY_SETTLE_YAW_DEG 1.0f
 #define DB_RECOVERY_CLEAR_MS 50U
 #define DB_RECOVERY_SETTLE_MS 100U
 #define DB_RECOVERY_SPEED_SCALE 0.65f

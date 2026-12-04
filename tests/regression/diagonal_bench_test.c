@@ -85,12 +85,21 @@ int main(void){
     cue=(DB_Output){0};cue.speed_scale=1;
     for(unsigned i=0;i<49;i++)ro=DB_RecoveryStep(&rec,&cue,2,2,120,380,7,4,0);
     assert(ro.mode==DB_AVOIDANCE && ro.speed_scale<=.65f);
-    ro=DB_RecoveryStep(&rec,&cue,2,2,121,379,7,4,0);
+    ro=DB_RecoveryStep(&rec,&cue,2,2,121,379,7,0,0);
     assert(ro.mode==DB_RECOVERY && ro.correction_deg==3.5f && ro.blocked);
-    for(unsigned i=0;i<99;i++)ro=DB_RecoveryStep(&rec,&cue,2,2,130,370,2,1,0);
+    /* 06:35:20 crossed the center before Tracking resumed at +1.52 deg.
+       Retain Recovery in that pose, then brake lateral drift in either direction. */
+    for(unsigned i=0;i<100;i++)ro=DB_RecoveryStep(&rec,&cue,2,2,130,370,0.58f,1.52f,0);
+    assert(ro.mode==DB_RECOVERY && ro.blocked && ro.speed_scale<=.65f);
+    assert(ro.correction_deg>1.0f);
+    ro=DB_RecoveryStep(&rec,&cue,2,2,130,370,0,-1.5f,0);
+    assert(ro.mode==DB_RECOVERY && ro.correction_deg<-.9f);
+    for(unsigned i=0;i<100;i++)ro=DB_RecoveryStep(&rec,&cue,2,2,130,370,2.7f,.7f,0);
+    assert(ro.mode==DB_RECOVERY && ro.blocked);
+    for(unsigned i=0;i<99;i++)ro=DB_RecoveryStep(&rec,&cue,2,2,130,370,1,.5f,0);
     assert(ro.mode==DB_RECOVERY);
-    ro=DB_RecoveryStep(&rec,&cue,2,2,131,369,2,1,0);
-    assert(ro.mode==DB_TRACKING && ro.speed_scale==1 && !ro.blocked);
+    ro=DB_RecoveryStep(&rec,&cue,2,2,131,369,1,.5f,0);
+    assert(ro.mode==DB_TRACKING && ro.speed_scale==1 && !ro.blocked && ro.correction_deg==.15f);
     DB_RecoveryReset(&rec);cue.priority=1;cue.cue_pps=-300;cue.diag_mask=2;
     ro=DB_RecoveryStep(&rec,&cue,2,2,100,400,-4,-2,0);
     cue=(DB_Output){0};cue.speed_scale=1;

@@ -145,13 +145,18 @@ DB_RecoveryOutput DB_RecoveryStep(DB_Recovery *r,DB_Output *o,unsigned method,
             a.speed_scale=fminf(a.speed_scale,DB_RECOVERY_SPEED_SCALE);
             if(r->mode==DB_RECOVERY){
                 gain=DB_RECOVERY_GAIN;
-                if(fabsf(cross)<=3 && fabsf(yaw_error)<=2 && fabsf(gz)<=15){
+                /* Straight tracking guards keep the angle small. Project the
+                   lateral drift before the axle crosses the reference line. */
+                float projected=cross+DB_RECOVERY_LOOKAHEAD_MM*0.01745329252f*yaw_error;
+                if(fabsf(cross)<=3 && fabsf(projected)<=3 &&
+                   fabsf(yaw_error)<=DB_RECOVERY_SETTLE_YAW_DEG && fabsf(gz)<=15){
                     if(r->settle_ticks<DB_RECOVERY_SETTLE_MS)r->settle_ticks++;
                     if(r->settle_ticks>=DB_RECOVERY_SETTLE_MS){
                         DB_RecoveryReset(r);a.speed_scale=o->speed_scale;
                         gain=remaining>90?0.15f:0.4f;
                     }
                 }else r->settle_ticks=0;
+                if(r->mode==DB_RECOVERY)cross=projected;
             }
             if(r->mode!=DB_TRACKING &&
               (distance-r->start_mm>DB_RECOVERY_MAX_MM || r->elapsed_ticks>=DB_RECOVERY_MAX_MS))
