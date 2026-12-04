@@ -11,6 +11,7 @@ on:
       - 'platformio.ini'
       - 'tests/regression/diagonal_bench_test.c'
       - 'tools/diagonal_bench_report.py'
+      - 'tools/diagonal_transition_replay.py'
       - 'tests/regression/platformio_profile_cleanup_test.py'
       - '.github/workflows/diagonal-bench.yml'
 permissions:
@@ -22,7 +23,12 @@ jobs:
       - uses: actions/checkout@v4
       - run: gcc -std=c11 -Wall -Wextra -Werror -O2 -Iinclude src/diagonal_bench.c tests/regression/diagonal_bench_test.c -lm -o /tmp/db_test && /tmp/db_test
       - run: python tests/regression/platformio_profile_cleanup_test.py
-      - run: python -m py_compile tools/diagonal_bench_report.py
+      - run: python -m py_compile tools/diagonal_bench_report.py tools/diagonal_transition_replay.py
+      - run: python tools/diagonal_transition_replay.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: diagonal-transition-replay
+          path: results/diagonal_transition_replay/
   firmware:
     runs-on: ubuntu-latest
     strategy:
