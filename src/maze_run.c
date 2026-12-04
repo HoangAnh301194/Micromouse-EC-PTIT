@@ -160,6 +160,8 @@ static float path_last_ir_bias,path_last_correction;
 #ifdef DIAG_BENCH_METHOD
 static void db_reset_leg(void);
 static DB_State db;
+static DB_Recovery db_recovery;
+static DB_RecoveryOutput db_rec_out;
 static DB_Output db_out;
 static uint8_t db_planned_mask;
 static float db_ref_l,db_ref_r,db_steer,db_heading_steer;
@@ -693,7 +695,8 @@ static void path_odometry(void){
 }
 #ifdef DIAG_BENCH_METHOD
 static void db_reset_leg(void){
-    DB_Reset(&db);memset(&db_out,0,sizeof db_out);db_out.speed_scale=1.0f;
+    DB_Reset(&db);DB_RecoveryReset(&db_recovery);memset(&db_rec_out,0,sizeof db_rec_out);db_rec_out.speed_scale=1.0f;
+    memset(&db_out,0,sizeof db_out);db_out.speed_scale=1.0f;
     db_ref_l=db_ref_r=db_steer=db_heading_steer=0.0f;
     db_cumulative=0;db_last_i[0]=db_last_i[1]=255U;db_last_j[0]=db_last_j[1]=255U;
 }
@@ -799,11 +802,14 @@ static void step_smooth_path(void){
             uint16_t a[6]={ir.ema10_adc[IR_WALL_L45],ir.ema10_adc[IR_WALL_R45],
                 ir.ema10_adc[IR_WALL_L0],ir.ema10_adc[IR_WALL_R0],ir.ema10_adc[IR_WALL_L90],ir.ema10_adc[IR_WALL_R90]};
             db_out=DB_Step(&db,DIAG_BENCH_METHOD,ir.scan_count,a,path_distance,remaining,heading_error);
+            db_rec_out=DB_RecoveryStep(&db_recovery,&db_out,DIAG_BENCH_METHOD,2,path_distance,remaining,cross,heading_error,gz);
+            if(db_rec_out.timeout){fail("DIAG_RECOVERY_TIMEOUT");return;}
         }
 #endif
         if(remaining<=0.0f){
 #ifdef DIAG_BENCH_METHOD
             if(bench_diag && db_out.entry_blocked){fail("DIAG_ARC_IR_BLOCKED");return;}
+            if(bench_diag && !last && db_rec_out.blocked){fail("DIAG_ARC_RECOVERY_BLOCKED");return;}
 #endif
             if(last){phase_ms=millis();brake(PATH_ARRIVED);return;}
             float speed=0.5f*(speed_l+speed_r)*MOTION_MM_PER_COUNT;
@@ -825,7 +831,7 @@ static void step_smooth_path(void){
         if(bench_diag){
             /* No fixed blind zone or forced recovery while a hazard persists. */
             cross_gain=remaining>90.0f?0.15f:0.4f;
-            target=fmaxf(38.0f,target*db_out.speed_scale);
+            target=fmaxf(38.0f,target*db_rec_out.speed_scale);
             if(DIAG_BENCH_METHOD==3 && db_out.event_mask){
                 for(unsigned side=0;side<2;side++)if(db_out.event_mask&(1U<<side))
                     db_post(side,&db_out,fx,fy,cross,heading_error);
@@ -846,6 +852,9 @@ static void step_smooth_path(void){
         path_ref_speed+=clampf(target-path_ref_speed,-change,change);
         float base=path_ref_speed*TURN_ARC_COUNTS_PER_MM;
         float correction=clampf(cross*cross_gain,-5.0f,5.0f);
+#ifdef DIAG_BENCH_METHOD
+        if(bench_diag)correction=db_rec_out.correction_deg;
+#endif
         path_last_ir_bias=ir_bias;path_last_correction=correction;
         float steer=DriveHeading_Steer(north_yaw-heading+correction+ir_bias,yaw,gz,45.0f,5.0f,0.4f*base);
 #ifdef DIAG_BENCH_METHOD
@@ -1622,6 +1631,7 @@ static void db_telemetry(uint32_t now){
     uint8_t leg=path_leg,active=phase==SMOOTH_PATH && leg<path.count &&
         path.legs[leg].kind==MAZE_PATH_STRAIGHT && (path.legs[leg].heading&1U);
     DB_Output o=db_out;
+    DB_RecoveryOutput rec=db_rec_out;
     float s=path_distance,x=path_x,y=path_y,h=path_prev_heading,cum=db_cumulative;
     float hd=active?path.legs[leg].heading*45.0f:0;
     float ex=active?path.legs[leg].x-x:0,ey=active?path.legs[leg].y-y:0;
@@ -1637,13 +1647,13 @@ static void db_telemetry(uint32_t now){
     if(!active)return;
     float fx=sinf(hd*PATH_RAD),fy=cosf(hd*PATH_RAD);
     char line[480];
-    int n=snprintf(line,sizeof line,"MAZE,DB_SAMPLE,b=%u,ms=%lu,leg=%u,s100=%ld,cross100=%ld,yawerr100=%ld,rem100=%ld,diagpps=%ld,sidepps=%ld,frontpps=%ld,irpps=%ld,headingpps=%ld,steerpps=%ld,ref_l=%ld,ref_r=%ld,scale100=%ld,dmask=%u,smask=%u,fmask=%u,conflict=%u,cuepps=%ld,priority=%u,entry_blocked=%u,cum100=%ld,edrops=%lu\r\n",
+    int n=snprintf(line,sizeof line,"MAZE,DB_SAMPLE,b=%u,ms=%lu,leg=%u,s100=%ld,cross100=%ld,yawerr100=%ld,rem100=%ld,diagpps=%ld,sidepps=%ld,frontpps=%ld,irpps=%ld,headingpps=%ld,steerpps=%ld,ref_l=%ld,ref_r=%ld,scale100=%ld,dmask=%u,smask=%u,fmask=%u,conflict=%u,cuepps=%ld,priority=%u,entry_blocked=%u,recovery=%u,rec_block=%u,rec_corr100=%ld,cum100=%ld,edrops=%lu\r\n",
         DIAG_BENCH_METHOD,(unsigned long)(now-started),leg,(long)lroundf(s*100),
         (long)lroundf((ey*fx-ex*fy)*100),(long)lroundf(DriveHeading_WrapDeg(h-hd)*100),
         (long)lroundf((ex*fx+ey*fy)*100),(long)lroundf(o.diag_pps),(long)lroundf(o.side_pps),
         (long)lroundf(o.front_pps),(long)lroundf(o.steer_pps),(long)lroundf(hs),(long)lroundf(steer),
-        (long)lroundf(rl),(long)lroundf(rr),(long)lroundf(o.speed_scale*100),
-        o.diag_mask,o.side_mask,o.front_mask,o.conflict,(long)lroundf(o.cue_pps),o.priority,o.entry_blocked,(long)lroundf(cum*100),(unsigned long)drops);
+        (long)lroundf(rl),(long)lroundf(rr),(long)lroundf(rec.speed_scale*100),
+        o.diag_mask,o.side_mask,o.front_mask,o.conflict,(long)lroundf(o.cue_pps),o.priority,o.entry_blocked,rec.mode,rec.blocked,(long)lroundf(rec.correction_deg*100),(long)lroundf(cum*100),(unsigned long)drops);
     if(n<=0 || n>=(int)sizeof line || !BT_TrySendData((const uint8_t*)line,(uint16_t)n))log_drops++;
 
 }
