@@ -49,7 +49,7 @@ typedef struct {
     uint8_t event_mask,diag_mask,side_mask,front_mask,conflict;
     uint16_t peak[2];
     float edge_s[2],peak_s[2],width[2];
-    float bias,diag_bias,side_bias;
+    float steer_pps,diag_pps,side_pps,front_pps,speed_scale;
 } DB_Output;
 void DB_Reset(DB_State *s);
 /* ADC: L45,R45,L0,R0,L90,R90. Fresh scan advances hysteresis only once.
