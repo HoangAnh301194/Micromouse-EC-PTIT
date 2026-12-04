@@ -4,6 +4,11 @@
 #include "double_wall.h"
 #include "front_align.h"
 #include "turn_arc.h"
+#ifdef DIAG_BENCH_METHOD
+#include "turn_arc_core.h"
+#include "diagonal_bench.h"
+#include "flash_storage.h"
+#endif
 #include "encoder_onebox.h"
 #include "mode_test_resources.h"
 #include "control.h"
@@ -30,17 +35,32 @@ typedef struct {
     uint8_t post_en;
     uint16_t post_th;
     float post_kp;
+#ifdef DIAG_BENCH_METHOD
+    uint8_t variant,chain;
+    float offset_mm;
+#endif
 } Diag_Config;
 
 static Diag_Config cfg = {
+#ifdef DIAG_BENCH_METHOD
+    4U, 2000U,
+#else
     2U,      /* 2 half-cells = 1 full diagonal cell (~254.6 mm) */
     5500U,   /* speed_pps */
+#endif
     45.0f,   /* heading_kp (PPS/deg) */
     5.0f,    /* gyro_kd (PPS/(deg/s)) */
     2500.0f, /* cap_pps */
+#ifdef DIAG_BENCH_METHOD
+    1U,
+#else
     0U,      /* post_en: 0 = pure MPU+Encoder, 1 = + L45/R45 post avoidance */
+#endif
     350U,    /* post_th (ADC) */
-    1.50f    /* post_kp (PPS/ADC) */
+    1.50f    /* post_kp (PPS/ADC); legacy only in benchmark builds */
+#ifdef DIAG_BENCH_METHOD
+    ,2U,0U,0.0f
+#endif
 };
 
 static DriveWheel_Pair diag_wheels;
@@ -55,6 +75,24 @@ static uint16_t stall_l, stall_r;
 static float start_yaw, last_yaw_err, last_steer_h, last_steer_p, last_steer_u;
 static float last_ref_l, last_ref_r;
 static uint16_t last_l45, last_r45;
+#ifdef DIAG_BENCH_METHOD
+static DB_State test_db;
+static DB_Recovery test_rec;
+static DB_Output test_out;
+static DB_RecoveryOutput test_ro;
+static Flash_FACenter test_fa;
+static TurnArc_Config test_ac;
+static TurnArc_State test_arc;
+static uint8_t test_stage,test_near;
+static uint32_t test_scan,test_drops;
+static int32_t test_prev_sum;
+static float test_x,test_y,test_s,test_prev_h,test_cross,test_rem,test_base,test_arc_s;
+static float test_sd_x,test_sd_y,test_ds_x,test_ds_y,test_arc_len[2];
+static uint16_t test_adc[6];
+#define DT_RAD 0.01745329252f
+#define DT_APPROACH_MM 90.0f
+#define DT_EXIT_MM 90.0f
+#endif
 
 static uint32_t lock(void) { uint32_t x = __get_PRIMASK(); __disable_irq(); return x; }
 static void unlock(uint32_t x) { if (!x) __enable_irq(); }
@@ -72,7 +110,13 @@ static uint8_t cfg_valid(const Diag_Config *c)
            isfinite(c->gyro_kd) && c->gyro_kd >= 0.0f && c->gyro_kd <= 30.0f &&
            isfinite(c->cap_pps) && c->cap_pps >= 0.0f && c->cap_pps <= 3500.0f &&
            c->post_en <= 1U && c->post_th >= 50U && c->post_th <= 3800U &&
-           isfinite(c->post_kp) && c->post_kp >= 0.0f && c->post_kp <= 20.0f;
+           isfinite(c->post_kp) && c->post_kp >= 0.0f && c->post_kp <= 20.0f
+#ifdef DIAG_BENCH_METHOD
+           && c->speed_pps >= 1000U && c->speed_pps <= DB_MAX_PPS && c->variant<=3U && c->chain<=2U
+           && isfinite(c->offset_mm) && fabsf(c->offset_mm)<=10.0f
+           && (!c->chain || (c->offset_mm==0.0f && c->speed_pps>=3300U))
+#endif
+           ;
 }
 
 static uint8_t selected(const ModeMenu *m)
@@ -93,6 +137,9 @@ void DIAG_Report(void)
               (unsigned)cfg.post_en, (unsigned)cfg.post_th,
               (unsigned)(cfg.post_kp * 100.0f + 0.5f),
               (unsigned)phase);
+#ifdef DIAG_BENCH_METHOD
+    BT_Printf("DIAG,REC_CONFIG,schema=%u,variant=%u,chain=%u,offset100=%ld,legacy_post_params=ignored\r\n",DB_SCHEMA,cfg.variant,cfg.chain,(long)lroundf(cfg.offset_mm*100));
+#endif
 }
 
 static void stop(const char *why, uint8_t brake)
@@ -133,6 +180,31 @@ uint8_t DIAG_SuppressKey(void)
     return 1U;
 }
 
+#ifdef DIAG_BENCH_METHOD
+/* Same ideal ARC integration as maze_path.c, outside the control IRQ.
+ * Local coordinates +x right, +y forward. No map clearance is available
+ * in this test: run in a clear fixture first; never assume a maze fit. */
+static uint8_t diag_arc_model(uint8_t kind,int8_t dir,float heading,float *x,float *y,float *len){
+    TurnArc_Config c;TurnArc_State a;TurnArc_GetPreset(kind,dir,&c);
+    TurnArc_Start(&a,&c,-heading);
+    float d=0,yaw=-heading;
+    for(unsigned i=0;i<2000;i++){
+        if(!TurnArc_Step(&a,&c,d,yaw,a.w_cmd_dps,0.002f)||a.timed_out)return 0;
+        if(a.done){*len=d;return 1;}
+        float w=a.w_cmd_dps*0.002f,ds=c.speed_mm_s*0.002f,h=-(yaw+0.5f*w)*DT_RAD;
+        *x+=ds*sinf(h);*y+=ds*cosf(h);yaw+=w;d+=ds;
+    }
+    return 0;
+}
+static int8_t diag_dir(void){return cfg.chain==2U?1:-1;}
+static float diag_length(void){return cfg.half_cells*180.0f*DIAG_HALF_CELL_SCALE;}
+static void diag_begin_arc(uint8_t kind,float h){
+    TurnArc_GetPreset(kind,diag_dir(),&test_ac);
+    TurnArc_Start(&test_arc,&test_ac,DriveHeading_WrapDeg(start_yaw-h));
+    test_arc_s=test_s;
+    test_stage=kind==TURN_ARC_SD45?1U:3U;
+}
+#endif
 void DIAG_Start(const ModeMenu *menu, uint8_t resources, uint32_t now)
 {
     uint8_t want_res = TEST_RES_IR | TEST_RES_MPU | TEST_RES_ENCODER | TEST_RES_MOTOR;
@@ -154,7 +226,11 @@ void DIAG_Start(const ModeMenu *menu, uint8_t resources, uint32_t now)
         return;
     }
 
-    if (cfg.post_en) {
+    if (cfg.post_en
+#ifdef DIAG_BENCH_METHOD
+        || 1
+#endif
+    ) {
         IR_WallSnapshot ir_snap = {0};
         if (Control_GetWallIRSnapshot(&ir_snap) != IR_WALL_VALID) {
             BT_SendString("DIAG,REJECT,reason=IR_NOT_READY\r\n");
@@ -162,6 +238,22 @@ void DIAG_Start(const ModeMenu *menu, uint8_t resources, uint32_t now)
         }
     }
 
+#ifdef DIAG_BENCH_METHOD
+    if(Flash_LoadFrontCenter(&test_fa)!=FLASH_OK || test_fa.l90<100 || test_fa.r90<100){
+        BT_SendString("DIAG,REJECT,reason=NEED_FA_CALIB\r\n");return;
+    }
+    if(cfg.chain){
+        float h=-45.0f*diag_dir();test_sd_x=0;test_sd_y=DT_APPROACH_MM;
+        if(!diag_arc_model(TURN_ARC_SD45,diag_dir(),0,&test_sd_x,&test_sd_y,&test_arc_len[0])){
+            BT_SendString("DIAG,REJECT,reason=SD45_MODEL\r\n");return;
+        }
+        test_ds_x=test_sd_x+diag_length()*sinf(h*DT_RAD);
+        test_ds_y=test_sd_y+diag_length()*cosf(h*DT_RAD);
+        if(!diag_arc_model(TURN_ARC_DS45,diag_dir(),h,&test_ds_x,&test_ds_y,&test_arc_len[1])){
+            BT_SendString("DIAG,REJECT,reason=DS45_MODEL\r\n");return;
+        }
+    }
+#endif
     int32_t tgt = (int32_t)((float)ONEBOX_TARGET_L * DIAG_HALF_CELL_SCALE * (float)cfg.half_cells + 0.5f);
     if (tgt < 100L) tgt = 100L;
 
@@ -184,6 +276,12 @@ void DIAG_Start(const ModeMenu *menu, uint8_t resources, uint32_t now)
     started = lease = last_log = now;
     ticks = 0U;
     timeout = 4000U + (uint32_t)(2L * tgt * 1000L) / (uint32_t)cfg.speed_pps;
+    #ifdef DIAG_BENCH_METHOD
+    DB_Reset(&test_db);DB_RecoveryReset(&test_rec);test_out=(DB_Output){0};test_ro=(DB_RecoveryOutput){0};
+    test_stage=cfg.chain?0:2;test_near=0;test_scan=test_drops=0;test_prev_sum=0;
+    test_x=cfg.offset_mm;test_y=test_s=test_prev_h=test_cross=test_rem=test_base=test_arc_s=0;
+    timeout+=cfg.chain?6000U:0U;
+#endif
     phase = 2U;
     unlock(x);
 
@@ -191,8 +289,93 @@ void DIAG_Start(const ModeMenu *menu, uint8_t resources, uint32_t now)
     BT_Printf("DIAG,START,hcells=%u,speed_pps=%u,target_counts=%ld,target_mm=%u,post_en=%u,post_th=%u,pwm_max=%d\r\n",
               (unsigned)cfg.half_cells, (unsigned)cfg.speed_pps, (long)tgt, target_mm,
               (unsigned)cfg.post_en, (unsigned)cfg.post_th, (int)DIAG_MAX_PWM);
+#ifdef DIAG_BENCH_METHOD
+    BT_Printf("DIAG,REC_START,schema=%u,variant=%u,chain=%u,offset100=%ld,ir=%u\r\n",DB_SCHEMA,cfg.variant,cfg.chain,(long)lroundf(cfg.offset_mm*100),cfg.post_en);
+    if(cfg.chain)BT_Printf("DIAG,CHAIN_PLAN,sd_x100=%ld,sd_y100=%ld,ds_x100=%ld,ds_y100=%ld,approach_mm=90,exit_mm=90\r\n",(long)lroundf(test_sd_x*100),(long)lroundf(test_sd_y*100),(long)lroundf(test_ds_x*100),(long)lroundf(test_ds_y*100));
+#endif
 }
 
+#ifdef DIAG_BENCH_METHOD
+static void diag_shared_tick(float yaw_deg,float gz_dps){
+    IR_WallSnapshot v;
+    if(Control_GetWallIRSnapshot(&v)!=IR_WALL_VALID){stop("IR_STALE",1);return;}
+    uint16_t a[6]={v.ema10_adc[IR_WALL_L45],v.ema10_adc[IR_WALL_R45],v.ema10_adc[IR_WALL_L0],
+        v.ema10_adc[IR_WALL_R0],v.ema10_adc[IR_WALL_L90],v.ema10_adc[IR_WALL_R90]};
+    for(unsigned k=0;k<6;k++)test_adc[k]=a[k];
+    last_l45=a[0];last_r45=a[1];
+    if(v.scan_count!=test_scan){
+        test_scan=v.scan_count;
+        uint8_t near=(a[4]>=(uint32_t)test_fa.l90*13U/10U && a[5]>=(uint32_t)test_fa.r90*13U/10U)||a[4]>=3900||a[5]>=3900;
+        test_near=near?(uint8_t)(test_near+1):0;
+        if(test_near>=3){stop("FRONT_NEAR",1);return;}
+    }
+    float h=DriveHeading_WrapDeg(start_yaw-yaw_deg);
+    float mid=test_prev_h+0.5f*DriveHeading_WrapDeg(h-test_prev_h);
+    float ds=0.5f*(dl+dr-test_prev_sum)/TURN_ARC_COUNTS_PER_MM;
+    test_prev_sum=dl+dr;test_prev_h=h;
+    test_x+=ds*sinf(mid*DT_RAD);test_y+=ds*cosf(mid*DT_RAD);test_s+=ds;
+    float sl=Encoder_GetLeftSpeedPPS(),sr=Encoder_GetRightSpeedPPS();
+    if(test_stage==1||test_stage==3){
+        if(!TurnArc_Step(&test_arc,&test_ac,test_s-test_arc_s,yaw_deg,gz_dps,TURN_ARC_DT_S) ||
+           test_arc.timed_out || test_ac.dir*test_arc.rel_yaw_deg<-8 ||
+           test_ac.dir*test_arc.angle_error_deg<-8 ||
+           test_s-test_arc_s>test_arc_len[test_stage==1?0:1]+30){stop("ARC_TRACKING",1);return;}
+        if(test_arc.done){
+            float x=test_stage==1?test_sd_x:test_ds_x,y=test_stage==1?test_sd_y:test_ds_y;
+            if((test_x-x)*(test_x-x)+(test_y-y)*(test_y-y)>400 ||
+               fabsf(test_arc.angle_error_deg)>6){stop("ARC_EXIT",1);return;}
+            test_stage++;test_base=test_ac.speed_mm_s;
+            DB_Reset(&test_db);DB_RecoveryReset(&test_rec);return;
+        }
+        last_ref_l=test_arc.left_ref_pps;last_ref_r=test_arc.right_ref_pps;
+        last_yaw_err=test_arc.angle_error_deg;last_steer_h=last_steer_p=last_steer_u=0;
+    }else{
+        float hd=cfg.chain?(test_stage==0?0:(test_stage==2?-45.0f*diag_dir():-90.0f*diag_dir())):0;
+        float fx=sinf(hd*DT_RAD),fy=cosf(hd*DT_RAD),x=0,y=diag_length();
+        if(cfg.chain){
+            if(test_stage==0){x=0;y=DT_APPROACH_MM;}
+            else if(test_stage==2){x=test_sd_x+diag_length()*fx;y=test_sd_y+diag_length()*fy;}
+            else{x=test_ds_x+DT_EXIT_MM*fx;y=test_ds_y+DT_EXIT_MM*fy;}
+        }
+        float ex=x-test_x,ey=y-test_y;
+        test_rem=ex*fx+ey*fy;test_cross=ey*fx-ex*fy;
+        float herr=DriveHeading_WrapDeg(h-hd);
+        last_yaw_err=herr;
+        if(fabsf(test_cross)>15 || fabsf(herr)>15){stop("STRAIGHT_TRACKING",1);return;}
+        float end=cfg.chain&&test_stage!=4?246.4f:0;
+        unsigned method=(test_stage==2&&cfg.post_en)?2U:0U;
+        test_out=DB_Step(&test_db,method,v.scan_count,a,test_s,test_rem,herr);
+        test_ro=DB_RecoveryStep(&test_rec,&test_out,method,cfg.variant,test_s,test_rem,test_cross,herr,gz_dps);
+        if(test_ro.timeout){stop("RECOVERY_TIMEOUT",1);return;}
+        if(test_rem<=0){
+            if(!end){
+                if(fabsf(test_cross)>3||fabsf(herr)>2||test_ro.blocked||test_out.entry_blocked)
+                    stop("END_NOT_SETTLED",1);
+                else stop("DONE",1);
+                return;
+            }
+            float speed=0.5f*(sl+sr)/TURN_ARC_COUNTS_PER_MM;
+            if(test_out.entry_blocked||test_ro.blocked||fabsf(test_cross)>12||fabsf(herr)>5||fabsf(gz_dps)>30||
+               speed<0.75f*end||speed>1.25f*end){stop("ARC_ENTRY",1);return;}
+            diag_begin_arc(test_stage==0?TURN_ARC_SD45:TURN_ARC_DS45,hd);return;
+        }
+        float target=fmaxf(38,fminf((float)cfg.speed_pps/TURN_ARC_COUNTS_PER_MM,
+            sqrtf(end*end+4000*fmaxf(0,test_rem-(end?20:0)))));
+        target*=test_ro.speed_scale;
+        test_base+=clamp_f(target-test_base,-2,2);
+        float base=test_base*TURN_ARC_COUNTS_PER_MM;
+        float cap=fminf(cfg.cap_pps,0.4f*base);
+        float corr=test_stage==2?test_ro.correction_deg:clamp_f(test_cross*0.4f,-5,5);
+        float sh=DriveHeading_Steer(start_yaw-hd+corr,yaw_deg,gz_dps,cfg.heading_kp,cfg.gyro_kd,cap);
+        float u=DB_CombineSteer(&test_out,sh,cap);
+        last_steer_h=sh;last_steer_p=test_out.steer_pps;last_steer_u=u;
+        DriveBase_DesaturateDiff(base,u,DIAG_WHEEL_LIMIT_PPS,fminf(1200,0.6f*base),&last_ref_l,&last_ref_r);
+    }
+    int16_t pl=0,pr=0;
+    DriveWheel_StepSigned(&diag_wheels,&DriveWheel_CorridorDefault,last_ref_l,last_ref_r,sl,sr,&pl,&pr);
+    Motor_SetPairPermille(pl,pr);
+}
+#endif
 void DIAG_Tick(void)
 {
     if (!phase) return;
@@ -222,6 +405,10 @@ void DIAG_Tick(void)
     if (dl < -30 || dr < -30) { stop("ENCODER", 0U); return; }
     if (stall_l >= ONEBOX_STALL_TICKS || stall_r >= ONEBOX_STALL_TICKS) { stop("STALL", 0U); return; }
 
+    #ifdef DIAG_BENCH_METHOD
+    diag_shared_tick(yaw_deg,gz_dps);
+    return;
+#endif
     int32_t avg_d = (dl + dr) / 2;
     int32_t rem = target_counts - avg_d;
     if (avg_d >= target_counts) {
@@ -263,7 +450,13 @@ void DIAG_Service(uint32_t now, MPU6050_Handle_t *mpu)
 {
     diag_mpu = mpu;
 
-    if (phase == 2U && (uint32_t)(now - last_log) >= 20U) {
+    if (phase == 2U && (uint32_t)(now - last_log) >=
+#ifdef DIAG_BENCH_METHOD
+        50U
+#else
+        20U
+#endif
+    ) {
         int32_t l, r, rem;
         int16_t pwm_l = 0, pwm_r = 0;
         float err, sh, sp, su, rl, rr;
@@ -274,6 +467,11 @@ void DIAG_Service(uint32_t now, MPU6050_Handle_t *mpu)
         err = last_yaw_err; sh = last_steer_h; sp = last_steer_p; su = last_steer_u;
         rl = last_ref_l; rr = last_ref_r;
         l45 = last_l45; r45 = last_r45;
+#ifdef DIAG_BENCH_METHOD
+        uint8_t stage=test_stage; DB_Output o=test_out; DB_RecoveryOutput rec=test_ro;
+        float cross=test_cross,rem_mm=test_rem,s_mm=test_s,px=test_x,py=test_y;
+        uint16_t a[6];for(unsigned k=0;k<6;k++)a[k]=test_adc[k];
+#endif
         Motor_GetAppliedPairPermille(&pwm_l, &pwm_r);
         unlock(x);
         last_log = now;
@@ -281,6 +479,12 @@ void DIAG_Service(uint32_t now, MPU6050_Handle_t *mpu)
         float yaw_deg = 0.0f, gz_dps = 0.0f;
         uint8_t valid = DriveBase_ReadIMU(mpu, &yaw_deg, &gz_dps);
         float rel_yaw = valid ? DriveHeading_WrapDeg(yaw_deg - start_yaw) : err;
+#ifdef DIAG_BENCH_METHOD
+        char line[420];
+        int n=snprintf(line,sizeof line,"DIAG_REC,ms=%lu,stage=%u,s100=%ld,x100=%ld,y100=%ld,cross100=%ld,rem100=%ld,err_cd=%ld,gz_cd=%ld,l45=%u,r45=%u,l0=%u,r0=%u,l90=%u,r90=%u,irpps=%ld,headingpps=%ld,steerpps=%ld,ref_l=%ld,ref_r=%ld,sp_l=%ld,sp_r=%ld,pwm_l=%d,pwm_r=%d,recovery=%u,scale100=%ld,priority=%u,conflict=%u\r\n",
+          (unsigned long)(now-started),stage,(long)lroundf(s_mm*100),(long)lroundf(px*100),(long)lroundf(py*100),(long)lroundf(cross*100),(long)lroundf(rem_mm*100),(long)lroundf(err*100),(long)lroundf(gz_dps*100),a[0],a[1],a[2],a[3],a[4],a[5],(long)lroundf(o.steer_pps),(long)lroundf(sh),(long)lroundf(su),(long)lroundf(rl),(long)lroundf(rr),(long)Encoder_GetLeftSpeedPPS(),(long)Encoder_GetRightSpeedPPS(),pwm_l,pwm_r,rec.mode,(long)lroundf(rec.speed_scale*100),o.priority,o.conflict);
+        if(n<=0||n>=(int)sizeof line||!BT_TrySendData((const uint8_t*)line,(uint16_t)n))test_drops++;
+#endif
         BT_Printf("DIAG_CSV,ms=%lu,hcells=%u,yaw_cd=%ld,err_cd=%ld,gz_cd=%ld,l45=%u,r45=%u,steer_h=%ld,steer_p=%ld,u=%ld,ref_l=%ld,ref_r=%ld,sp_l=%ld,sp_r=%ld,pwm_l=%d,pwm_r=%d,dl=%ld,dr=%ld,rem=%ld,imu=%u\r\n",
                   (unsigned long)(now - started), (unsigned)cfg.half_cells,
                   (long)(rel_yaw * 100.0f), (long)(err * 100.0f),
@@ -313,6 +517,9 @@ void DIAG_Service(uint32_t now, MPU6050_Handle_t *mpu)
                   why ? why : "NONE", (unsigned long)(now - started),
                   (unsigned)cfg.half_cells, (long)(err * 100.0f),
                   (long)l, (long)r, (long)tgt, (unsigned)Motor_OutputsLocked());
+#ifdef DIAG_BENCH_METHOD
+        BT_Printf("DIAG,REC_RESULT,stage=%u,s100=%ld,cross100=%ld,rem100=%ld,drops=%lu\r\n",test_stage,(long)lroundf(test_s*100),(long)lroundf(test_cross*100),(long)lroundf(test_rem*100),(unsigned long)test_drops);
+#endif
     }
 }
 
@@ -322,19 +529,30 @@ uint8_t DIAG_Consume(char c, const ModeMenu *m, uint32_t now)
      * slots: [0]half_cells, [1]speed_pps, [2]hkp100, [3]gkd100,
      *        [4]cap_pps, [5]post_en, [6]post_th, [7]pkp100 */
     static uint8_t active, count, bad;
-    static uint32_t values[8], begin;
+    static uint32_t values[11], begin;
     if (c == 'P' || c == 'N' || c == 'K' || c == '?' || c == 'H' || c == 'G') { active = 0U; return 0U; }
     if (c == 'd') {
         active = 1U; count = bad = 0U; begin = now;
-        for (unsigned j = 0U; j < 8U; j++) values[j] = 0U;
+        for (unsigned j = 0U; j < 11U; j++) values[j] = 0U;
         return 1U;
     }
     if (!active) return 0U;
     if ((uint32_t)(now - begin) > 1000U) { active = 0U; return 1U; }
     if (c == ';') {
         active = 0U;
-        if (!bad && count == 48U && selected(m) && !phase && !result_pending && Motor_OutputsLocked()) {
-            Diag_Config next;
+        if (!bad && (count == 48U
+#ifdef DIAG_BENCH_METHOD
+            || count == 66U
+#endif
+            ) && selected(m) && !phase && !result_pending && Motor_OutputsLocked()) {
+            Diag_Config next=cfg;
+            if(values[0]>255U||values[1]>65535U||values[5]>1U||values[6]>65535U){BT_SendString("DIAG,REJECT,reason=CONFIG_RANGE\r\n");return 1U;}
+#ifdef DIAG_BENCH_METHOD
+            if(count==66U){
+                if(values[8]>3U||values[9]>2000U||values[10]>2U){BT_SendString("DIAG,REJECT,reason=CONFIG_RANGE\r\n");return 1U;}
+                next.variant=(uint8_t)values[8];next.offset_mm=((float)values[9]-1000)/100;next.chain=(uint8_t)values[10];
+            }
+#endif
             next.half_cells = (uint8_t)values[0];
             next.speed_pps = (uint16_t)values[1];
             next.heading_kp = (float)values[2] / 100.0f;
@@ -350,7 +568,12 @@ uint8_t DIAG_Consume(char c, const ModeMenu *m, uint32_t now)
             }
         }
         BT_SendString("DIAG,REJECT,reason=CONFIG\r\n");
-    } else if (c >= '0' && c <= '9' && count < 48U) {
+    } else if (c >= '0' && c <= '9' && count <
+#ifdef DIAG_BENCH_METHOD
+        66U
+#else
+        48U
+#endif) {
         values[count / 6U] = values[count / 6U] * 10U + (uint32_t)(c - '0');
         count++;
     } else {
