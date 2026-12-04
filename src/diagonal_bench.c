@@ -32,7 +32,7 @@ DB_Output DB_Step(DB_State *s,unsigned method,uint32_t scan,const uint16_t adc[6
     if(method>3 || !isfinite(distance)||!isfinite(remaining)||!isfinite(yaw_error)){
         DB_Reset(s);return o;
     }
-    /* Suppress assistance during arc approach and large yaw errors. */
+    /* Suppress assistance during arc approach; heading departure is limited below. */
     if(remaining<=90.0f){
         DB_Reset(s);s->scan=scan;return o;
     }
@@ -72,7 +72,7 @@ DB_Output DB_Step(DB_State *s,unsigned method,uint32_t scan,const uint16_t adc[6
     o.front_mask=s->active[4]|(s->active[5]<<1);
     o.diag_pps=method>=1?pair_bias(s,adc,0,450.0f,550.0f):0;
     o.side_pps=method>=2?pair_bias(s,adc,2,350.0f,450.0f):0;
-    o.front_pps=method>=2?pair_bias(s,adc,4,300.0f,650.0f):0;
+    o.front_pps=method>=2?pair_bias(s,adc,4,350.0f,650.0f):0;
     /* Strongest same-direction cue, never sum dissimilar ADC channels. */
     float pos=fmaxf(0,fmaxf(o.diag_pps,fmaxf(o.side_pps,o.front_pps)));
     float neg=fminf(0,fminf(o.diag_pps,fminf(o.side_pps,o.front_pps)));
