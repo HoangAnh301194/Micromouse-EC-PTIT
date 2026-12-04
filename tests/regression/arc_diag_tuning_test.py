@@ -24,7 +24,9 @@ with tempfile.TemporaryDirectory() as tmp:
         lines+=["MAZE,ARC_SUMMARY,id=1,x=0,y=0,h_in45=0,h_out45=2,turn=-1,result=DONE,geom_valid=1,offset_valid=1,pose_ok=1,yaw_end_err_cd=150,gz_out_d10=450,fwd10=1800,raw10=860,applied10=860,ir_out=10:20:704:10:20:10,wall_out=1,exit_reason=2,start_us=0,end_us=100000,lat_valid=0",
                 "MAZE,RESULT,reason="+reason+",locked=1,drops=0,ev_drops=0,arc_sum_drops=0,x=0,y=0,steps=22"]
         b.with_suffix(".events.txt").write_text("\n".join(lines))
-        b.with_suffix(".arc_transfer.json").write_text(json.dumps(dict(transfer_ok=True,capture_complete=True,run=123)))
+        b.with_suffix(".arc_transfer.json").write_text(json.dumps(dict(transfer_ok=True,capture_complete=True,run=123,expected_debug=1,expected_transition=1)))
+        b.with_suffix(".arc_debug.csv").write_text("index\n0\n")
+        b.with_suffix(".arc_transition.csv").write_text("window,index\n0,0\n")
     write(BASE);r=score(b)
     assert r["eligible"] and abs(r["cost"]-.5)<1e-9,r
     assert select_next([])["params"]==BASE
