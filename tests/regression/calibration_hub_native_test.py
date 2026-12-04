@@ -52,6 +52,24 @@ int main(void) {
     assert(m.page==MODE_MENU_PAGE_MAIN);
     assert(ModeTest_Resources(&m)==0);
     puts("PASS calibration navigation and motor-free resources");
+    /* Navigation to each run mode, including A*, must grant all resources
+       only after selection. Reset Map and System Test are not run modes. */
+    for(unsigned mode=1;mode<=4;mode++){
+        ModeMenu_Init(&m,0,0);
+        for(unsigned i=0;i<=mode;i++)ModeMenu_Next(&m);
+        assert(m.focus==mode);
+        assert(ModeTest_Resources(&m)==0);
+        ModeMenu_Select(&m);
+        assert(m.page==MODE_MENU_PAGE_MAIN && m.selected==mode);
+        assert(ModeTest_Resources(&m)==15U);
+        ModeMenu_Next(&m);
+        assert(ModeTest_Resources(&m)==0);
+    }
+    ModeMenu_Init(&m,0,0);
+    for(unsigned i=0;i<=5;i++)ModeMenu_Next(&m);
+    ModeMenu_Select(&m);
+    assert(ModeTest_Resources(&m)==0);
+    puts("PASS resources for selected maze modes 2, 3, 4, 5; no motor permission for unselected or reset");
     LC_Config cfg;
     generate();
     assert(LC_ManualFit(&data,&cfg));
