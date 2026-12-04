@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 ACTIVE = (
     "genericSTM32F411CE",
     "mode_menu_96m",
+    "mode_menu_96m_diag_shadow",
 )
 ARCHIVED_ACTIVE = (
     "genericSTM32F411CE",
@@ -80,6 +81,8 @@ def test_cleanup():
     unified = effective_flags(active, "mode_menu_96m")
     assert "-DMODE_MENU_ONLY=1" in unified
     assert "-DOLED_SHARED_I2C=1" in unified
+    assert "-DDIAG_FUSION_SHADOW=1" not in unified
+    assert effective_flags(active, "mode_menu_96m_diag_shadow") == unified + ("-DDIAG_FUSION_SHADOW=1",)
     assert "-DIR_FILTER_DIAG=1" in effective_flags(legacy, "ir_burst_diag_96m")
     assert "-DIR_BURST_DIAG=1" in effective_flags(legacy, "ir_burst_diag_96m")
     spp_rate = effective_flags(legacy, "classic_spp_rate_diag_96m")
