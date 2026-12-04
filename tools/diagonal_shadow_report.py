@@ -81,7 +81,7 @@ def main():
     fig.savefig(a.out/"shadow_diagnostics.png",dpi=150)
     plt.close(fig)
     print(s.to_string(index=False))
-    print("disabled=1: >1ms compute; disabled=2: >8mm sampling gap")
+    print("disabled=1: slice >500us; disabled=2: >8mm sampling gap; disabled=3: job >12ms or >8mm travel")
     print("Log coverage is 20Hz snapshots, not every estimator update. No position ground truth.")
     print("Outputs:",a.out)
 
