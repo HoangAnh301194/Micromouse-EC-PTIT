@@ -1,0 +1,109 @@
+{
+  "targets": {
+    "mae_mm": 2.0,
+    "rmse_mm": 3.0,
+    "sign_accuracy": 0.95,
+    "coverage": 0.8
+  },
+  "decisions": [
+    {
+      "variant": "ema",
+      "method": "M3_LR",
+      "offline_gate_pass": false,
+      "checks": {
+        "all_mae": false,
+        "all_rmse": false,
+        "all_sign": false,
+        "accepted_mae": false,
+        "accepted_rmse": false,
+        "accepted_sign": false,
+        "coverage": true,
+        "all_runs": true,
+        "all_sign_runs": true
+      }
+    },
+    {
+      "variant": "ema",
+      "method": "M4_four",
+      "offline_gate_pass": false,
+      "checks": {
+        "all_mae": false,
+        "all_rmse": false,
+        "all_sign": false,
+        "accepted_mae": false,
+        "accepted_rmse": false,
+        "accepted_sign": false,
+        "coverage": true,
+        "all_runs": true,
+        "all_sign_runs": true
+      }
+    },
+    {
+      "variant": "ema",
+      "method": "M5_weighted",
+      "offline_gate_pass": true,
+      "checks": {
+        "all_mae": true,
+        "all_rmse": true,
+        "all_sign": true,
+        "accepted_mae": true,
+        "accepted_rmse": true,
+        "accepted_sign": true,
+        "coverage": true,
+        "all_runs": true,
+        "all_sign_runs": true
+      }
+    },
+    {
+      "variant": "raw",
+      "method": "M3_LR",
+      "offline_gate_pass": false,
+      "checks": {
+        "all_mae": false,
+        "all_rmse": false,
+        "all_sign": false,
+        "accepted_mae": false,
+        "accepted_rmse": false,
+        "accepted_sign": false,
+        "coverage": true,
+        "all_runs": true,
+        "all_sign_runs": true
+      }
+    },
+    {
+      "variant": "raw",
+      "method": "M4_four",
+      "offline_gate_pass": false,
+      "checks": {
+        "all_mae": false,
+        "all_rmse": false,
+        "all_sign": false,
+        "accepted_mae": false,
+        "accepted_rmse": false,
+        "accepted_sign": false,
+        "coverage": true,
+        "all_runs": true,
+        "all_sign_runs": true
+      }
+    },
+    {
+      "variant": "raw",
+      "method": "M5_weighted",
+      "offline_gate_pass": true,
+      "checks": {
+        "all_mae": true,
+        "all_rmse": true,
+        "all_sign": true,
+        "accepted_mae": true,
+        "accepted_rmse": true,
+        "accepted_sign": true,
+        "coverage": true,
+        "all_runs": true,
+        "all_sign_runs": true
+      }
+    }
+  ],
+  "warning": "Nominal offsets only. Passing is not hardware validation; thresholds provisional.",
+  "next_step": "Observer design/replay only after reviewing errors and coverage. No automatic firmware changes.",
+  "no_predictions": []
+}

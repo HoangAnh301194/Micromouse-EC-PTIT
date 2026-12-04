@@ -1,0 +1,22 @@
+{
+  "eval_step_mm": 2,
+  "phase_window_mm": 80,
+  "phase_window_max_samples": 48,
+  "phase_warmup_mm": 40,
+  "phase_margin_min": 0.03,
+  "phase_alternative_mm": 10,
+  "spread_floor_log": 0.08,
+  "spread_cap_log": 0.6,
+  "offset_alternative_mm": 2,
+  "offset_margin_min": 0.1,
+  "standardized_residual_max": 3,
+  "candidate_offset_step_mm": 0.5,
+  "variants": "both",
+  "phase_period_mm": 254.55844122715712,
+  "full_runs": 20,
+  "all_runs": 24,
+  "ground_truth": "nominal manual offsets, not independently measured",
+  "phase_proxy": "full-sweep noncausal alignment; not true phase",
+  "validation": "each full run held out before alignment and LUT fitting; short runs exploratory",
+  "gate_thresholds": "provisional, not tuned on held-out runs"
+}
