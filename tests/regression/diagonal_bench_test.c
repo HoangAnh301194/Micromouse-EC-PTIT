@@ -73,6 +73,31 @@ int main(void){
     assert(DB_PostCorrection(1,1,4,5,0,0)==1);
     assert(DB_PostCorrection(1,1,-4,0,0,0)==-2);
     assert(DB_PostCorrection(1,1,NAN,0,0,0)==0);
+    /* Recovery must not accelerate or enter an ARC while a cue persists,
+       and must wait for a measured pose settle before releasing. */
+    DB_Recovery rec; DB_RecoveryReset(&rec);
+    DB_Output cue={0};cue.speed_scale=0.65f;cue.priority=1;cue.diag_mask=1;cue.cue_pps=500;cue.steer_pps=500;
+    DB_RecoveryOutput ro=DB_RecoveryStep(&rec,&cue,2,2,100,400,4,2,-20);
+    assert(ro.mode==DB_AVOIDANCE && ro.blocked && ro.speed_scale<=.65f);
+    cue.priority=0;cue.cue_pps=70;cue.steer_pps=70;
+    ro=DB_RecoveryStep(&rec,&cue,2,2,110,390,6,3,0);
+    assert(cue.priority && DB_CombineSteer(&cue,-500,1000)>0);
+    cue=(DB_Output){0};cue.speed_scale=1;
+    for(unsigned i=0;i<49;i++)ro=DB_RecoveryStep(&rec,&cue,2,2,120,380,7,4,0);
+    assert(ro.mode==DB_AVOIDANCE && ro.speed_scale<=.65f);
+    ro=DB_RecoveryStep(&rec,&cue,2,2,121,379,7,4,0);
+    assert(ro.mode==DB_RECOVERY && ro.correction_deg==3.5f && ro.blocked);
+    for(unsigned i=0;i<99;i++)ro=DB_RecoveryStep(&rec,&cue,2,2,130,370,2,1,0);
+    assert(ro.mode==DB_RECOVERY);
+    ro=DB_RecoveryStep(&rec,&cue,2,2,131,369,2,1,0);
+    assert(ro.mode==DB_TRACKING && ro.speed_scale==1 && !ro.blocked);
+    DB_RecoveryReset(&rec);cue.priority=1;cue.cue_pps=-300;cue.diag_mask=2;
+    ro=DB_RecoveryStep(&rec,&cue,2,2,100,400,-4,-2,0);
+    cue=(DB_Output){0};cue.speed_scale=1;
+    ro=DB_RecoveryStep(&rec,&cue,2,2,401,99,-9,-4,0);assert(ro.timeout);
+    DB_RecoveryReset(&rec);
+    ro=DB_RecoveryStep(&rec,&cue,2,3,0,509,-10,0,0);
+    assert(ro.mode==DB_RECOVERY && ro.speed_scale<=.65f && ro.correction_deg==-5);
     puts("DIAGONAL_BENCH_PASS: modes, signs, fresh scan hysteresis, cap, edge, correction gates");
     return 0;
 }
