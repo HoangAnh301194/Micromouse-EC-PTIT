@@ -1,0 +1,37 @@
+{
+  "paths": [],
+  "target": [
+    35,
+    25,
+    70
+  ],
+  "report": {
+    "state": "next",
+    "params": [
+      35,
+      25,
+      70
+    ],
+    "completed": 0,
+    "total": 24,
+    "ranks": [],
+    "rejected": [],
+    "review_required": false,
+    "records": []
+  },
+  "fault": null,
+  "version": 3,
+  "config": [
+    6,
+    5,
+    5,
+    5,
+    5,
+    2,
+    5000,
+    7500
+  ],
+  "plan": null,
+  "reviews": [],
+  "direct_exit10": false
+}
