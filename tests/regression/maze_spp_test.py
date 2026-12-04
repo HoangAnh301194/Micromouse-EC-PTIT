@@ -29,11 +29,20 @@ def main():
     assert m.apply("MAZE,POSE,x=4,y=4,dir=3") and (m.x,m.y,m.direction)==(4,4,3)
     assert "ignored" in m.apply(cfg.replace("exp_pps=5000","exp_pps=9999"))
     data = dict.fromkeys(MAZE_KEYS, 0)
-    data.update(ms=50, mode=2, st=3, sp_l=4900, sp_r=5000, target=2410)
+    data.update(ms=50, mode=2, st=3, sp_l=4900, sp_r=5000, target=2410, l45=321, r45=987)
     line = "MAZE_CSV,"+",".join(f"{k}={data[k]}" for k in MAZE_KEYS)
     assert classify_spp_line(line)=="data"
     assert classify_spp_line("MAZE,RESULT,reason=DONE")=="status"
-    assert sensor_test_csv(line)[0]=="MAZE"
+    assert sensor_test_csv(line) == ("MAZE", MAZE_KEYS, tuple(str(data[k]) for k in MAZE_KEYS))
+    assert MAZE_KEYS[-2:] == ("l45", "r45")
+    legacy_line = line.rsplit(",l45=", 1)[0]
+    assert sensor_test_csv(legacy_line)[2][-2:] == ("", "")
+    assert sensor_test_csv(legacy_line + ",l45=321") is None
+    assert sensor_test_csv(legacy_line + ",r45=987") is None
+    assert sensor_test_csv(line.replace("l45=321", "l45=4096")) is None
+    assert sensor_test_csv(line.replace("r45=987", "r45=-1")) is None
+    assert sensor_test_csv(line.replace("l45=321", "l45=bad")) is None
+    assert sensor_test_csv(line.replace("l45=321", "l45=0").replace("r45=987", "r45=4095")) is not None
     assert sensor_test_csv(line+",ms=60") is None
     assert sensor_test_csv(line.replace("mode=2","mode=7")) is None
     arc_line = line.replace("mode=2","mode=3").replace("st=3","st=13")
@@ -47,11 +56,16 @@ def main():
         log.write("MAZE,START,mode=2,size=5,speed_pps=5000")
         p=log.write(line)
         assert p is not None and p.parent.name=="maze_runs"
+        assert log.write(legacy_line) == p
         log.write("CELL:0,0,C,0")
         log.write("MAZE,LC,step=0,edge=3,side=1,cell=0,dx100=100,cum100=100")
         log.write("MAZE,RESULT,reason=DONE,locked=1")
         assert log.write(line) is None
-        assert len(p.read_text().splitlines())==2
+        rows = [row.split(",") for row in p.read_text().splitlines()]
+        assert len(rows) == 3 and all(len(row) == len(MAZE_KEYS) for row in rows)
+        assert rows[0] == list(MAZE_KEYS)
+        assert rows[1][-2:] == ["321", "987"]
+        assert rows[2][-2:] == ["", ""]
         events=p.with_suffix(".events.txt").read_text()
         assert "MAZE,START" in events and "CELL:" in events and "edge=3" in events and "reason=DONE" in events
         log.close()
