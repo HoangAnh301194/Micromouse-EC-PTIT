@@ -64,6 +64,8 @@ def spatial_profile(df, step, max_gap, limit=None):
     x = unique["s_mm"].to_numpy(float)
     if len(x) == 1:
         # A stationary or very short run is still useful for inspection.
+        if limit is not None and x[0] > limit:
+            return unique.iloc[:0], back, 0.0
         return unique, back, 0.0
     gap = float(np.diff(x).max())
     lo, hi = x[0], x[-1]
@@ -130,8 +132,11 @@ def read_run(path, root, args):
         meta["covers_0_to_500"] = bool(clean.s_mm.min() <= 0 and clean.s_mm.max() >= 500)
         meta["coverage_mm"] = max(0., min(500., float(clean.s_mm.max())) - max(0., float(clean.s_mm.min())))
         for frame in (raw, spatial):
-            for k in ["run_id", "reason", "bad_reason", "dir_recorded", "dir_physical", "repeat", "offset_mm"]:
+            for k in ["run_id", "reason", "bad_reason", "dir_recorded", "dir_physical"]:
                 frame[k] = meta[k]
+            if frame is spatial:
+                frame["repeat"] = repeat
+                frame["offset_mm"] = off
         return meta, raw, spatial
     except (ValueError, OSError, pd.errors.ParserError) as exc:
         meta["parse_error"] = str(exc)
@@ -187,6 +192,27 @@ def plot_raw_ema(runs, output):
     plt.close(fig)
 
 
+def plot_individual_runs(runs, out):
+    """Preserve temporal evidence for STOP, YAW and other short runs."""
+    out.mkdir(parents=True, exist_ok=True)
+    for meta, raw, spatial in runs:
+        if raw is None:
+            continue
+        frame = raw.loc[raw.valid_row]
+        fig, axs = plt.subplots(3, 2, figsize=(12, 8), sharex=True)
+        for ax, c in zip(axs.flat, CHANNELS):
+            ax.plot(frame.ms, frame[c], color="#999999", lw=.8, label="RAW")
+            ax.plot(frame.ms, frame[c.lower()], color=COLORS.get(meta["offset_mm"], "#2166ac"), lw=1.2, label="EMA")
+            ax.set(title=c, ylabel="ADC", xlabel="Time (ms)")
+            ax.grid(alpha=.2)
+        axs.flat[0].legend(fontsize=8)
+        fig.suptitle("{} | {} {}".format(meta["run_id"], meta["reason"], meta["bad_reason"]), fontsize=10)
+        fig.tight_layout(rect=(0,0,1,.95))
+        name = meta["run_id"].replace("/", "__").removesuffix(".csv")
+        fig.savefig(out/(name+".png"), dpi=120)
+        plt.close(fig)
+
+
 def self_test():
     def frame(x):
         return pd.DataFrame({"s_mm": x, **{c: np.arange(len(x), dtype=float) for c in SIGNALS}})
@@ -213,6 +239,7 @@ def main():
     parser.add_argument("--limit-mm", type=float, default=None, help="Optional upper plot/resampling limit; raw CSV always retained")
     parser.add_argument("--direction", choices=["all-forward","recorded"], default="all-forward",
                         help="Current Dec 5 data were physically Forward even when labelled Reverse. Use recorded for future mixed-direction data.")
+    parser.add_argument("--per-run", action="store_true", help="Additional RAW/EMA time plots for each readable run")
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
     if args.self_test:
@@ -242,6 +269,8 @@ def main():
     plot_raw_ema(runs, args.out/"raw_vs_ema.png")
     # All time samples remain visible, even when distance never changes.
     plot_runs(runs, "l45", args.out/"L45_time.png", xcol="ms")
+    if args.per_run:
+        plot_individual_runs(runs, args.out/"per_run")
     print(f"CSV discovered: {len(paths)}; readable: {len(raw)}; unreadable: {len(paths)-len(raw)}")
     print(f"Input rows retained: {sum(len(r) for r in raw)}")
     print(f"Resampled rows: {sum(len(p) for p in spatial)}")
