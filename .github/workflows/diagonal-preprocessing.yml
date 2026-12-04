@@ -7,6 +7,8 @@ on:
       - 'tools/diagonal_preprocessing.py'
       - 'tools/diagonal_phase_alignment.py'
       - 'tools/diagonal_lut_builder.py'
+      - 'tools/diagonal_lut_benchmark.py'
+      - 'tools/diagonal_benchmark_report.py'
       - 'logs/spp_runs/calibration/diagonal/**'
       - '.github/workflows/diagonal-preprocessing.yml'
 permissions:
@@ -14,7 +16,7 @@ permissions:
 jobs:
   preprocess:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -67,4 +69,13 @@ jobs:
         with:
           name: diagonal-ir-lut
           path: results/diagonal_calibration/lut/
+          if-no-files-found: error
+      - name: Benchmark self-test
+        run: python -u tools/diagonal_lut_benchmark.py --self-test
+      - name: Held-out benchmark and analysis
+        run: python -u tools/diagonal_lut_benchmark.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: diagonal-ir-benchmark
+          path: results/diagonal_calibration/benchmark/
           if-no-files-found: error
