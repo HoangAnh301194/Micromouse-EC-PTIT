@@ -765,6 +765,7 @@ class Dashboard:
         self.tune_paths=[]
         self.tune_manifest=None
         self.tune_started=False
+        self.tune_fault=None
         self.tune_status=tk.StringVar(value="Auto tuning inactive; defaults 3.5 / 2.5 / 7 mm.")
         self.arc_status=tk.StringVar(value="Arc Diagnostic: OFF (firmware acknowledgement pending)")
         cfg = ttk.Frame(self.maze_tab)
@@ -878,7 +879,7 @@ class Dashboard:
     def _tune_save(self,report=None):
         if self.tune_manifest is None:return
         data=dict(paths=[str(p) for p in self.tune_paths],target=self.tune_target,
-                  report=report)
+                  report=report,fault=self.tune_fault)
         self.tune_manifest.parent.mkdir(parents=True,exist_ok=True)
         tmp=self.tune_manifest.with_suffix(".tmp")
         tmp.write_text(json.dumps(data,indent=2),encoding="utf-8")
@@ -893,6 +894,7 @@ class Dashboard:
         self.tune_paths=[]
         self.tune_manifest=self.dual_log.root/("arc_tuning_"+datetime.now().strftime("%Y%m%d_%H%M%S_%f")+".json")
         self.tune_started=False
+        self.tune_fault=None
         self.tune_target=None
         self._tune_next()
 
@@ -900,6 +902,8 @@ class Dashboard:
         if not self._tune_idle():return
         if self.tune_manifest is None or self.arc_level_ack!=3:
             self.tune_status.set("New session requires Level 3.");return
+        if self.tune_fault:
+            self.tune_status.set("PAUSED: "+self.tune_fault+". Restore defaults and review.");return
         if self.tune_started:
             self.tune_status.set("Previous START has not produced a run record. Restore defaults and review.");return
         try:
@@ -930,7 +934,7 @@ class Dashboard:
     def _tune_restore(self):
         if not self._tune_idle():return
         if self.reader._enqueue(tune_frame(TUNE_BASE)):
-            self.tune_target=None;self.tune_ack=None;self.tune_started=False
+            self.tune_target=None;self.tune_ack=None;self.tune_started=False;self.tune_fault=None
             self.tune_manifest=None
             self.tune_status.set("Restoring defaults; wait for firmware ACK.")
 
@@ -982,7 +986,7 @@ class Dashboard:
 
     def _maze_start(self):
         if self.maze_armed==3 and self.tune_manifest is not None:
-            if self.tune_started or self.tune_target is None or self.tune_ack!=self.tune_target or self.arc_level_ack!=3:
+            if self.tune_fault or self.tune_started or self.tune_target is None or self.tune_ack!=self.tune_target or self.arc_level_ack!=3:
                 self.maze_note.set("Auto tuning: use Next / Apply and wait for matching ACK.");return
         if self.maze_armed==3 and self.tune_manifest is None and self.tune_ack!=TUNE_BASE:
             self.maze_note.set("Restore defaults and wait for geometry ACK before ordinary Mode 3 START.");return
@@ -1856,9 +1860,14 @@ class Dashboard:
                 base=self.dual_log.paths.get("MAZE")
                 if base is not None:
                     self.tune_paths.append(base)
+                    try:
+                        if tune_params(kv_fields(line))!=self.tune_target:
+                            self.tune_fault="Firmware run parameters differ from planned trial"
+                    except (ValueError,KeyError):self.tune_fault="Invalid run geometry metadata"
                     self.tune_started=False;self.tune_target=None
                     try:self._tune_save()
-                    except OSError:self.tune_status.set("Manifest save failed; restore defaults and review.")
+                    except OSError:
+                        self.tune_fault="Manifest save failed";self.tune_status.set("Manifest save failed; restore defaults and review.")
         elif line.startswith("MAZE,ARC_DIAG,"):
             try:
                 fields=kv_fields(line);level=int(fields["level"])
