@@ -78,3 +78,11 @@ DB_Output DB_Step(DB_State *s,unsigned method,uint32_t scan,const uint16_t adc[6
     o.bias=s->bias;o.front_bias=front;o.side_bias=side;
     return o;
 }
+
+float DB_PostCorrection(unsigned calibrated,unsigned unique_isolated,
+                        float error,float cumulative,float cross,float heading_error){
+    if(!calibrated || !unique_isolated || !isfinite(error)||!isfinite(cumulative)||
+       !isfinite(cross)||!isfinite(heading_error)||fabsf(error)>8 || fabsf(cross)>5 ||
+       fabsf(heading_error)>5 || fabsf(cumulative)>6) return 0;
+    return clip(clip(0.5f*error,-2,2),-6-cumulative,6-cumulative);
+}
