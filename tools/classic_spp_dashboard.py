@@ -694,8 +694,10 @@ class Dashboard:
         self.cal_hub_status=tk.StringVar(value="Select calibration item")
         self.cal_hub_progress=tk.StringVar(value="IR / MPU / DW+FA / LC")
         self._cal_center_summary=""
+        self.dgc_rows=[]
+        self.dgc_dirty=False
         ttk.Combobox(self.cal_hub_panel,textvariable=self.cal_hub_choice,state="readonly",
-                     values=("IR WALL/OPEN","MPU Bias","Center (DW+FA)","Post Sweep","Wall Lost Sweep","Wall Enter Sweep","Save LC","Cal Status"),width=20).grid(row=0,column=0,columnspan=2,sticky="ew")
+                     values=("IR WALL/OPEN","MPU Bias","Center (DW+FA)","Post Sweep","Wall Lost Sweep","Wall Enter Sweep","Save LC","Cal Status","Diag F -10","Diag F -5","Diag F 0","Diag F +5","Diag F +10","Diag R -10","Diag R -5","Diag R 0","Diag R +5","Diag R +10"),width=20).grid(row=0,column=0,columnspan=2,sticky="ew")
         ttk.Button(self.cal_hub_panel,text="Select",command=lambda:self.quick_select_mode("CAL_"+self._CAL_UI_TARGET.get(self.cal_hub_choice.get(),self.cal_hub_choice.get()))).grid(row=0,column=2)
         ttk.Button(self.cal_hub_panel,text="Start / Save",command=lambda:self.reader.send_menu(b"G") if self.menu_ready else None).grid(row=1,column=0)
         ttk.Button(self.cal_hub_panel,text="Stop",command=lambda:self.reader.send_menu(b"P") if self.menu_ready else None).grid(row=1,column=1)
@@ -704,6 +706,9 @@ class Dashboard:
         self.cal_hub_open_btn.grid(row=2,column=0,columnspan=3,sticky="ew",pady=(3,2))
         ttk.Label(self.cal_hub_panel,textvariable=self.cal_hub_progress,wraplength=350).grid(row=3,column=0,columnspan=3,sticky="w")
         ttk.Label(self.cal_hub_panel,textvariable=self.cal_hub_status,wraplength=350).grid(row=4,column=0,columnspan=3,sticky="w")
+        self.dgc_canvas=tk.Canvas(self.cal_hub_panel,width=350,height=200,bg="#101923",highlightthickness=0)
+        self.dgc_canvas.grid(row=5,column=0,columnspan=3,sticky="ew")
+        self.dgc_canvas.grid_remove()
         self._sync_sensor_panels()
 
     def _data_header(self, stream=None):
@@ -1189,7 +1194,7 @@ class Dashboard:
     _CAL_UI_TARGET = {"Center (DW+FA)": "Front Center"}
     _CAL_UI_LABEL = {"Side Center": "Center (DW+FA)", "Front Center": "Center (DW+FA)"}
     _MENU_OPTIONS = {
-        "Calibration": ("IR WALL/OPEN","MPU Bias","Side Center","Front Center","Post Sweep","Wall Lost Sweep","Wall Enter Sweep","Save LC","Cal Status","Back"),
+        "Calibration": ("IR WALL/OPEN","MPU Bias","Side Center","Front Center","Post Sweep","Wall Lost Sweep","Wall Enter Sweep","Save LC","Cal Status","Diag F -10","Diag F -5","Diag F 0","Diag F +5","Diag F +10","Diag R -10","Diag R -5","Diag R 0","Diag R +5","Diag R +10","Back"),
         "Main": ("Calibration", "Run Slow", "Run Faster", "A* Run", "Speedrun", "Reset Map", "System Test"),
         "System Test": ("IR Test", "Encoder Test", "MPU Test", "All Sensors Test", "Motion Turn", "Back"),
         "IR Test": ("IR Log", "Double Wall", "Front Align", "Back"),
@@ -1208,7 +1213,7 @@ class Dashboard:
         "SPEEDRUN": [("Main","Speedrun")],
         "RESET_MAP": [("Main","Reset Map")],
         "CAL": [("Main", "Calibration")],
-        **{"CAL_"+n:[("Main","Calibration"),("Calibration",n)] for n in ("IR WALL/OPEN","MPU Bias","Side Center","Front Center","Post Sweep","Wall Lost Sweep","Wall Enter Sweep","Save LC","Cal Status")},
+        **{"CAL_"+n:[("Main","Calibration"),("Calibration",n)] for n in ("IR WALL/OPEN","MPU Bias","Side Center","Front Center","Post Sweep","Wall Lost Sweep","Wall Enter Sweep","Save LC","Cal Status","Diag F -10","Diag F -5","Diag F 0","Diag F +5","Diag F +10","Diag R -10","Diag R -5","Diag R 0","Diag R +5","Diag R +10")},
         "IR_LOG": [("Main", "System Test"), ("System Test", "IR Test"), ("IR Test", "IR Log")],
         "DW": [("Main", "System Test"), ("System Test", "IR Test"), ("IR Test", "Double Wall")],
         "FA": [("Main", "System Test"), ("System Test", "IR Test"), ("IR Test", "Front Align")],
@@ -1572,7 +1577,49 @@ class Dashboard:
         widget.see("end")
         widget.configure(state="disabled")
 
+    def _draw_dgc(self):
+        c=self.dgc_canvas
+        c.delete("all")
+        width=max(c.winfo_width(),350)
+        x0,y0,x1,y1=34,16,width-10,158
+        c.create_line(x0,y0,x0,y1,x1,y1,fill="#8293a3")
+        for value in (0,1024,2048,3072,4095):
+            y=y1-value*(y1-y0)/4095
+            c.create_line(x0,y,x1,y,fill="#33414f")
+            c.create_text(x0-3,y,text=str(value),fill="#aab5bf",anchor="e",font=("TkDefaultFont",8))
+        for dist in (0,191,382,573,764):
+            x=x0+dist*(x1-x0)/764
+            c.create_text(x,y1+10,text=str(dist),fill="#aab5bf",font=("TkDefaultFont",8))
+        colors=("#56c288","#e36b6b","#62b8ff","#f0a354","#bd93f9","#e6d970")
+        for j,(name,color) in enumerate(zip(("l0","r0","l45","r45","l90","r90"),colors)):
+            c.create_text(x0+j*(x1-x0)/6,y1+31,text=name.upper(),fill=color,anchor="w")
+            coords=[]
+            for row in self.dgc_rows:
+                coords.extend((x0+max(0,min(764,row[0]))*(x1-x0)/764,y1-row[j+1]*(y1-y0)/4095))
+            if len(coords)>=4:c.create_line(*coords,fill=color,width=1.5)
+        self.dgc_dirty=False
+
     def handle_line(self, line: str):
+        if line.startswith("DGC,START,"):
+            self.dgc_rows=[]
+            self.dgc_canvas.grid()
+            self.dgc_dirty=True
+            self.cal_hub_status.set(line)
+        elif line.startswith("DGC_CSV,"):
+            rec=sensor_test_csv(line)
+            if rec:
+                d=dict(zip(rec[1],map(int,rec[2])))
+                self.dgc_rows.append((d["s100"]/100.0,*(d[k] for k in ("l0","r0","l45","r45","l90","r90"))))
+                self.dgc_dirty=True
+        elif line.startswith("DGC,"):
+            self.cal_hub_status.set(line)
+            if line.startswith("DGC,PROGRESS,"):
+                f=kv_fields(line)
+                try:
+                    self.cal_hub_progress.set("Diagonal: %.1f / 764 mm | samples=%s drops=%s" % (int(f.get("s100","0"))/100.0,f.get("samples","?"),f.get("drops","?")))
+                except ValueError:
+                    pass
+
         if line.startswith("Menu snapshot: "):
             p=[part.strip() for part in line[len("Menu snapshot: "):].split("|")]
             kv=dict(x.split("=",1) for x in p[1:] if "=" in x)
@@ -2408,6 +2455,7 @@ class Dashboard:
 
     def redraw(self):
         now = time.monotonic()
+        if self.dgc_dirty and self.dgc_canvas.winfo_ismapped():self._draw_dgc()
         if self.maze_dirty:
             self.draw_maze()
             self.maze_dirty = False
