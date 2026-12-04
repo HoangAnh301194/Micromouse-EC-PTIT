@@ -152,6 +152,9 @@ static volatile uint8_t diag_chain_align_pending;
 static uint8_t diag_lat_valid;
 static float diag_lat,diag_ref_l,diag_ref_r,diag_steer;
 static uint32_t diag_lat_us;
+static volatile uint8_t diag_perf_on;
+static uint32_t diag_perf_n,diag_perf_prev,diag_perf_sum,diag_perf_max,diag_perf_gaps,diag_perf_late;
+static BT_Profile_t diag_bt_start;
 #define AD_SUM_CAP 8U
 typedef struct {
     uint32_t id,start_us,end_us,gap_us;
@@ -1141,7 +1144,7 @@ static uint8_t diag_windows_active(void){
     for(unsigned i=0;i<AD_WINDOWS;i++)if(diag_trace.windows[i].active)return 1U;
     return 0U;
 }
-void MazeRun_Tick(void){
+static void diag_observer_tick(void){
     if(!diag_capture){maze_control_tick();if(phase==FAILED)diag_sum_fault();return;}
     uint8_t before=phase,was_path=diag_path_arc(before);
     uint8_t was_arc=(uint8_t)(before==ARC || was_path);
@@ -1216,6 +1219,15 @@ void MazeRun_Tick(void){
         if(fault)AD_FreezeDebug(&diag_trace,2U);
     }
     if(diag_end_requested && !diag_windows_active())diag_capture=0U;
+}
+void MazeRun_Tick(void){
+    if(!diag_perf_on){diag_observer_tick();return;}
+    uint32_t t=micros();
+    if(diag_perf_n){uint32_t dt=t-diag_perf_prev;if(dt>1500U)diag_perf_gaps++;if(dt>1050U || dt<950U)diag_perf_late++;}
+    diag_perf_prev=t;
+    diag_observer_tick();
+    uint32_t cost=micros()-t;diag_perf_n++;diag_perf_sum+=cost;
+    if(cost>diag_perf_max)diag_perf_max=cost;
 }
 static void diag_report(void){
     BT_Printf("MAZE,ARC_DIAG,level=%u,pending=%u,run=%lu\r\n",
@@ -1642,6 +1654,8 @@ static void countdown(uint32_t now){
     if(!center_l || !center_r){fail("NEED_CENTERED_START");return;}
     north_yaw=a;Board_StatusLed(1U);started=now;last_log=now;
     diag_origin_us=micros();diag_capture=(uint8_t)(diag_level>=2U);
+    diag_perf_n=diag_perf_prev=diag_perf_sum=diag_perf_max=diag_perf_gaps=diag_perf_late=0U;
+    BT_GetProfile(&diag_bt_start);BT_ResetTxQueuePeak();diag_perf_on=1U;
     BT_Printf("MAZE,START,mode=%u,size=%u,end_mode=%u,speed_pps=%u,pwm_max=%u,pwm_reserve=%u,pivot_pwm_max=%u,gx1=%u,gy1=%u,gx2=%u,gy2=%u,lr=%u,rr=%u,fast_pps=%u,arc_safe_pps=%u,arc_speed10=%u\r\n",
        mode,grid.size,grid.end_mode,dw_cfg.speed_pps,(unsigned)wheel_cfg.max_pwm,(unsigned)SLOW_STEER_RESERVE_PWM,(unsigned)SLOW_PIVOT_PWM,grid.gx1,grid.gy1,grid.gx2,grid.gy2,center_l,center_r,fast_pps,(unsigned)MAZE_ARC_WHEEL_SAFE_PPS,(unsigned)lroundf(MAZE_ARC_SPEED_MM_S*10.0f));
     BT_Printf("MAZE,ARC_DIAG_RUN,run=%lu,level=%u,north_yaw_cd=%ld\r\n",(unsigned long)diag_run_id,diag_level,(long)lroundf(north_yaw*100.0f));
@@ -1884,6 +1898,17 @@ void MazeRun_Service(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t resources,u
                 if(phase==COMPLETE && save_map(resources)!=FLASH_OK)why="FLASH_SAVE";
             }
             if(phase==FAILED)why=failure;
+        }
+        if(diag_perf_on){
+            uint32_t lock=irq_lock();diag_perf_on=0U;irq_unlock(lock);
+            BT_Profile_t b;BT_GetProfile(&b);
+            char pline[448];
+            int pn=snprintf(pline,sizeof pline,"MAZE,ARC_PERF,level=%u,ticks=%lu,maze_tick_sum_us=%lu,maze_tick_max_us=%lu,interval_gt1500=%lu,interval_outside_50us=%lu,tx_peak=%u,tx_drop=%lu,rx_ore=%lu,rx_overflow=%lu,tx_bytes=%lu\r\n",
+                diag_level,(unsigned long)diag_perf_n,(unsigned long)diag_perf_sum,(unsigned long)diag_perf_max,
+                (unsigned long)diag_perf_gaps,(unsigned long)diag_perf_late,b.tx_queue_peak,
+                (unsigned long)(b.tx_drop-diag_bt_start.tx_drop),(unsigned long)(b.rx_ore-diag_bt_start.rx_ore),
+                (unsigned long)(b.rx_overflow-diag_bt_start.rx_overflow),(unsigned long)(b.tx_uart_dr_bytes-diag_bt_start.tx_uart_dr_bytes));
+            if(pn>0 && pn<(int)sizeof pline)(void)BT_TrySendData((const uint8_t *)pline,(uint16_t)pn);
         }
         BT_Printf("MAZE,RESULT,reason=%s,mode=%u,ms=%lu,steps=%u,x=%u,y=%u,dir=%u,solved=%u,locked=%u,drops=%lu,ev_drops=%lu,arc_sum_drops=%lu\r\n",
             why,mode,(unsigned long)(now-started),steps,px,py,dir,grid.solved_flag,(unsigned)Motor_OutputsLocked(),(unsigned long)log_drops,(unsigned long)ev_drops,(unsigned long)diag_sum_drops);
