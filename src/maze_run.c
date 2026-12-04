@@ -1,5 +1,8 @@
 #if defined(MODE_MENU_ONLY)
 #include "maze_run.h"
+#ifdef DIAG_FUSION_SHADOW
+#include "diagonal_fusion_core.h"
+#endif
 #include "maze_core.h"
 #include "maze_path.h"
 #include "drive_base.h"
@@ -193,6 +196,7 @@ static volatile uint8_t path_leg;
 static uint8_t path_reported,path_front_near;
 static uint32_t path_scan;
 static float path_x,path_y,path_prev_heading,path_distance,path_ref_speed;
+static float path_last_ir_bias,path_last_correction;
 static int32_t path_prev_sum;
 static volatile uint8_t lc_pending;
 static LC_StepResult lc_event;
@@ -424,7 +428,7 @@ static uint8_t plan_astar(void){
     return 1U;
 }
 static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t resources,uint32_t now,uint8_t other_busy,const char *trigger){
-    uint8_t sm=selected_mode(m);float a,g;IR_WallSnapshot s;
+    uint8_t sm=selected_mode(m);IR_WallSnapshot s;
     if(!sm || phase!=IDLE || other_busy || !Motor_OutputsLocked() || Board_ButtonPressed() || Board_GetClockFault() || !Control_IsRunning()){reject("NOT_IDLE");return;}
     if(diag_export_pending){reject("ARC_EXPORT_PENDING");return;}
     if(sm==6U){
@@ -435,7 +439,28 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
         values();queue_map("RESET");return;
     }
     if(sm!=2U && sm!=3U && sm!=4U && sm!=5U){reject("MODE_NOT_IMPLEMENTED");return;}
-    if(resources!=RES_ALL || !fresh_imu(mpu,&a,&g) || fabsf(g)>3.0f || !stopped()){reject("MPU_OR_NOT_STILL");return;}
+    /* Evaluate the same pre-start guard, but retain the exact measurements
+       responsible for a rejection. Never relax stationarity or freshness. */
+    MPU6050_Snapshot_t pre={0};
+    uint8_t snap_ok=mpu && MPU6050_GetSnapshot(mpu,&pre);
+    uint32_t age=snap_ok?(uint32_t)(micros()-pre.completed_us):0xFFFFFFFFU;
+    uint8_t cal=mpu?mpu->calibrated:0U,calibrating=mpu?mpu->calibrating:0U;
+    float vl=Encoder_GetLeftSpeedPPS(),vr=Encoder_GetRightSpeedPPS();
+    uint8_t flags=0U;
+    if(resources!=RES_ALL)flags|=1U;
+    if(!cal || calibrating)flags|=2U;
+    if(!snap_ok || !pre.valid || age>DRIVE_IMU_MAX_AGE_US ||
+       !isfinite(pre.yaw_deg) || !isfinite(pre.gyro_z_dps))flags|=4U;
+    if(snap_ok && isfinite(pre.gyro_z_dps) && fabsf(pre.gyro_z_dps)>3.0f)flags|=8U;
+    if(!(fabsf(vl)<150.0f && fabsf(vr)<150.0f))flags|=16U;
+    if(flags){
+        BT_Printf("MAZE,START_CHECK,mode=%u,flags=%u,mask=%u,required=%u,cal=%u,calibrating=%u,snap=%u,valid=%u,age_us=%lu,seq=%lu,gz_cd=%ld,sp_l=%ld,sp_r=%ld\r\n",
+            sm,flags,resources,RES_ALL,cal,calibrating,snap_ok,pre.valid,
+            (unsigned long)age,(unsigned long)pre.sequence,
+            (long)(isfinite(pre.gyro_z_dps)?lroundf(pre.gyro_z_dps*100.0f):0),
+            (long)(isfinite(vl)?lroundf(vl):0),(long)(isfinite(vr)?lroundf(vr):0));
+        reject("MPU_OR_NOT_STILL");return;
+    }
     if(Control_GetWallIRSnapshot(&s)!=IR_WALL_VALID){reject("IR_NOT_READY");return;}
     const char *why=load_cal();if(why){reject(why);return;}
     if((sm==3U && !plan_fast()) || (sm==4U && !plan_astar()) || (sm==5U && !plan_fast_route(1U))){reject("NO_VERIFIED_ROUTE");return;}
@@ -698,7 +723,7 @@ static void path_odometry(void){
 }
 static void path_next_leg(void){
     path_leg++;
-    path_distance=0.0f;
+    path_distance=0.0f;path_last_ir_bias=path_last_correction=0.0f;
     const MazePathLeg *leg=&path.legs[path_leg];
     target_counts=(int32_t)lroundf(leg->length_mm*TURN_ARC_COUNTS_PER_MM);
     if(leg->kind==MAZE_PATH_STRAIGHT)return;
@@ -785,6 +810,7 @@ static void step_smooth_path(void){
             else if(rs>ls+40.0f)ir_bias=clampf((rs-ls)*0.028f,0.0f,7.0f);
         }
         float correction=clampf(cross*cross_gain,-5.0f,5.0f);
+        path_last_ir_bias=ir_bias;path_last_correction=correction;
         float steer=DriveHeading_Steer(north_yaw-heading+correction+ir_bias,yaw,gz,45.0f,5.0f,0.4f*base);
         DriveBase_DesaturateDiff(base,steer,TURN_ARC_WHEEL_MAX_PPS,1200.0f,&left,&right);
     }
@@ -1566,7 +1592,7 @@ static uint8_t try_smooth_path(void){
     if(!MazePath_ClearPose(&grid,path_x,path_y,path_prev_heading,2.0f)){
         fail("PATH_START_CLEARANCE");return 1U;
     }
-    path_prev_sum=0;path_distance=path_ref_speed=0.0f;
+    path_prev_sum=0;path_distance=path_ref_speed=0.0f;path_last_ir_bias=path_last_correction=0.0f;
     path_front_near=0U;path_scan=0U;
     if(begin_motion(PREMOVE,SMOOTH_PATH,dir,millis())){
         BT_Printf("MAZE,PATH,legs=%u,cells=%u,x=%u,y=%u,dir=%u\r\n",
@@ -1600,6 +1626,122 @@ static void finish_path(uint32_t now){
     BT_Printf("MAZE,PATH_DONE,x=%u,y=%u,dir=%u,steps=%u\r\n",px,py,dir,steps);
     BT_Printf("MAZE,POSE,x=%u,y=%u,dir=%u\r\n",px,py,dir);
 }
+#ifdef DIAG_FUSION_SHADOW
+/* Foreground only, no changes to path odometry, safety checks or motor refs.
+ * Shadow output is experimental; not map-anchored or a control input. */
+static DiagFusion shadow;
+static uint8_t shadow_active,shadow_leg,shadow_disabled;
+static uint32_t shadow_start,shadow_ms,shadow_scan,shadow_log,shadow_max_us,shadow_drops,shadow_job_us;
+static float shadow_measure_s;
+static uint32_t shadow_profile_log,shadow_cpu_us,shadow_job_max_us,shadow_jobs,shadow_valid_jobs,shadow_ready_jobs,shadow_stage_us[6],shadow_irq_max;
+static uint8_t shadow_peak_stage;
+static void shadow_service(uint32_t now){
+    now=millis();
+    uint32_t p=irq_lock();
+    uint8_t active=(mode==5U && phase==SMOOTH_PATH && path_leg<path.count &&
+        path.legs[path_leg].kind==MAZE_PATH_STRAIGHT && (path.legs[path_leg].heading&1U));
+    uint8_t leg=path_leg;
+    float s=path_distance;
+    float h=active?DriveHeading_WrapDeg(yaw-(north_yaw-path.legs[leg].heading*45.0f)):0.0f;
+    uint32_t start=started;
+    irq_unlock(p);
+    if(!active){shadow_active=0;return;}
+    /* MPU is serviced in the main loop. Never start optional work on an
+       aging snapshot; the motor controller's original stale guard is unchanged. */
+    MPU6050_Snapshot_t snap;
+    if(!run_mpu || !MPU6050_GetSnapshot(run_mpu,&snap) || !snap.valid ||
+       (uint32_t)(micros()-snap.completed_us)>1500U)return;
+    if(!shadow_active || leg!=shadow_leg || start!=shadow_start){
+        DiagFusion_Reset(&shadow,0.0f);
+        shadow_active=1;shadow_leg=leg;shadow_start=start;shadow_disabled=0;
+        shadow_ms=now;shadow_scan=0;shadow_log=now-50U;shadow_max_us=0;shadow_drops=0;
+        shadow_measure_s=s-2.0f;
+        shadow_profile_log=now;shadow_cpu_us=shadow_job_max_us=shadow_jobs=shadow_valid_jobs=shadow_ready_jobs=shadow_irq_max=0;shadow_peak_stage=0;
+        memset(shadow_stage_us,0,sizeof shadow_stage_us);
+        DiagFusion_Predict(&shadow,s,h,0);
+    }
+    if(!shadow_disabled && now-shadow_ms>=2U){
+        uint32_t dt=now-shadow_ms;shadow_ms=now;
+        DiagFusion_Predict(&shadow,s,h,dt*0.001f);
+    }
+    if(!shadow_disabled && shadow.job_stage &&
+       ((uint32_t)(micros()-shadow_job_us)>12000U || s-shadow_measure_s>8.0f)){
+        shadow_disabled=3;shadow.out.ir_valid=0;shadow.out.gain=0;
+        shadow_log=now-50U;
+    }
+    if(now-shadow_log>=50U){
+        shadow_log=now;
+        const DiagFusionOutput *o=&shadow.out;
+        char line[256];
+        int n=snprintf(line,sizeof line,
+            "MAZE,DIAG_SHADOW,ms=%lu,leg=%u,s100=%ld,phi100=%ld,ir100=%ld,ey100=%ld,p100=%ld,k1000=%ld,ready=%u,valid=%u,init=%u,age100=%ld,max_us=%lu,disabled=%u,drops=%lu\r\n",
+            (unsigned long)(now-start),leg,(long)lroundf(s*100),(long)lroundf(o->phase_mm*100),
+            (long)lroundf(o->ir_mm*100),(long)lroundf(o->estimate_mm*100),
+            (long)lroundf(o->variance_mm2*100),(long)lroundf(o->gain*1000),
+            (unsigned)(o->phase_ready&&!shadow_disabled),(unsigned)(o->ir_valid&&!shadow_disabled),
+            (unsigned)o->initialized,(long)lroundf(o->age_mm*100),
+            (unsigned long)shadow_max_us,(unsigned)shadow_disabled,(unsigned long)shadow_drops);
+        if(n<=0 || n>=(int)sizeof line || !BT_TrySendData((const uint8_t*)line,(uint16_t)n))shadow_drops++;
+        return; /* Never format telemetry and search in the same pass. */
+    }
+    if((!shadow_disabled && now-shadow_profile_log>=250U) || (shadow_disabled && shadow_profile_log!=0U)){
+        shadow_profile_log=shadow_disabled?0U:now;
+        char profile[320];
+#if defined(__ARM_FP) && (__ARM_FP & 4)
+        const unsigned fp=1;
+#else
+        const unsigned fp=0;
+#endif
+        int n=snprintf(profile,sizeof profile,"MAZE,DIAG_PROFILE,ms=%lu,leg=%u,s100=%ld,cpu_us=%lu,irq_us=%lu,wall_us=%lu,stage=%u,p1=%lu,p2=%lu,p3=%lu,p4=%lu,p5=%lu,job_us=%lu,jobs=%lu,ready_jobs=%lu,valid_jobs=%lu,fp=%u,cpacr=%lu\r\n",
+            (unsigned long)(now-start),leg,(long)lroundf(s*100),(unsigned long)shadow_cpu_us,(unsigned long)shadow_irq_max,(unsigned long)shadow_max_us,shadow_peak_stage,
+            (unsigned long)shadow_stage_us[1],(unsigned long)shadow_stage_us[2],(unsigned long)shadow_stage_us[3],(unsigned long)shadow_stage_us[4],(unsigned long)shadow_stage_us[5],
+            (unsigned long)shadow_job_max_us,(unsigned long)shadow_jobs,(unsigned long)shadow_ready_jobs,(unsigned long)shadow_valid_jobs,fp,(unsigned long)((SCB->CPACR>>20)&15U));
+        if(n<=0 || n>=(int)sizeof profile || !BT_TrySendData((const uint8_t*)profile,(uint16_t)n))shadow_drops++;
+        return;
+    }
+    if(shadow_disabled)return;
+    if(shadow.job_stage){
+        uint8_t stage=shadow.job_stage;
+        uint32_t guard=irq_lock();
+        uint32_t irq0=Control_ShadowIrqUs(),t=micros();
+        irq_unlock(guard);
+        uint8_t finished=DiagFusion_Work(&shadow,&DiagLut_Fomex);
+        guard=irq_lock();
+        uint32_t us=micros()-t,irq=Control_ShadowIrqUs()-irq0;
+        irq_unlock(guard);
+        uint32_t cpu=us>irq?us-irq:0U;
+        if(us>shadow_max_us){shadow_max_us=us;shadow_peak_stage=stage;}
+        if(cpu>shadow_cpu_us)shadow_cpu_us=cpu;
+        if(irq>shadow_irq_max)shadow_irq_max=irq;
+        if(stage<=5U && cpu>shadow_stage_us[stage])shadow_stage_us[stage]=cpu;
+        if(finished){uint32_t job=micros()-shadow_job_us;if(job>shadow_job_max_us)shadow_job_max_us=job;shadow_jobs++;shadow_ready_jobs+=shadow.out.phase_ready;shadow_valid_jobs+=shadow.out.ir_valid;}
+        /* Keep the 500us non-TIM11 budget. Also bound wall time and MPU age. */
+        uint8_t budget_fault=(cpu>500U || us>1000U)?1U:
+            ((uint32_t)(micros()-snap.completed_us)>2500U?4U:0U);
+        if(budget_fault){
+            shadow_disabled=budget_fault;shadow.out.ir_valid=0;shadow.out.gain=0;
+            shadow_log=now-50U;
+        }
+        return; /* Yield to MPU6050_Update before the next search slice. */
+    }
+    IR_WallSnapshot v;
+    if(s-shadow_measure_s>=2.0f && Control_GetWallIRSnapshot(&v)==IR_WALL_VALID &&
+       v.scan_count!=shadow_scan){
+        if(s-shadow_measure_s>8.0f){
+            shadow_disabled=2;shadow_log=now-50U;return;
+        }
+        uint16_t a[4]={v.ema10_adc[IR_WALL_L0],v.ema10_adc[IR_WALL_R0],
+                       v.ema10_adc[IR_WALL_L45],v.ema10_adc[IR_WALL_R45]};
+        /* Align the prediction with the captured IR position. */
+        DiagFusion_Predict(&shadow,s,h,(now-shadow_ms)*0.001f);
+        shadow_ms=now;
+        shadow_measure_s=s;shadow_scan=v.scan_count;
+        shadow_job_us=micros();
+        (void)DiagFusion_Begin(&shadow,s,a);
+    }
+}
+#endif
+
 static void telemetry(uint32_t now){
     if(now-last_log<50U)return;
     last_log=now;
@@ -1753,6 +1895,9 @@ void MazeRun_Service(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t resources,u
     uint8_t st=phase;
     if(st==COUNTDOWN){map_service(now);countdown(now);return;}
     if(st!=FAILED && st!=COMPLETE)telemetry(now);
+#ifdef DIAG_FUSION_SHADOW
+    shadow_service(now);
+#endif
     if(st==SMOOTH_PATH || st==PATH_ARRIVED){
         report_path();
         if(st==PATH_ARRIVED)finish_path(now);
@@ -1898,6 +2043,16 @@ void MazeRun_Service(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t resources,u
                 if(phase==COMPLETE && save_map(resources)!=FLASH_OK)why="FLASH_SAVE";
             }
             if(phase==FAILED)why=failure;
+        }
+        if(mode==5U && failure && strncmp(failure,"PATH_",5)==0 && path_leg<path.count){
+            const MazePathLeg *leg=&path.legs[path_leg];
+            float hd=leg->heading*45.0f,fx=sinf(hd*PATH_RAD),fy=cosf(hd*PATH_RAD);
+            float ex=leg->x-path_x,ey=leg->y-path_y;
+            BT_Printf("MAZE,PATH_FAULT,reason=%s,leg=%u,kind=%u,heading45=%u,x100=%ld,y100=%ld,cross100=%ld,heading_err100=%ld,rem100=%ld,ir_bias100=%ld,correction100=%ld,s100=%ld,gz100=%ld\r\n",
+                failure,path_leg,leg->kind,leg->heading,(long)lroundf(path_x*100),(long)lroundf(path_y*100),
+                (long)lroundf((ey*fx-ex*fy)*100),(long)lroundf(DriveHeading_WrapDeg(path_prev_heading-hd)*100),
+                (long)lroundf((ex*fx+ey*fy)*100),(long)lroundf(path_last_ir_bias*100),(long)lroundf(path_last_correction*100),
+                (long)lroundf(path_distance*100),(long)lroundf(gz*100));
         }
         if(diag_perf_on){
             uint32_t lock=irq_lock();diag_perf_on=0U;irq_unlock(lock);

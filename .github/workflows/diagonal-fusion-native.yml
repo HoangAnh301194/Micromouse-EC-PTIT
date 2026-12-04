@@ -1,0 +1,61 @@
+name: Diagonal fusion native and shadow firmware
+on:
+  workflow_dispatch:
+  push:
+    branches: [giomuadongbac, arc-debug]
+    paths:
+      - 'src/diagonal_*.c'
+      - 'include/diagonal_fusion_core.h'
+      - 'src/maze_run.c'
+      - 'src/main.c'
+      - 'src/control.c'
+      - 'include/control.h'
+      - 'tests/regression/platformio_profile_cleanup_test.py'
+      - 'platformio.ini'
+      - 'tools/diagonal_native_replay.py'
+      - 'tools/diagonal_lut_export.py'
+      - '.github/workflows/diagonal-fusion-native.yml'
+permissions:
+  contents: read
+jobs:
+  native-replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install numpy pandas matplotlib
+      - run: python tests/regression/platformio_profile_cleanup_test.py
+      - run: python -u tools/diagonal_lut_export.py --check
+      - run: python -u tools/diagonal_native_replay.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: diagonal-native-replay
+          path: results/diagonal_calibration/native_fusion/
+          if-no-files-found: warn
+  firmware:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install platformio
+      - run: pio run -e mode_menu_96m
+      - run: pio run -e mode_menu_96m_diag_shadow
+      - name: Verify actual hardware floating point instructions
+        run: |
+          objdump=$(find "$HOME/.platformio/packages" -name arm-none-eabi-objdump -type f | head -n1)
+          test -n "$objdump"
+          # Inspect the entire observer object to include compiler clones/inlining.
+          "$objdump" -d .pio/build/mode_menu_96m_diag_shadow/src/diagonal_fusion_core.o > /tmp/diag-fpu.asm
+          grep -m 10 -E 'v(add|sub|mul|div|mla|mls|cmp|sqrt|fma)\.f32' /tmp/diag-fpu.asm
+          "$objdump" -t .pio/build/mode_menu_96m_diag_shadow/firmware.elf | grep DiagFusion_Work || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shadow-firmware
+          path: .pio/build/mode_menu_96m_diag_shadow/firmware.elf

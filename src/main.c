@@ -26,5 +26,24 @@ int main(void) { return ClassicSppRateDiag_Main(); }
 int main(void) { return FlashMapDiag_Main(); }
 #else
 int Main_Runtime(void);
+#if defined(DIAG_FUSION_SHADOW)
+#include "stm32f4xx.h"
+#if !defined(__ARM_FP) || !(__ARM_FP & 4)
+#error "Diagonal shadow requires Cortex-M4F single precision hardware FP"
+#endif
+/* CMSIS SystemInit normally enables CP10/11. Explicitly ensure access
+ * before application code, including any floating-point ISR, can run.
+ * Preserve the reset/default automatic FP context management. */
+int main(void) {
+    SCB->CPACR |= (15UL << 20);
+    __DSB();
+    __ISB();
+    FPU->FPCCR |= FPU_FPCCR_ASPEN_Msk | FPU_FPCCR_LSPEN_Msk;
+    __DSB();
+    __ISB();
+    return Main_Runtime();
+}
+#else
 int main(void) { return Main_Runtime(); }
+#endif
 #endif
