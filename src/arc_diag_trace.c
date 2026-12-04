@@ -52,6 +52,16 @@ uint8_t AD_Trigger(AD_Trace *t, uint16_t reason_mask, uint8_t fault)
         }
         t->replaced++;
     }
+    if (slot==end && !fault) {
+        /* Protect actual entry/exit and short-gap handoffs from auxiliary triggers. */
+        unsigned incoming=(reason_mask&32U)?2U:((reason_mask&3U)?1U:0U);
+        unsigned lowest=incoming;
+        for(unsigned i=begin;i<end;i++){
+            unsigned p=(t->windows[i].reason_mask&32U)?2U:((t->windows[i].reason_mask&3U)?1U:0U);
+            if(p<lowest){lowest=p;slot=i;}
+        }
+        if(slot!=end)t->replaced++;
+    }
     if (slot==end) {t->dropped++; return 0;}
     AD_Window *w=&t->windows[slot];
     w->count=w->pre_count=t->pre_count;
