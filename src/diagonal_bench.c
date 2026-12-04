@@ -32,10 +32,6 @@ DB_Output DB_Step(DB_State *s,unsigned method,uint32_t scan,const uint16_t adc[6
     if(method>3 || !isfinite(distance)||!isfinite(remaining)||!isfinite(yaw_error)){
         DB_Reset(s);return o;
     }
-    /* Suppress assistance during arc approach; heading departure is limited below. */
-    if(remaining<=90.0f){
-        DB_Reset(s);s->scan=scan;return o;
-    }
     if(scan!=s->scan){
         s->scan=scan;
         for(unsigned k=0;k<6;k++)hysteresis(s,k,adc[k]);
@@ -79,14 +75,32 @@ DB_Output DB_Step(DB_State *s,unsigned method,uint32_t scan,const uint16_t adc[6
     o.conflict=(pos>0 && neg<0) || (method>=1 && o.diag_mask==3) ||
         (method>=2 && (o.side_mask==3 || o.front_mask==3));
     float target=o.conflict?0:pos+neg;
-    if(method && (o.conflict || fmaxf(pos,-neg)>=250.0f))o.speed_scale=0.65f;
+    o.cue_pps=target;
+    o.priority=(uint8_t)(!o.conflict && fabsf(target)>=DB_PRIORITY_PPS);
+    o.entry_blocked=(uint8_t)(method && (o.conflict || fabsf(target)>=DB_STRONG_PPS));
+    if(method && (o.entry_blocked || (remaining<=DB_APPROACH_MM && o.priority)))o.speed_scale=0.65f;
     /* Do not command further departure once already turning away by 8 deg.
        Slowdown remains active even when steering is suppressed. */
     if(target*yaw_error>0)target*=clip((8.0f-fabsf(yaw_error))/3.0f,0,1);
     if(o.conflict)s->steer_pps=0;
-    else s->steer_pps+=clip(target-s->steer_pps,-DB_STEER_SLEW_PPS,DB_STEER_SLEW_PPS);
+    else {
+        /* Never retain stale opposite steering when a new cue changes side. */
+        if(target*s->steer_pps<0)s->steer_pps=0;
+        s->steer_pps+=clip(target-s->steer_pps,-DB_STEER_SLEW_PPS,DB_STEER_SLEW_PPS);
+    }
     o.steer_pps=clip(s->steer_pps,-DB_STEER_MAX_PPS,DB_STEER_MAX_PPS);
     return o;
+}
+
+/* Heading damping remains available, but a confirmed unilateral cue cannot
+ * be reversed by heading recovery. If the yaw departure limiter suppresses
+ * IR, do not steer toward the confirmed hazard. Caps are caller-owned. */
+float DB_CombineSteer(const DB_Output *o,float heading_pps,float cap_pps){
+    if(!o || !isfinite(heading_pps)||!isfinite(cap_pps)||cap_pps<=0)return 0;
+    float h=heading_pps,ir=o->steer_pps;
+    if(o->priority && h*o->cue_pps<0)
+        h=clip(h,-0.5f*fabsf(ir),0.5f*fabsf(ir));
+    return clip(h+ir,-cap_pps,cap_pps);
 }
 
 float DB_PostCorrection(unsigned calibrated,unsigned unique_isolated,
