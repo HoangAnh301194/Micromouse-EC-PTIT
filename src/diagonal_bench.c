@@ -110,3 +110,58 @@ float DB_PostCorrection(unsigned calibrated,unsigned unique_isolated,
        fabsf(heading_error)>5 || fabsf(cumulative)>6) return 0;
     return clip(clip(0.5f*error,-2,2),-6-cumulative,6-cumulative);
 }
+
+void DB_RecoveryReset(DB_Recovery *r){memset(r,0,sizeof *r);}
+DB_RecoveryOutput DB_RecoveryStep(DB_Recovery *r,DB_Output *o,unsigned method,
+    unsigned variant,float distance,float remaining,float cross,float yaw_error,float gz){
+    DB_RecoveryOutput a={0,1,DB_TRACKING,0,0};
+    if(!isfinite(distance)||!isfinite(remaining)||!isfinite(cross)||
+       !isfinite(yaw_error)||!isfinite(gz)||variant>3){
+        a.blocked=a.timeout=1;return a;
+    }
+    float gain=remaining>90?0.15f:0.4f;
+    a.speed_scale=o->speed_scale;
+    if(variant==1)gain=DB_RECOVERY_GAIN;
+    if(variant>=2 && method){
+        /* Wait for ALL enabled pairs to release before steering back toward a post.
+           Hysteresis is updated by DB_Step only on genuinely new scans. */
+        uint8_t hazard=o->conflict || o->priority ||
+            (method>=1 && o->diag_mask) || (method>=2 && (o->side_mask||o->front_mask));
+        if(r->mode==DB_TRACKING && (o->priority||o->conflict ||
+             (variant==3 && fabsf(cross)>4))){
+            r->start_mm=distance;r->elapsed_ticks=0;
+            r->mode=hazard?DB_AVOIDANCE:DB_RECOVERY;
+        }
+        if(r->mode!=DB_TRACKING){
+            if(r->elapsed_ticks<65535U)r->elapsed_ticks++;
+            if(hazard){
+                r->mode=DB_AVOIDANCE;r->clear_ticks=r->settle_ticks=0;
+                /* Keep weak live cues from being reversed before release. */
+                if(!o->conflict && fabsf(o->cue_pps)>1)o->priority=1;
+            }else{
+                if(r->clear_ticks<DB_RECOVERY_CLEAR_MS)r->clear_ticks++;
+                if(r->clear_ticks>=DB_RECOVERY_CLEAR_MS)r->mode=DB_RECOVERY;
+            }
+            a.speed_scale=fminf(a.speed_scale,DB_RECOVERY_SPEED_SCALE);
+            if(r->mode==DB_RECOVERY){
+                gain=DB_RECOVERY_GAIN;
+                if(fabsf(cross)<=3 && fabsf(yaw_error)<=2 && fabsf(gz)<=15){
+                    if(r->settle_ticks<DB_RECOVERY_SETTLE_MS)r->settle_ticks++;
+                    if(r->settle_ticks>=DB_RECOVERY_SETTLE_MS){
+                        DB_RecoveryReset(r);a.speed_scale=o->speed_scale;
+                        gain=remaining>90?0.15f:0.4f;
+                    }
+                }else r->settle_ticks=0;
+            }
+            if(r->mode!=DB_TRACKING &&
+              (distance-r->start_mm>DB_RECOVERY_MAX_MM || r->elapsed_ticks>=DB_RECOVERY_MAX_MS))
+                a.timeout=1;
+        }
+        if(variant==3 && r->mode==DB_RECOVERY)
+            a.speed_scale=fminf(a.speed_scale,clip(1.0f-0.04f*fabsf(cross),0.50f,0.65f));
+        a.mode=r->mode;
+        a.blocked=(uint8_t)(r->mode!=DB_TRACKING);
+    }
+    a.correction_deg=clip(cross*gain,-DB_RECOVERY_MAX_DEG,DB_RECOVERY_MAX_DEG);
+    return a;
+}
