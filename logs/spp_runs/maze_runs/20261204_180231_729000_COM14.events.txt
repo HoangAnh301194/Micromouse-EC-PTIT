@@ -1,0 +1,11 @@
+2026-12-04T18:02:31.729 MAZE,START,mode=5,size=6,end_mode=1,speed_pps=7500,pwm_max=1000,pwm_reserve=0,pivot_pwm_max=1000,gx1=5,gy1=5,gx2=5,gy2=5,lr=704,rr=815,fast_pps=7500,arc_safe_pps=8000,arc_speed10=3350
+2026-12-04T18:02:31.775 MAZE,PLAN,cells=20,fast_pps=7500
+2026-12-04T18:02:31.821 MAZE,SEG,kind=ALIGN,x=0,y=0,dir=0
+2026-12-04T18:02:31.824 MAZE,ALIGN_DONE,ms=72,x=0,y=0,dir=0,yaw_cd=-17279,l90=1473,r90=1385,dl=0,dr=0,dur_ms=62
+2026-12-04T18:02:31.825 MAZE,SEG_DONE,kind=ALIGN,x=0,y=0,dir=0,yaw_cd=-17279
+2026-12-04T18:02:31.826 MAZE,SEG,kind=PIVOT,x=0,y=0,dir=0,target=1
+2026-12-04T18:02:32.339 MAZE,SEG_DONE,kind=PIVOT,x=0,y=0,dir=1,yaw_cd=-26190
+2026-12-04T18:02:32.342 MAZE,PATH,legs=5,cells=10,x=5,y=5,dir=0
+2026-12-04T18:02:32.541 MAZE,SEG,kind=ARC,preset=SD45,heading45=2,turn=1,speed10=2464
+2026-12-04T18:02:33.016 MAZE,SEG_DONE,kind=ARC,preset=SD45,heading45=2,turn=1
+2026-12-04T18:02:33.997 MAZE,RESULT,reason=PATH_STRAIGHT_TRACKING,mode=5,ms=2209,steps=0,x=0,y=0,dir=1,solved=1,locked=1,drops=0,ev_drops=0
