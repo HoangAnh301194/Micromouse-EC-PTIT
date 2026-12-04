@@ -1,0 +1,48 @@
+name: Diagonal fusion native and shadow firmware
+on:
+  workflow_dispatch:
+  push:
+    branches: [giomuadongbac]
+    paths:
+      - 'src/diagonal_*.c'
+      - 'include/diagonal_fusion_core.h'
+      - 'src/maze_run.c'
+      - 'platformio.ini'
+      - 'tools/diagonal_native_replay.py'
+      - 'tools/diagonal_lut_export.py'
+      - '.github/workflows/diagonal-fusion-native.yml'
+permissions:
+  contents: read
+jobs:
+  native-replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install numpy pandas matplotlib
+      - run: python -u tools/diagonal_lut_export.py --check
+      - run: python -u tools/diagonal_native_replay.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: diagonal-native-replay
+          path: results/diagonal_calibration/native_fusion/
+          if-no-files-found: warn
+  firmware:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install platformio
+      - run: pio run -e mode_menu_96m
+      - run: pio run -e mode_menu_96m_diag_shadow
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shadow-firmware
+          path: .pio/build/mode_menu_96m_diag_shadow/firmware.elf
