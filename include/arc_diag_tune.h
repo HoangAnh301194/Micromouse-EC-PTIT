@@ -14,7 +14,10 @@ static inline AD_TuneResult AD_TuneParse(const char *p, unsigned n, uint8_t out[
         if(p[i]<'0'||p[i]>'9')return AD_TUNE_FORMAT;
         v[(i-1U)/2U]=v[(i-1U)/2U]*10U+(unsigned)(p[i]-'0');
     }
-    if((v[0]!=30U && v[0]!=35U) || v[1]!=25U || (v[2]!=70U && v[2]!=80U && v[2]!=90U))
+    /* Nominal 93.1 - 86 = 7.1 mm handoff budget; reserve >=4.1 mm.
+     * This is an experiment envelope, NOT a physical clearance certificate. */
+    if(v[0]!=35U || (v[1]!=25U && v[1]!=35U && v[1]!=45U) ||
+       (v[2]!=70U && v[2]!=80U && v[2]!=90U) || v[1]+v[2]>125U)
         return AD_TUNE_RANGE;
     for(unsigned i=0;i<3U;i++)out[i]=(uint8_t)v[i];
     return AD_TUNE_OK;
