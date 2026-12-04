@@ -1400,11 +1400,11 @@ static void shadow_service(uint32_t now){
         if(n<=0 || n>=(int)sizeof profile || !BT_TrySendData((const uint8_t*)profile,(uint16_t)n))shadow_drops++;
         return;
     }
-    if(shadow_q.seq!=shadow_q.last_sent && now-shadow_q.log>=50U){
+    if(shadow_q.seq!=shadow_q.last_sent && now-shadow_q.log>=100U){
         shadow_q.log=now;
         char line[400];
         int n=snprintf(line,sizeof line,
-            "MAZE,DIAG_QUALITY,ms=%lu,leg=%u,job=%lu,s100=%ld,l0=%u,r0=%u,l45=%u,r45=%u,phi100=%ld,origin100=%ld,jump100=%ld,pm1000=%ld,om1000=%ld,res1000=%ld,ir100=%ld,ey100=%ld,innov100=%ld,cross100=%ld,yawerr100=%ld,ready=%u,valid=%u,rej=%u,warm=%lu,phase=%lu,offset=%lu,residual=%lu,edge=%lu,sat=%lu,jumps=%lu\r\n",
+            "MAZE,DIAG_QUALITY,ms=%lu,leg=%u,job=%lu,s100=%ld,l0=%u,r0=%u,l45=%u,r45=%u,phi100=%ld,origin100=%ld,jump100=%ld,pm1000=%ld,om1000=%ld,res1000=%ld,ir100=%ld,ey100=%ld,innov100=%ld,cross100=%ld,yawerr100=%ld,ready=%u,valid=%u,rej=%u,warm=%lu,phase=%lu,offset=%lu,residual=%lu,edge=%lu,sat=%lu,jumps=%lu,ok=%lu,locked_jobs=%lu,disabled=%u\r\n",
             (unsigned long)shadow_q.ms,leg,(unsigned long)shadow_q.seq,(long)lroundf(shadow_q.s*100),
             shadow_q.adc[0],shadow_q.adc[1],shadow_q.adc[2],shadow_q.adc[3],
             (long)lroundf(shadow_q.phi*100),(long)lroundf(shadow_q.origin*100),(long)lroundf(shadow_q.delta*100),
@@ -1413,7 +1413,7 @@ static void shadow_service(uint32_t now){
             (long)lroundf(shadow_q.cross*100),(long)lroundf(shadow_q.heading*100),
             shadow_q.ready,shadow_q.valid,shadow_q.reject,(unsigned long)shadow_q.warm,(unsigned long)shadow_q.phase,
             (unsigned long)shadow_q.offset,(unsigned long)shadow_q.residual,(unsigned long)shadow_q.edge,
-            (unsigned long)shadow_q.saturated,(unsigned long)shadow_q.jump);
+            (unsigned long)shadow_q.saturated,(unsigned long)shadow_q.jump,(unsigned long)shadow_valid_jobs,(unsigned long)shadow_ready_jobs,shadow_disabled);
         if(n>0 && n<(int)sizeof line && BT_TrySendData((const uint8_t*)line,(uint16_t)n))shadow_q.last_sent=shadow_q.seq;
         else shadow_drops++;
         return;
