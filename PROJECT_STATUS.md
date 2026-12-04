@@ -1,5 +1,13 @@
 # PROJECT_STATUS — Micromouse STM32F411CEU6
 
+## Turn Arc Geometry Auto Tuning V2 — arc-debug (2026-12-05 ICT)
+
+- Merged giomuadongbac into arc-debug at `0b7c887` (source `3735fc8`), not vice versa; post-merge robot traces at `016b1bb` show repeatable return-chain IR proximity increases and 2 Mode 3 failures even at Level 0.
+- V2 supervised, RAM-only six-candidate geometry grid: normal Entry 3.0/3.5 mm, chained Entry 2.5 mm, Exit 7/8/9 mm, 3 repetitions. Only Mode 3, non-default requires Level 3, idle/motor lock at Apply, no pending binary export, SPP START within 120 s; restore default after result. All existing motion guards, clamp, controller gains, CHAIN_ALIGN and Flash unchanged. No auto-start, no automatic best deployment.
+- Dashboard New session / Next / Apply / Restore defaults, score with fixed normalized proxy weights, require tagged complete trace and matched route/config; pause on fault/coverage/proximity deterioration. Session JSON plus per-run score and shadow endpoint CSV/PNG. New firmware required for Mode 3 geometry ACK.
+- Actual closed-loop identification CI run 47425881798: four holdout runs, fitted delay 17 ms, T 29.13–32.34 ms, gain 1.708–1.920, one-step RMSE 1.585–1.842 dps, recorded-input rollout RMSE 7.31–11.67 dps. Not independent plant identification or physical geometry optimization. No reliable offline optimum yet.
+- Independent regression/build succeeded at 70a9567; latest code/CI includes parser and stricter evidence checks. TAA_LATE and diagonal-shadow FPU check remain blockers from merge. No board/GUI qualification for V2 yet. See [V2 guide](docs/system_debug/ARC_GEOMETRY_AUTO_TUNING_V2.md).
+
 ## Arc Motion Diagnostic V1 — arc-debug (2026-12-05 ICT)
 
 - Feature branch only, from `2cb1b65`; no merge to giomuadongbac. Default level OFF. Maze modes 2–5 observer, extended 20 Hz CSV, per-arc summary, 200 Hz buffer, 1 kHz event windows, post-lock CRC/sequence checked export and dashboard/analysis added.
