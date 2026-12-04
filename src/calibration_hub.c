@@ -24,7 +24,7 @@ static LC_ManualData data;
 static uint16_t trace[2][LC_MANUAL_BINS];
 static uint8_t kind;
 static IR_Simple_Calib_t ir_ref;
-#define DIAG_SWEEP_MM 764.0f
+#define DIAG_SWEEP_MM 509.0f
 static uint32_t diag_repeats[10],diag_samples,diag_drops;
 static float diag_last_x,diag_max_gap;
 static uint8_t diag_option(uint8_t opt){return opt>=MENU_CAL_DIAG_F_M10 && opt<=MENU_CAL_DIAG_R_P10;}
