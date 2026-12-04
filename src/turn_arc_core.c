@@ -171,7 +171,7 @@ uint8_t TurnArc_Step(TurnArc_State *s,
     if (!s || !s->initialized || !TurnArc_ConfigValid(c) ||
         !isfinite(dist_mm) || !isfinite(yaw_deg) || !isfinite(gz_dps) ||
         !(dt_s >= 0.0005f && dt_s <= 0.02f)) {
-        if (s) TurnArc_Reset(s);
+        if (s) {TurnArc_Reset(s);s->exit_reason=TURN_ARC_EXIT_INVALID;}
         return 0U;
     }
     if (s->done || s->timed_out || s->phase == TURN_ARC_PHASE_IDLE) return 1U;
@@ -182,6 +182,7 @@ uint8_t TurnArc_Step(TurnArc_State *s,
 
     if (s->elapsed_s >= s->timeout_s) {
         s->timed_out = 1U;
+        s->exit_reason=TURN_ARC_EXIT_TIMEOUT;
         s->phase = TURN_ARC_PHASE_IDLE;
         s->v_ref_mm_s = s->w_target_dps = s->w_cmd_dps = 0.0f;
         s->left_ref_pps = s->right_ref_pps = 0.0f;
@@ -254,6 +255,7 @@ uint8_t TurnArc_Step(TurnArc_State *s,
         s->angle_error_deg = -exit_err;
         if (exit_traveled >= c->exit_mm &&
             ((fabsf(gz_dps) <= 45.0f && fabsf(exit_err) <= 1.5f) || exit_traveled >= c->exit_mm + 12.0f)) {
+            s->exit_reason=(fabsf(gz_dps)<=45.0f && fabsf(exit_err)<=1.5f)?TURN_ARC_EXIT_YAW_GZ:TURN_ARC_EXIT_DISTANCE;
             s->done = 1U;
             s->phase = TURN_ARC_PHASE_IDLE;
             s->v_ref_mm_s = s->w_target_dps = s->w_cmd_dps = 0.0f;
