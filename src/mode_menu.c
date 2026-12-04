@@ -112,7 +112,7 @@ const char *ModeMenu_TurnName(uint8_t option)
 const char *ModeMenu_CalName(uint8_t option)
 {
     static const char *const names[]={"IR WALL/OPEN","MPU Bias","Side Center","Front Center",
-        "Post Sweep","Wall Lost Sweep","Wall Enter Sweep","Save LC","Cal Status","Back"};
+        "Post Sweep","Wall Lost Sweep","Wall Enter Sweep","Save LC","Cal Status","Diag F -10","Diag F -5","Diag F 0","Diag F +5","Diag F +10","Diag R -10","Diag R -5","Diag R 0","Diag R +5","Diag R +10","Back"};
     return option < MENU_CAL_COUNT ? names[option] : "None";
 }
 ModeMenuEvent ModeMenu_Next(ModeMenu *menu)
