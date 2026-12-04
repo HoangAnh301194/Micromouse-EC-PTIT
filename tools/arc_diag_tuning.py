@@ -101,6 +101,14 @@ def shadow(base):
             x,y=pair; q=(t-x["ms"])/(y["ms"]-x["ms"])
             pose={k:x[k]+q*(y[k]-x[k]) for k in ("x_mm","y_mm")}
             pose["heading_deg"]=wrap(x["heading_deg"]+q*wrap(y["heading_deg"]-x["heading_deg"]))
+        # Approximate corridor coordinates, assuming first odometry sample at
+        # (0,0) center. This is not a measured maze-frame pose.
+        cx,cy,hin,hout=(number(a,k) for k in ("x","y","h_in45","h_out45"))
+        if pose and all(v is not None for v in (cx,cy,hin,hout)) and hin in (0,2,4,6) and hout in (0,2,4,6) and a.get("path")=="0":
+            hi=math.radians(hin*45);ho=math.radians(hout*45)
+            dx=pose["x_mm"]-180*(cx+math.sin(hi));dy=pose["y_mm"]-180*(cy+math.cos(hi))
+            pose["estimated_progress_mm"]=dx*math.sin(ho)+dy*math.cos(ho)
+            pose["estimated_cross_track_mm"]=dx*math.cos(ho)-dy*math.sin(ho)
         f=number(a,"fwd10"); raw=number(a,"raw10"); applied=number(a,"applied10")
         out.append(dict(arc_id=a.get("id"),ms=t,**pose,forward_residual_mm=f/10-180 if f is not None and a.get("geom_valid")=="1" else None,
                         unretained_offset_mm=(raw-applied)/10 if raw is not None and applied is not None and a.get("offset_valid")=="1" else None,
@@ -116,6 +124,8 @@ def select_next(records):
     first=records[0]; cfg=first["config"]; route=first["route"]; steps=first.get("steps")
     if tuple(first.get("params") or ())!=BASE:
         return dict(state="blocked",reason="session must start at baseline")
+    if len({r["run"] for r in records})!=len(records):
+        return dict(state="blocked",reason="duplicate run evidence")
     groups={p:[] for p in GRID}
     for r in records:
         p=tuple(r.get("params") or ())
@@ -189,10 +199,19 @@ def identify(bases):
         if not f:continue
         err,d,a,b=f;v=samples([runs[i]],d)
         if not v:continue
+        rollout=[];persistence=[]
+        for seg in runs[i][1]:
+            # Initialize measured rate once after input-delay history.
+            yp=seg[d][1]
+            for k in range(d,len(seg)-1):
+                yp=a*yp+b*seg[k-d][0]
+                rollout.append(seg[k+1][1]-yp)
+                persistence.append(seg[k+1][1]-seg[k][1])
         folds.append(dict(held_out=name,delay_ms=d,T_ms=-1/math.log(a),gain=b/(1-a),
-                          train_rmse=err,test_rmse=rms([y-a*x-b*u for x,u,y in v]),n=len(v)))
+                          train_rmse=err,test_rmse=rms([y-a*x-b*u for x,u,y in v]),
+                          persistence_rmse=rms(persistence),rollout_rmse=rms(rollout),n=len(v)))
     return dict(status="exploratory_only" if folds else "no stable positive fit",runs=len(runs),folds=folds,
-                limitations="Closed-loop, selected transition windows; one-step error is not rollout validation. No automatic controller synthesis.")
+                limitations="Closed-loop selected transition windows, approximately 1 ms grid. Rollout is on recorded inputs only, not a new closed-loop trajectory or clearance prediction. No automatic controller synthesis.")
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -202,7 +221,26 @@ def main():
     bases=[q for path in args.paths for q in (sorted(path.glob("*.csv")) if path.is_dir() else [path]) if q.with_suffix(".events.txt").exists()]
     if args.identify:print(json.dumps(identify(bases),indent=2));return
     for base in bases:
-        s=score(base);shadow(base)
+        s=score(base);points=shadow(base)
+        if points:
+            try:
+                import matplotlib
+                matplotlib.use("Agg")
+                import matplotlib.pyplot as plt
+                fig,axes=plt.subplots(3,1,figsize=(9,8),sharex=True)
+                for ax,keys in zip(axes,(("forward_residual_mm","unretained_offset_mm"),
+                                         ("estimated_cross_track_mm","lateral_input_mm"),("heading_error_deg",))):
+                    for key in keys:
+                        xy=[(int(r["arc_id"]),r[key]) for r in points if r.get(key) is not None and r.get("arc_id") is not None]
+                        if xy:ax.plot(*zip(*xy),".-",label=key)
+                    if ax.lines:ax.legend()
+                    ax.grid(alpha=.25)
+                axes[-1].set_xlabel("Arc ID")
+                fig.suptitle("Shadow pose proxies (not ground truth)")
+                fig.tight_layout()
+                fig.savefig(base.with_suffix(".arc_tune_pose.png"),dpi=130)
+                plt.close(fig)
+            except ImportError:pass
         base.with_suffix(".arc_tune_score.json").write_text(json.dumps(s,indent=2),encoding="utf-8")
         print(json.dumps(s))
 if __name__=="__main__":main()
