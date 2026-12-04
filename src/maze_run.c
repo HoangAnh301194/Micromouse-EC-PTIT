@@ -308,7 +308,8 @@ static void values(void){
         grid.size,grid.gx1,grid.gy1,grid.gx2,grid.gy2,grid.end_mode,explore_pps,fast_pps,known,grid.solved_flag,flash_ok,(unsigned)MazeRun_Busy());
 }
 static void diag_report(void);
-void MazeRun_Report(void){values();if(phase==IDLE){diag_report();queue_map("MAZE");}}
+static void tune_report(void);
+void MazeRun_Report(void){values();if(phase==IDLE){diag_report();tune_report();queue_map("MAZE");}}
 static uint8_t pair_ok(uint16_t on,uint16_t off){return on>off && on<=4095U;}
 static const char *load_cal(void){
     Flash_DWCenter dc;
@@ -2102,7 +2103,11 @@ void MazeRun_Service(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t resources,u
         uint32_t p=irq_lock();
         if(diag_capture){diag_has_data=1U;diag_export_pending=1U;diag_export_started=0U;
             diag_end_ms=now;diag_end_fault=(uint8_t)(st==FAILED && !diag_fault_seen);diag_end_requested=1U;}
-        phase=IDLE;irq_unlock(p);
+        phase=IDLE;
+        /* One-shot experimental geometry: never carry a trial to a later run. */
+        if(mode==3U){tune_entry10=35U;tune_chain10=25U;tune_exit10=70U;}
+        irq_unlock(p);
+        if(mode==3U)tune_report();
         hand_state=hand_timing=0U;values();queue_map("MAZE");
         if(diag_export_pending)diag_report();
     }
