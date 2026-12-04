@@ -5,6 +5,11 @@ on:
     branches: [giomuadongbac]
     paths:
       - 'src/diagonal_bench.c'
+      - 'src/diag_straight.c'
+      - 'tools/classic_spp_dashboard.py'
+      - 'tools/spp_dual_log.py'
+      - 'tools/diagonal_recovery_bench.py'
+      - 'tests/regression/diagonal_recovery_sim.c'
       - 'include/diagonal_bench.h'
       - 'src/maze_run.c'
       - 'src/main.c'
@@ -25,6 +30,13 @@ jobs:
       - run: python tests/regression/platformio_profile_cleanup_test.py
       - run: python -m py_compile tools/diagonal_bench_report.py tools/diagonal_transition_replay.py
       - run: python tools/diagonal_transition_replay.py
+      - run: python -m py_compile tools/diagonal_recovery_bench.py tools/classic_spp_dashboard.py tools/spp_dual_log.py
+      - run: python tests/regression/spp_dual_log_test.py
+      - run: python tools/diagonal_recovery_bench.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: diagonal-recovery-bench
+          path: results/diagonal_recovery_bench/
       - uses: actions/upload-artifact@v4
         with:
           name: diagonal-transition-replay
