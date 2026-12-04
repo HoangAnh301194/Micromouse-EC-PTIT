@@ -17,6 +17,10 @@ int main(void){
     assert(AD_TuneParse("T3525700",8,v)==AD_TUNE_FORMAT);
     assert(AD_TuneParse("A352570",7,v)==AD_TUNE_FORMAT);
     assert(v[0]==35 && v[1]==45 && v[2]==80);
+    assert(AD_TuneParse("T3525100",8,v)==AD_TUNE_OK);
+    assert(v[0]==35 && v[1]==25 && v[2]==100);
+    assert(AD_TuneParse("T3535100",8,v)!=AD_TUNE_OK);
+    assert(AD_TuneParse("T3525110",8,v)!=AD_TUNE_OK);
     puts("V3 geometry envelope parser PASS");
     return 0;
 }
