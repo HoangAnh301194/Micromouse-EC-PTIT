@@ -167,6 +167,8 @@ static BT_Profile_t diag_bt_start;
 typedef struct {
     uint32_t id,start_us,end_us,gap_us;
     uint16_t phase_ticks[6],ir_entry[6],ir_exit[6],sat_l,sat_r;
+    uint16_t cfg_entry10,cfg_exit10,cfg_speed10,cfg_w10,cfg_alpha,cfg_kp100,cfg_kg100,cfg_kh100,cfg_pwm;
+    int16_t start_fwd10;uint8_t cfg_chain;
     int16_t yaw_entry,yaw_exit,gz_entry,gz_exit,gz_peak,profile_peak,yaw_end_err;
     int16_t pwm_l,pwm_r,fwd10,out10,lat10,raw10,clamp10,applied10;
     int32_t lat_age_ms;
@@ -187,6 +189,9 @@ static void diag_sum_finish(const TurnArc_State *st,uint8_t pose_ok,const char *
 static uint8_t diag_sum_drain(void);
 static void diag_service(uint32_t now,uint8_t other_busy);
 static TurnArc_Config arc_cfg;
+static uint8_t arc_cfg_chain;
+static uint16_t tune_fast_pps;
+static uint32_t tune_route_crc;
 static TurnArc_State arc;
 static TAA_State arc_approach;
 static volatile uint8_t arc_armed, arc_started_pending, arc_pose_pending;
@@ -440,7 +445,7 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
     if(sm==3U && tune_nondefault()){
         if(strcmp(trigger,"SPP")!=0){reject("ARC_TUNE_REQUIRES_SPP_START");return;}
         if(now-tune_applied_ms>120000U){reject("ARC_TUNE_EXPIRED_REAPPLY");return;}
-        if(diag_level!=3U || fast_pps<4500U){reject("ARC_TUNE_NEEDS_LEVEL3_SPEED");return;}
+        if(diag_level!=3U || fast_pps<4500U || fast_pps!=tune_fast_pps){reject("ARC_TUNE_NEEDS_LEVEL3_SPEED");return;}
     }
     if(sm==6U){
         (void)Maze_Init(&grid,grid.size,grid.gx1,grid.gy1,grid.gx2,grid.gy2,grid.end_mode);
@@ -475,6 +480,7 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
     if(Control_GetWallIRSnapshot(&s)!=IR_WALL_VALID){reject("IR_NOT_READY");return;}
     const char *why=load_cal();if(why){reject(why);return;}
     if((sm==3U && !plan_fast()) || (sm==4U && !plan_astar()) || (sm==5U && !plan_fast_route(1U))){reject("NO_VERIFIED_ROUTE");return;}
+    if(sm==3U && tune_nondefault() && Flash_DataCrc32(fast_route,fast_count)!=tune_route_crc){reject("ARC_TUNE_ROUTE_CHANGED");return;}
     LC_Config loaded_lc;
     LC_GetDefaultConfig(&loaded_lc);
     Flash_Status_t lc_st=Flash_LoadLCConfig(&loaded_lc);
@@ -1098,6 +1104,12 @@ static void diag_sum_begin(const TurnArc_State *st,const TurnArc_Config *cfg,uin
     q->id=diag_arc_id;q->start_us=micros()-diag_origin_us;
     q->gap_us=diag_last_end_us?q->start_us-diag_last_end_us:UINT32_MAX;
     q->kind=cfg->kind;q->turn=cfg->dir;q->is_path=is_path;q->x=px;q->y=py;
+    q->cfg_entry10=(uint16_t)lroundf(cfg->entry_mm*10.0f);q->cfg_exit10=(uint16_t)lroundf(cfg->exit_mm*10.0f);
+    q->cfg_speed10=(uint16_t)lroundf(cfg->speed_mm_s*10.0f);q->cfg_w10=(uint16_t)lroundf(cfg->max_w_dps*10.0f);
+    q->cfg_alpha=(uint16_t)lroundf(cfg->alpha_dps2);q->cfg_kp100=(uint16_t)lroundf(cfg->angle_kp*100.0f);
+    q->cfg_kg100=(uint16_t)lroundf(cfg->gyro_rate_kp*100.0f);q->cfg_kh100=(uint16_t)lroundf(cfg->heading_kp*100.0f);
+    q->cfg_pwm=cfg->max_pwm;q->cfg_chain=is_path?0U:arc_cfg_chain;
+    q->start_fwd10=is_path?0:diag_i16(arc_start_mm*10.0f);
     q->h_in=is_path?path.legs[path_leg].heading:(uint8_t)(dir*2U);
     q->h_out=is_path?(uint8_t)((q->h_in+8-(int)lroundf(st->target_angle_deg/45.0f))&7):(uint8_t)(arc_dir*2U);
     q->yaw_entry=diag_i16(yaw*100.0f);q->gz_entry=diag_i16(gz*10.0f);
@@ -1156,9 +1168,9 @@ static void diag_sum_fault(void){
 static uint8_t diag_sum_drain(void){
     if(diag_sum_tail==diag_sum_head)return 1U;
     const MazeArcSummary *q=&diag_summary_queue[diag_sum_tail];
-    char line[768];
+    char line[960];
     int n=snprintf(line,sizeof line,
-        "MAZE,ARC_SUMMARY,id=%lu,kind=%u,turn=%d,path=%u,x=%u,y=%u,h_in45=%u,h_out45=%u,start_us=%lu,end_us=%lu,gap_us=%lu,entry_ms=%u,accel_ms=%u,cruise_ms=%u,decel_ms=%u,exit_ms=%u,yaw_in_cd=%d,yaw_out_cd=%d,yaw_end_err_cd=%d,profile_peak_cd=%d,gz_in_d10=%d,gz_out_d10=%d,gz_peak_d10=%d,wall_in=%u,wall_out=%u,ir_in=%u:%u:%u:%u:%u:%u,ir_out=%u:%u:%u:%u:%u:%u,lat10=%d,lat_valid=%u,lat_age_ms=%ld,fwd10=%d,out10=%d,geom_valid=%u,raw10=%d,clamp10=%d,applied10=%d,offset_valid=%u,pwm_l_peak=%d,pwm_r_peak=%d,sat_l_ms=%u,sat_r_ms=%u,chain=%u,pose_ok=%u,exit_reason=%u,result=%s\r\n",
+        "MAZE,ARC_SUMMARY,id=%lu,kind=%u,turn=%d,path=%u,x=%u,y=%u,h_in45=%u,h_out45=%u,start_us=%lu,end_us=%lu,gap_us=%lu,entry_ms=%u,accel_ms=%u,cruise_ms=%u,decel_ms=%u,exit_ms=%u,yaw_in_cd=%d,yaw_out_cd=%d,yaw_end_err_cd=%d,profile_peak_cd=%d,gz_in_d10=%d,gz_out_d10=%d,gz_peak_d10=%d,wall_in=%u,wall_out=%u,ir_in=%u:%u:%u:%u:%u:%u,ir_out=%u:%u:%u:%u:%u:%u,lat10=%d,lat_valid=%u,lat_age_ms=%ld,fwd10=%d,out10=%d,geom_valid=%u,raw10=%d,clamp10=%d,applied10=%d,offset_valid=%u,pwm_l_peak=%d,pwm_r_peak=%d,sat_l_ms=%u,sat_r_ms=%u,chain=%u,pose_ok=%u,exit_reason=%u,result=%s,cfg=%u:%u:%u:%u:%u:%u:%u:%u:%u:%u,start_fwd10=%d\r\n",
         (unsigned long)q->id,q->kind,q->turn,q->is_path,q->x,q->y,q->h_in,q->h_out,
         (unsigned long)q->start_us,(unsigned long)q->end_us,(unsigned long)q->gap_us,
         q->phase_ticks[1],q->phase_ticks[2],q->phase_ticks[3],q->phase_ticks[4],q->phase_ticks[5],
@@ -1166,7 +1178,8 @@ static uint8_t diag_sum_drain(void){
         q->wall_entry,q->wall_exit,q->ir_entry[0],q->ir_entry[1],q->ir_entry[2],q->ir_entry[3],q->ir_entry[4],q->ir_entry[5],
         q->ir_exit[0],q->ir_exit[1],q->ir_exit[2],q->ir_exit[3],q->ir_exit[4],q->ir_exit[5],
         q->lat10,q->lat_valid,(long)q->lat_age_ms,q->fwd10,q->out10,q->geom_valid,q->raw10,q->clamp10,q->applied10,q->offset_valid,
-        q->pwm_l,q->pwm_r,q->sat_l,q->sat_r,q->chain,q->pose_ok,q->exit_reason,q->result);
+        q->pwm_l,q->pwm_r,q->sat_l,q->sat_r,q->chain,q->pose_ok,q->exit_reason,q->result,
+        q->cfg_entry10,q->cfg_exit10,q->cfg_speed10,q->cfg_w10,q->cfg_alpha,q->cfg_kp100,q->cfg_kg100,q->cfg_kh100,q->cfg_pwm,q->cfg_chain,q->start_fwd10);
     if(n<=0 || n>=(int)sizeof line){diag_sum_drops++;}
     else{
         BT_Profile_t p;BT_GetProfile(&p);
@@ -1288,7 +1301,7 @@ static void diag_service(uint32_t now,uint8_t other_busy){
     if(n && BT_TrySendData(packet,n))diag_export=next;
 }
 static void tune_report(void){
-    BT_Printf("MAZE,ARC_TUNE,entry10=%u,chain10=%u,exit10=%u\r\n",tune_entry10,tune_chain10,tune_exit10);
+    BT_Printf("MAZE,ARC_TUNE,entry10=%u,chain10=%u,exit10=%u,grid=3,fast_pps=%u,route_crc=%lu\r\n",tune_entry10,tune_chain10,tune_exit10,fast_pps,(unsigned long)tune_route_crc);
 }
 static void diag_command(uint8_t sm,uint8_t other_busy){
     if(phase!=IDLE || !Motor_OutputsLocked()){reject("ARC_DIAG_BUSY");return;}
@@ -1301,10 +1314,12 @@ static void diag_command(uint8_t sm,uint8_t other_busy){
         uint8_t v[3];
         AD_TuneResult parsed=AD_TuneParse(diag_frame,diag_frame_n,v);
         if(parsed!=AD_TUNE_OK){reject(parsed==AD_TUNE_RANGE?"ARC_TUNE_RANGE":"ARC_TUNE_FORMAT");return;}
-        if((v[0]!=35U || v[2]!=70U) && (diag_level!=3U || fast_pps<4500U)){
+        if((v[0]!=35U || v[1]!=25U || v[2]!=70U) && (diag_level!=3U || fast_pps<4500U)){
             reject("ARC_TUNE_NEEDS_LEVEL3_SPEED");return;
         }
-        tune_entry10=(uint8_t)v[0];tune_chain10=(uint8_t)v[1];tune_exit10=(uint8_t)v[2];tune_applied_ms=millis();
+        if((v[0]!=35U || v[1]!=25U || v[2]!=70U) && !plan_fast()){reject("NO_VERIFIED_ROUTE");return;}
+        tune_fast_pps=fast_pps;tune_route_crc=Flash_DataCrc32(fast_route,fast_count);
+        tune_entry10=v[0];tune_chain10=v[1];tune_exit10=v[2];tune_applied_ms=millis();
         tune_report();return;
     }
     if(diag_frame_n==1U && diag_frame[0]>='0' && diag_frame[0]<='3'){
@@ -1448,7 +1463,7 @@ static void arm_arc(void){
         if(is_fast_mode() && seg_reported_cells+1U>=fast_leg_cells)fast_arc_checked=1U;
         if(off<=ONEBOX_TARGET_L/2L && TAA_Start(&arc_approach,&approach)){
             if(steps==0U && !returning)arc_approach.lc_cfg.w_gate_mm=60.0f;
-            arc_cfg=cfg;
+            arc_cfg=cfg;arc_cfg_chain=(uint8_t)(straight_offset_counts>0L && !seg_cells_done);
             arc_dir=heading;
             arc_origin_counts=seg_last_center_counts;
             arc_scan=0U;
@@ -1834,7 +1849,7 @@ static void countdown(uint32_t now){
     BT_Printf("MAZE,START,mode=%u,size=%u,end_mode=%u,speed_pps=%u,pwm_max=%u,pwm_reserve=%u,pivot_pwm_max=%u,gx1=%u,gy1=%u,gx2=%u,gy2=%u,lr=%u,rr=%u,fast_pps=%u,arc_safe_pps=%u,arc_speed10=%u\r\n",
        mode,grid.size,grid.end_mode,dw_cfg.speed_pps,(unsigned)wheel_cfg.max_pwm,(unsigned)SLOW_STEER_RESERVE_PWM,(unsigned)SLOW_PIVOT_PWM,grid.gx1,grid.gy1,grid.gx2,grid.gy2,center_l,center_r,fast_pps,(unsigned)MAZE_ARC_WHEEL_SAFE_PPS,(unsigned)lroundf(MAZE_ARC_SPEED_MM_S*10.0f));
     BT_Printf("MAZE,ARC_DIAG_RUN,run=%lu,level=%u,north_yaw_cd=%ld\r\n",(unsigned long)diag_run_id,diag_level,(long)lroundf(north_yaw*100.0f));
-    if(mode==3U)BT_Printf("MAZE,ARC_TUNE_RUN,entry10=%u,chain10=%u,exit10=%u,grid=1\r\n",tune_entry10,tune_chain10,tune_exit10);
+    if(mode==3U)BT_Printf("MAZE,ARC_TUNE_RUN,entry10=%u,chain10=%u,exit10=%u,grid=3,profile=%u,route_crc=%lu,route_n=%u,goal_steps=%u\r\n",tune_entry10,tune_chain10,tune_exit10,fast_pps>=4500U?1U:0U,(unsigned long)Flash_DataCrc32(fast_route,fast_count),fast_count,fast_goal_steps);
     if(is_fast_mode())BT_Printf("MAZE,PLAN,cells=%u,fast_pps=%u\r\n",fast_count,fast_pps);
     set_wait(COUNTDOWN,OBSERVE,now);
 }
