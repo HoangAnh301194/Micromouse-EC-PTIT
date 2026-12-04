@@ -51,8 +51,10 @@ jobs:
         run: |
           objdump=$(find "$HOME/.platformio/packages" -name arm-none-eabi-objdump -type f | head -n1)
           test -n "$objdump"
-          "$objdump" -d --disassemble=DiagFusion_Work .pio/build/mode_menu_96m_diag_shadow/firmware.elf > /tmp/diag-fpu.asm
+          # Inspect the entire observer object to include compiler clones/inlining.
+          "$objdump" -d .pio/build/mode_menu_96m_diag_shadow/src/diagonal_fusion_core.o > /tmp/diag-fpu.asm
           grep -m 10 -E 'v(add|sub|mul|div|mla|mls|cmp|sqrt|fma)\.f32' /tmp/diag-fpu.asm
+          "$objdump" -t .pio/build/mode_menu_96m_diag_shadow/firmware.elf | grep DiagFusion_Work || true
       - uses: actions/upload-artifact@v4
         with:
           name: shadow-firmware
