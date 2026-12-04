@@ -1,0 +1,26 @@
+{
+  "period_mm": 254.55844122715712,
+  "phase_points": 128,
+  "phase_step_mm": 1.988737822087165,
+  "offsets": [
+    -10,
+    -5,
+    0,
+    5,
+    10
+  ],
+  "channels": [
+    "l0",
+    "r0",
+    "l45",
+    "r45"
+  ],
+  "runs": 20,
+  "input_rows": 5224,
+  "lut_entries": 2560,
+  "min_runs_per_entry": 4,
+  "missing_entries": 0,
+  "raw": false,
+  "phase_reference": "relative center sweep; not map-anchored",
+  "use": "offline characterization; not an independently validated estimator"
+}
