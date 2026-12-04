@@ -1321,7 +1321,7 @@ static DiagFusion shadow;
 static uint8_t shadow_active,shadow_leg,shadow_disabled;
 static uint32_t shadow_start,shadow_ms,shadow_scan,shadow_log,shadow_max_us,shadow_drops,shadow_job_us;
 static float shadow_measure_s;
-static uint32_t shadow_profile_log,shadow_cpu_us,shadow_job_max_us,shadow_jobs,shadow_stage_us[6],shadow_irq_max;
+static uint32_t shadow_profile_log,shadow_cpu_us,shadow_job_max_us,shadow_jobs,shadow_valid_jobs,shadow_ready_jobs,shadow_stage_us[6],shadow_irq_max;
 static uint8_t shadow_peak_stage;
 static void shadow_service(uint32_t now){
     now=millis();
@@ -1344,7 +1344,7 @@ static void shadow_service(uint32_t now){
         shadow_active=1;shadow_leg=leg;shadow_start=start;shadow_disabled=0;
         shadow_ms=now;shadow_scan=0;shadow_log=now-50U;shadow_max_us=0;shadow_drops=0;
         shadow_measure_s=s-2.0f;
-        shadow_profile_log=now;shadow_cpu_us=shadow_job_max_us=shadow_jobs=shadow_irq_max=0;shadow_peak_stage=0;
+        shadow_profile_log=now;shadow_cpu_us=shadow_job_max_us=shadow_jobs=shadow_valid_jobs=shadow_ready_jobs=shadow_irq_max=0;shadow_peak_stage=0;
         memset(shadow_stage_us,0,sizeof shadow_stage_us);
         DiagFusion_Predict(&shadow,s,h,0);
     }
@@ -1374,16 +1374,16 @@ static void shadow_service(uint32_t now){
     }
     if((!shadow_disabled && now-shadow_profile_log>=250U) || (shadow_disabled && shadow_profile_log!=0U)){
         shadow_profile_log=shadow_disabled?0U:now;
-        char profile[256];
+        char profile[320];
 #if defined(__ARM_FP) && (__ARM_FP & 4)
         const unsigned fp=1;
 #else
         const unsigned fp=0;
 #endif
-        int n=snprintf(profile,sizeof profile,"MAZE,DIAG_PROFILE,ms=%lu,leg=%u,s100=%ld,cpu_us=%lu,irq_us=%lu,wall_us=%lu,stage=%u,p1=%lu,p2=%lu,p3=%lu,p4=%lu,p5=%lu,job_us=%lu,jobs=%lu,fp=%u,cpacr=%lu\r\n",
+        int n=snprintf(profile,sizeof profile,"MAZE,DIAG_PROFILE,ms=%lu,leg=%u,s100=%ld,cpu_us=%lu,irq_us=%lu,wall_us=%lu,stage=%u,p1=%lu,p2=%lu,p3=%lu,p4=%lu,p5=%lu,job_us=%lu,jobs=%lu,ready_jobs=%lu,valid_jobs=%lu,fp=%u,cpacr=%lu\r\n",
             (unsigned long)(now-start),leg,(long)lroundf(s*100),(unsigned long)shadow_cpu_us,(unsigned long)shadow_irq_max,(unsigned long)shadow_max_us,shadow_peak_stage,
             (unsigned long)shadow_stage_us[1],(unsigned long)shadow_stage_us[2],(unsigned long)shadow_stage_us[3],(unsigned long)shadow_stage_us[4],(unsigned long)shadow_stage_us[5],
-            (unsigned long)shadow_job_max_us,(unsigned long)shadow_jobs,fp,(unsigned long)((SCB->CPACR>>20)&15U));
+            (unsigned long)shadow_job_max_us,(unsigned long)shadow_jobs,(unsigned long)shadow_ready_jobs,(unsigned long)shadow_valid_jobs,fp,(unsigned long)((SCB->CPACR>>20)&15U));
         if(n<=0 || n>=(int)sizeof profile || !BT_TrySendData((const uint8_t*)profile,(uint16_t)n))shadow_drops++;
         return;
     }
@@ -1402,10 +1402,12 @@ static void shadow_service(uint32_t now){
         if(cpu>shadow_cpu_us)shadow_cpu_us=cpu;
         if(irq>shadow_irq_max)shadow_irq_max=irq;
         if(stage<=5U && cpu>shadow_stage_us[stage])shadow_stage_us[stage]=cpu;
-        if(finished){uint32_t job=micros()-shadow_job_us;if(job>shadow_job_max_us)shadow_job_max_us=job;shadow_jobs++;}
+        if(finished){uint32_t job=micros()-shadow_job_us;if(job>shadow_job_max_us)shadow_job_max_us=job;shadow_jobs++;shadow_ready_jobs+=shadow.out.phase_ready;shadow_valid_jobs+=shadow.out.ir_valid;}
         /* Keep the 500us non-TIM11 budget. Also bound wall time and MPU age. */
-        if(cpu>500U || us>1000U || (uint32_t)(micros()-snap.completed_us)>2500U){
-            shadow_disabled=1;shadow.out.ir_valid=0;shadow.out.gain=0;
+        uint8_t budget_fault=(cpu>500U || us>1000U)?1U:
+            ((uint32_t)(micros()-snap.completed_us)>2500U?4U:0U);
+        if(budget_fault){
+            shadow_disabled=budget_fault;shadow.out.ir_valid=0;shadow.out.gain=0;
             shadow_log=now-50U;
         }
         return; /* Yield to MPU6050_Update before the next search slice. */
