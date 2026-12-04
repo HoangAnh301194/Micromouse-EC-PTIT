@@ -31,7 +31,8 @@ jobs:
       - run: python -m py_compile tools/diagonal_bench_report.py tools/diagonal_transition_replay.py
       - run: python tools/diagonal_transition_replay.py
       - run: python -m py_compile tools/diagonal_recovery_bench.py tools/classic_spp_dashboard.py tools/spp_dual_log.py
-      - run: python tests/regression/spp_dual_log_test.py
+      - run: sudo apt-get update -qq && sudo apt-get install -y python3-tk
+      - run: /usr/bin/python3 tests/regression/spp_dual_log_test.py
       - run: python tools/diagonal_recovery_bench.py
       - uses: actions/upload-artifact@v4
         with:
