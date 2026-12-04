@@ -1315,7 +1315,7 @@ static void diag_command(uint8_t sm,uint8_t other_busy){
         tune_entry10=35U;tune_chain10=25U;tune_exit10=70U;tune_armed=0U;tune_route_crc=0U;
         tune_report();return;
     }
-    if(diag_frame_n==7U && diag_frame[0]=='T'){
+    if((diag_frame_n==7U || diag_frame_n==8U) && diag_frame[0]=='T'){
         if(sm!=3U || other_busy || diag_export_pending){reject("ARC_TUNE_BUSY");return;}
         uint8_t v[3];
         AD_TuneResult parsed=AD_TuneParse(diag_frame,diag_frame_n,v);
