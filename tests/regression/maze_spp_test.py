@@ -6,7 +6,7 @@ import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 from classic_spp_protocol import MazeState
-from spp_dual_log import MAZE_KEYS, DualSessionLog, classify_spp_line, sensor_test_csv
+from spp_dual_log import DGC_KEYS, MAZE_KEYS, DualSessionLog, classify_spp_line, sensor_test_csv
 
 def main():
     m = MazeState()
@@ -69,7 +69,30 @@ def main():
         events=p.with_suffix(".events.txt").read_text()
         assert "MAZE,START" in events and "CELL:" in events and "edge=3" in events and "reason=DONE" in events
         log.close()
-    print("PASS Maze SPP configuration, MAP1, pose, strict CSV, run lifecycle and event sidecar")
+    dgc = dict.fromkeys(DGC_KEYS, 100)
+    dgc.update(ms=40, offset_mm=-5, dir=1, repeat=1, s100=120, scan=2)
+    frame = "DGC_CSV," + ",".join(f"{k}={dgc[k]}" for k in DGC_KEYS)
+    assert classify_spp_line(frame) == "data"
+    assert sensor_test_csv(frame) == ("DGC", DGC_KEYS, tuple(str(dgc[k]) for k in DGC_KEYS))
+    assert sensor_test_csv(frame.replace("offset_mm=-5","offset_mm=-3")) is None
+    assert sensor_test_csv(frame.replace("L45=100","L45=4096")) is None
+    assert sensor_test_csv(frame.replace("dir=1","dir=2")) is None
+    assert sensor_test_csv(frame + ",ms=40") is None
+    with tempfile.TemporaryDirectory() as temp:
+        log = DualSessionLog(temp)
+        log.open_session("COM9")
+        assert log.write(frame) is None
+        log.write("DGC,START,offset_mm=-5,dir=1,repeat=1,target_mm=764")
+        p=log.write(frame)
+        assert p is not None and p.parent.name=="offset_-5_mm" and p.parent.parent.name=="reverse"
+        assert log.write(frame.replace("repeat=1","repeat=2")) is None
+        log.write("DGC,PROGRESS,s100=120")
+        log.write("DGC,END,reason=DONE,samples=1,drops=0,max_gap100=120")
+        assert log.write(frame) is None
+        assert p.read_text().splitlines()==[",".join(DGC_KEYS),",".join(str(dgc[k]) for k in DGC_KEYS)]
+        assert "reason=DONE" in p.with_suffix(".events.txt").read_text()
+        log.close()
+    print("PASS Maze and diagonal calibration SPP CSV validation, labels, lifecycle and event sidecar")
 
 if __name__ == "__main__":
     main()
