@@ -1,0 +1,47 @@
+{
+  "initial_offset_mm": 0.0,
+  "initial_variance_mm2": 36.0,
+  "fixed_gain": 0.35,
+  "q_per_mm": 0.04,
+  "q_per_s": 0.02,
+  "measurement_sigma_floor_mm": 1.5,
+  "measurement_sigma_cap_mm": 6.0,
+  "adaptive_gain_min": 0.03,
+  "adaptive_gain_max": 0.65,
+  "innovation_clip_sigma": 3.0,
+  "phase_margin_reference": 0.15,
+  "offset_margin_reference": 0.5,
+  "residual_reference": 1.5,
+  "scenarios": {
+    "nominal": [
+      0.0,
+      false
+    ],
+    "update_dropout": [
+      0.0,
+      true
+    ],
+    "yaw_bias_pos": [
+      0.5,
+      false
+    ],
+    "yaw_bias_neg": [
+      -0.5,
+      false
+    ]
+  },
+  "methods": [
+    "F0_odometry",
+    "F1_M5_ungated",
+    "F1_M5_hold",
+    "F2_fixed",
+    "F3_adaptive"
+  ],
+  "source": "held-out causal M5, not all-data LUT",
+  "initial_pose": "unknown offset initialized at 0, relative yaw assumes aligned start",
+  "sign": "positive MPU relative yaw and offset are left; verified firmware grid convention",
+  "dropout": "synthetic suppression of IR measurement updates only; phase tracker still has original IR",
+  "yaw_bias": "synthetic constant relative heading error in motion prediction only",
+  "warning": "open-loop replay; parameters heuristic; nominal manual labels not ground truth",
+  "no_covariance_claim": "R/P are heuristic confidence values, not calibrated probabilistic uncertainty"
+}

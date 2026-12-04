@@ -1,0 +1,102 @@
+{
+  "targets": {
+    "mae_mm": 2.0,
+    "rmse_mm": 3.0,
+    "sign_accuracy": 0.95,
+    "center_mae_mm": 2.0
+  },
+  "decisions": [
+    {
+      "variant": "ema",
+      "method": "F2_fixed",
+      "offline_gate_pass": true,
+      "checks": {
+        "mae_after_warmup": true,
+        "rmse_after_warmup": true,
+        "sign_after_warmup": true,
+        "center_after_warmup": true,
+        "improves_m5_after_warmup": true,
+        "improves_m5_rmse_after_warmup": true,
+        "smoother_than_m5": true,
+        "all_runs": true,
+        "startup_reported": true
+      },
+      "mae_all_mm": 1.9280725790940167,
+      "rmse_all_mm": 2.979912784756967,
+      "mae_after_40mm": 1.557329518061684,
+      "center_mae_after_40mm": 1.9420298685825148,
+      "baseline_mae_all_mm": 1.5904080484652483,
+      "baseline_mae_after_40mm": 1.6052606493567585
+    },
+    {
+      "variant": "ema",
+      "method": "F3_adaptive",
+      "offline_gate_pass": true,
+      "checks": {
+        "mae_after_warmup": true,
+        "rmse_after_warmup": true,
+        "sign_after_warmup": true,
+        "center_after_warmup": true,
+        "improves_m5_after_warmup": true,
+        "improves_m5_rmse_after_warmup": true,
+        "smoother_than_m5": true,
+        "all_runs": true,
+        "startup_reported": true
+      },
+      "mae_all_mm": 1.796441866825699,
+      "rmse_all_mm": 2.7614880818321343,
+      "mae_after_40mm": 1.4134919607569234,
+      "center_mae_after_40mm": 1.7423462873424826,
+      "baseline_mae_all_mm": 1.5904080484652483,
+      "baseline_mae_after_40mm": 1.6052606493567585
+    },
+    {
+      "variant": "raw",
+      "method": "F2_fixed",
+      "offline_gate_pass": false,
+      "checks": {
+        "mae_after_warmup": true,
+        "rmse_after_warmup": true,
+        "sign_after_warmup": true,
+        "center_after_warmup": false,
+        "improves_m5_after_warmup": true,
+        "improves_m5_rmse_after_warmup": true,
+        "smoother_than_m5": true,
+        "all_runs": true,
+        "startup_reported": true
+      },
+      "mae_all_mm": 1.9415712293003977,
+      "rmse_all_mm": 2.9934532795729316,
+      "mae_after_40mm": 1.572010353726912,
+      "center_mae_after_40mm": 2.037150505523701,
+      "baseline_mae_all_mm": 1.6070287517830188,
+      "baseline_mae_after_40mm": 1.6296521852970884
+    },
+    {
+      "variant": "raw",
+      "method": "F3_adaptive",
+      "offline_gate_pass": true,
+      "checks": {
+        "mae_after_warmup": true,
+        "rmse_after_warmup": true,
+        "sign_after_warmup": true,
+        "center_after_warmup": true,
+        "improves_m5_after_warmup": true,
+        "improves_m5_rmse_after_warmup": true,
+        "smoother_than_m5": true,
+        "all_runs": true,
+        "startup_reported": true
+      },
+      "mae_all_mm": 1.803816286257073,
+      "rmse_all_mm": 2.759038664513635,
+      "mae_after_40mm": 1.4213845552368862,
+      "center_mae_after_40mm": 1.8363732707199194,
+      "baseline_mae_all_mm": 1.6070287517830188,
+      "baseline_mae_after_40mm": 1.6296521852970884
+    }
+  ],
+  "scope": "Gate evaluates post-40mm performance; startup errors separately reported.",
+  "limitations": "Nominal manual offsets; same exploratory dataset as M5 selection; no independent ground truth or closed-loop validation.",
+  "stress": "Injected IR update dropout does not remove IR from the phase tracker. Yaw biases are synthetic.",
+  "recommendation": "Review per-offset, startup, and stress performance before firmware integration; no automatic promotion."
+}
