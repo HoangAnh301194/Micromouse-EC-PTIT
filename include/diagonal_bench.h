@@ -6,7 +6,11 @@
  * These are proximity triggers, not calibrated metric distances.
  * Front L90/R90 are additional early-warning cues in B2/B3.
  * Positive differential PPS = turn right (left wheel faster). */
-#define DB_SCHEMA 3U
+#define DB_SCHEMA 4U
+#define DB_PRIORITY_PPS 100.0f
+#define DB_STRONG_PPS 250.0f
+#define DB_APPROACH_MM 90.0f
+#define DB_PLANNER_MIN_MM_S 200.0f
 #define DB_FRONT_L_ON 100U
 #define DB_FRONT_R_ON 100U
 #define DB_STEER_MAX_PPS 650.0f
@@ -46,12 +50,13 @@ typedef struct {
     uint32_t scan;
 } DB_State;
 typedef struct {
-    uint8_t event_mask,diag_mask,side_mask,front_mask,conflict;
+    uint8_t event_mask,diag_mask,side_mask,front_mask,conflict,priority,entry_blocked;
     uint16_t peak[2];
     float edge_s[2],peak_s[2],width[2];
-    float steer_pps,diag_pps,side_pps,front_pps,speed_scale;
+    float steer_pps,diag_pps,side_pps,front_pps,speed_scale,cue_pps;
 } DB_Output;
 void DB_Reset(DB_State *s);
+float DB_CombineSteer(const DB_Output *o,float heading_pps,float cap_pps);
 /* ADC: L45,R45,L0,R0,L90,R90. Fresh scan advances hysteresis only once.
  * remaining/yaw safety and the motor controller remain caller-owned. */
 DB_Output DB_Step(DB_State *s,unsigned method,uint32_t scan,const uint16_t adc[6],
