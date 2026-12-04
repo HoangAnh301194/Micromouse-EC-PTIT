@@ -879,6 +879,7 @@ class Dashboard:
         if self.tune_manifest is None:return
         data=dict(paths=[str(p) for p in self.tune_paths],target=self.tune_target,
                   report=report)
+        self.tune_manifest.parent.mkdir(parents=True,exist_ok=True)
         tmp=self.tune_manifest.with_suffix(".tmp")
         tmp.write_text(json.dumps(data,indent=2),encoding="utf-8")
         tmp.replace(self.tune_manifest)
@@ -983,8 +984,8 @@ class Dashboard:
         if self.maze_armed==3 and self.tune_manifest is not None:
             if self.tune_started or self.tune_target is None or self.tune_ack!=self.tune_target or self.arc_level_ack!=3:
                 self.maze_note.set("Auto tuning: use Next / Apply and wait for matching ACK.");return
-        if self.maze_armed==3 and self.tune_manifest is None and self.tune_ack not in (None,TUNE_BASE):
-            self.maze_note.set("Restore default geometry before ordinary START.");return
+        if self.maze_armed==3 and self.tune_manifest is None and self.tune_ack!=TUNE_BASE:
+            self.maze_note.set("Restore defaults and wait for geometry ACK before ordinary Mode 3 START.");return
         if self.arc_pending:
             self.maze_note.set("Complete or cancel Arc export before START.")
             return
@@ -1869,6 +1870,8 @@ class Dashboard:
         if line.startswith("MAZE,ARMED,"):
             try:self.maze_armed=int(kv_fields(line)["mode"])
             except (ValueError,KeyError):self.maze_armed=0
+            if self.maze_armed==3 and not self._replaying and not self.arc_pending:
+                self.tune_ack=None;self.reader._enqueue(b"jQ;")
             self.maze_note.set(line)
         elif line.startswith(("MAZE,COUNTDOWN,","MAZE,START,")):
             self.maze_running=True
