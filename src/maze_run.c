@@ -8,6 +8,8 @@
 #include "longitudinal_cal_core.h"
 #include "turn_arc_approach.h"
 #include "turn_arc_core.h"
+#include "arc_diag_trace.h"
+#include "arc_diag_wire.h"
 #include "mode_test_resources.h"
 #include "flash_storage.h"
 #include "flash_record_format.h"
@@ -135,6 +137,21 @@ static int32_t start_l,start_r,last_l,last_r,dl,dr,target_counts;
 /* Diagnostic-only run-relative hardware counts and arc sequence. */
 static int32_t run_origin_l,run_origin_r;
 static uint32_t diag_arc_id;
+/* Opt-in observer only: no diagnostic output is fed into a control law. */
+static AD_Trace diag_trace;
+static AD_Export diag_export;
+static uint8_t diag_level; /* Reset always OFF. */
+static volatile uint8_t diag_capture,diag_end_requested,diag_end_fault,diag_export_pending;
+static uint8_t diag_has_data,diag_export_started,diag_fault_seen;
+static uint8_t diag_frame_active,diag_frame_n;
+static char diag_frame[10];
+static uint32_t diag_frame_ms,diag_run_id,diag_origin_us,diag_end_ms;
+static uint32_t diag_tick,diag_last_arc_tick,diag_last_ir_scan,diag_last_mpu_seq;
+static uint8_t diag_last_mask,diag_last_sat,diag_tick_ir,diag_tick_imu,diag_ref_valid,diag_steer_valid;
+static volatile uint8_t diag_chain_align_pending;
+static uint8_t diag_lat_valid;
+static float diag_lat,diag_ref_l,diag_ref_r,diag_steer;
+static void diag_service(uint32_t now,uint8_t other_busy);
 static TurnArc_Config arc_cfg;
 static TurnArc_State arc;
 static TAA_State arc_approach;
@@ -257,7 +274,8 @@ static void values(void){
     BT_Printf("MAZE,VALUES,size=%u,gx1=%u,gy1=%u,gx2=%u,gy2=%u,end_mode=%u,exp_pps=%u,fast_pps=%u,known_cells=%u,solved=%u,flash=%u,busy=%u\r\n",
         grid.size,grid.gx1,grid.gy1,grid.gx2,grid.gy2,grid.end_mode,explore_pps,fast_pps,known,grid.solved_flag,flash_ok,(unsigned)MazeRun_Busy());
 }
-void MazeRun_Report(void){values();if(phase==IDLE)queue_map("MAZE");}
+static void diag_report(void);
+void MazeRun_Report(void){values();if(phase==IDLE){diag_report();queue_map("MAZE");}}
 static uint8_t pair_ok(uint16_t on,uint16_t off){return on>off && on<=4095U;}
 static const char *load_cal(void){
     Flash_DWCenter dc;
@@ -382,6 +400,7 @@ static uint8_t plan_astar(void){
 static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t resources,uint32_t now,uint8_t other_busy,const char *trigger){
     uint8_t sm=selected_mode(m);float a,g;IR_WallSnapshot s;
     if(!sm || phase!=IDLE || other_busy || !Motor_OutputsLocked() || Board_ButtonPressed() || Board_GetClockFault() || !Control_IsRunning()){reject("NOT_IDLE");return;}
+    if(diag_export_pending){reject("ARC_EXPORT_PENDING");return;}
     if(sm==6U){
         (void)Maze_Init(&grid,grid.size,grid.gx1,grid.gy1,grid.gx2,grid.gy2,grid.end_mode);
         px=py=dir=0U;
@@ -404,6 +423,13 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
     endpoint_align_req=full_map_done=0U;side_align_dir=side_align_final=0xFFU;
     arc_armed=arc_started_pending=arc_pose_pending=0U;arc_entry_lat_mm=0.0f;arc_blind_chain=0U;
     diag_arc_id=0U;run_origin_l=Encoder_GetLeftCount();run_origin_r=Encoder_GetRightCount();
+    AD_Reset(&diag_trace);
+    diag_run_id=micros();if(!diag_run_id)diag_run_id=1U;
+    diag_origin_us=diag_run_id;
+    diag_tick=diag_last_arc_tick=diag_last_ir_scan=diag_last_mpu_seq=0U;
+    diag_last_mask=diag_last_sat=diag_fault_seen=diag_lat_valid=diag_chain_align_pending=0U;
+    diag_has_data=diag_export_started=diag_end_requested=diag_end_fault=0U;
+    diag_capture=0U; /* Enable only after the normal countdown succeeds. */
     if(sm==2U)memset(grid.visited,0,sizeof grid.visited);
     fast_terminal_pps=fminf(MAZE_ARC_SPEED_MM_S,(float)fast_pps/TURN_ARC_COUNTS_PER_MM)*TURN_ARC_COUNTS_PER_MM;
     uint8_t sm_fast=(sm==3U || sm==4U || sm==5U);
@@ -623,6 +649,7 @@ static void step_arc(int32_t l,int32_t r){
     int16_t pl=0,pr=0;
     DriveWheel_StepSigned(&wheels,&cfg,ref_l,ref_r,
                           Encoder_GetLeftSpeedPPS(),Encoder_GetRightSpeedPPS(),&pl,&pr);
+    if(diag_capture){diag_ref_l=ref_l;diag_ref_r=ref_r;diag_ref_valid=1U;}
     Motor_SetPairPermille(pl,pr);
 }
 
@@ -726,6 +753,7 @@ static void step_smooth_path(void){
     }
     int16_t pl=0,pr=0;
     DriveWheel_StepSigned(&wheels,&DriveWheel_CorridorDefault,left,right,speed_l,speed_r,&pl,&pr);
+    if(diag_capture){diag_ref_l=left;diag_ref_r=right;diag_ref_valid=1U;}
     Motor_SetPairPermille(pl,pr);
 }
 
@@ -734,7 +762,7 @@ static uint8_t front_wall_visible(uint16_t fl,uint16_t fr){
     uint16_t f_lost_r=(ir_cal.open_r90<fa_ref.r90)?(uint16_t)(ir_cal.open_r90+(fa_ref.r90-ir_cal.open_r90)/6U):(uint16_t)(fa_ref.wall_off_r90/2U);
     return (uint8_t)(fl>=f_lost_l && fr>=f_lost_r);
 }
-void MazeRun_Tick(void){
+static void maze_control_tick(void){
     uint8_t st=phase;if(st==IDLE || st==FAILED)return;
     if(Board_ButtonPressed()){key_latch=1U;fail("STOP");return;}
     if(Board_GetClockFault()){fail("CLOCK_FAULT");return;}
@@ -755,7 +783,9 @@ void MazeRun_Tick(void){
     if(Motor_OutputsLocked()){fail("MOTOR_LOCKED");return;}
     if(!fresh_imu(run_mpu,&yaw,&gz)){if(++imu_stale_ticks>=10U)fail("IMU_STALE");return;}
     imu_stale_ticks=0U;
+    if(diag_capture)diag_tick_imu=1U;
     if(Control_GetWallIRSnapshot(&ir)!=IR_WALL_VALID){fail("IR_STALE");return;}
+    if(diag_capture)diag_tick_ir=1U;
     if(++ticks>30000U){fail("SEGMENT_TIMEOUT");return;}
     int32_t l=Encoder_GetLeftCount(),r=Encoder_GetRightCount();
     dl=l-start_l;dr=r-start_r;
@@ -838,6 +868,7 @@ void MazeRun_Tick(void){
         if(lat_n){
             float lat_meas=clampf(lat_sum/(float)lat_n,-12.0f,12.0f);
             arc_entry_lat_mm=clampf(arc_entry_lat_mm+0.25f*(lat_meas-arc_entry_lat_mm),-12.0f,12.0f);
+            if(diag_capture){diag_lat=arc_entry_lat_mm;diag_lat_valid=1U;}
         }
     }
     if(ticks==1U || ticks%2U==0U){
@@ -963,8 +994,143 @@ void MazeRun_Tick(void){
                              200.0f,&ref_l,&ref_r);
     DriveWheel_StepForwardReserve(&wheels,&wheel_cfg,SLOW_STEER_RESERVE_PWM,ref_l,ref_r,
                                   Encoder_GetLeftSpeedPPS(),Encoder_GetRightSpeedPPS(),&pl,&pr);
+    if(diag_capture){diag_ref_l=ref_l;diag_ref_r=ref_r;diag_ref_valid=1U;diag_steer=steer;diag_steer_valid=1U;}
     Motor_SetPairPermille(pl,pr);
 }
+
+/* Samples are snapshots after the normal control step. No sensor transaction,
+ * printf, UART, allocation or flash operation occurs in the observer. */
+static uint8_t diag_path_arc(uint8_t st){
+    return st==SMOOTH_PATH && path_leg<path.count && path.legs[path_leg].kind!=MAZE_PATH_STRAIGHT;
+}
+static int16_t diag_i16(float v){
+    if(!isfinite(v))return 0;
+    v=clampf(v,-32768.0f,32767.0f);
+    return (int16_t)v;
+}
+static uint8_t diag_wall_mask(void){
+    return (uint8_t)((ir.ema10_adc[IR_WALL_L0]>=ir_cal.wall_on_l0?1U:0U)|
+        (ir.ema10_adc[IR_WALL_R0]>=ir_cal.wall_on_r0?2U:0U)|
+        ((ir.ema10_adc[IR_WALL_L90]>=fa_ref.wall_on_l90 &&
+          ir.ema10_adc[IR_WALL_R90]>=fa_ref.wall_on_r90)?4U:0U));
+}
+static uint8_t diag_windows_active(void){
+    for(unsigned i=0;i<AD_WINDOWS;i++)if(diag_trace.windows[i].active)return 1U;
+    return 0U;
+}
+void MazeRun_Tick(void){
+    if(!diag_capture){maze_control_tick();return;}
+    uint8_t before=phase,was_path=diag_path_arc(before);
+    uint8_t was_arc=(uint8_t)(before==ARC || was_path);
+    uint32_t prev_id=diag_arc_id;
+    diag_tick_imu=diag_tick_ir=diag_ref_valid=diag_steer_valid=0U;
+    maze_control_tick();
+    uint8_t after=phase,is_path=diag_path_arc(after);
+    uint8_t in_arc=(uint8_t)(after==ARC || is_path);
+    uint8_t entered=(uint8_t)(in_arc && (!was_arc || prev_id!=diag_arc_id));
+    uint8_t exited=(uint8_t)(was_arc && (!in_arc || prev_id!=diag_arc_id));
+    diag_tick++;
+    if(was_arc || in_arc)diag_last_arc_tick=diag_tick;
+    uint8_t relevant=(uint8_t)(was_arc || in_arc || arc_armed ||
+        (diag_last_arc_tick && diag_tick-diag_last_arc_tick<=100U) || diag_chain_align_pending);
+    uint8_t fault=(uint8_t)((after==FAILED || diag_end_fault) && !diag_fault_seen);
+    if(fault){diag_fault_seen=1U;diag_end_fault=0U;}
+    /* A stop outside an arc is not an arc fault, but never loses a prior capture. */
+    if(diag_end_requested && !fault && !diag_windows_active()){
+        diag_capture=0U;return;
+    }
+    AD_Sample sample={0};
+    sample.timestamp_us=micros()-diag_origin_us;
+    sample.enc_l=(int32_t)((uint32_t)Encoder_GetLeftCount()-(uint32_t)run_origin_l);
+    sample.enc_r=(int32_t)((uint32_t)Encoder_GetRightCount()-(uint32_t)run_origin_r);
+    sample.yaw_cd=diag_i16(yaw*100.0f);sample.gz_d10=diag_i16(gz*10.0f);
+    sample.l0=ir.ema10_adc[IR_WALL_L0];sample.r0=ir.ema10_adc[IR_WALL_R0];
+    Motor_GetAppliedPairPermille(&sample.pwm_l,&sample.pwm_r);
+    uint8_t mask=diag_wall_mask();
+    uint32_t imu_seq=run_mpu?run_mpu->published_sequence:0U;
+    sample.flags=(uint8_t)(mask|(diag_tick_ir?8U:0U)|(diag_tick_imu?16U:0U)|
+        (diag_tick_ir && ir.scan_count!=diag_last_ir_scan?32U:0U)|
+        (diag_tick_imu && imu_seq!=diag_last_mpu_seq?64U:0U)|(fault?128U:0U));
+    if(diag_tick_ir)diag_last_ir_scan=ir.scan_count;
+    if(diag_tick_imu)diag_last_mpu_seq=imu_seq;
+    const TurnArc_State *state=in_arc?(is_path?&path_arc:&arc):((was_arc && !was_path)?&arc:0);
+    if(state){
+        sample.arc_id=(uint16_t)(in_arc?diag_arc_id:prev_id);
+        sample.phase=state->phase;
+        sample.w_ref_d10=diag_i16(state->w_target_dps*10.0f);
+        sample.w_cmd_d10=diag_i16(state->w_cmd_dps*10.0f);
+    }
+    uint8_t saturated=(uint8_t)((abs(sample.pwm_l)>=1000?1U:0U)|(abs(sample.pwm_r)>=1000?2U:0U));
+    uint16_t reasons=(uint16_t)((exited?1U:0U)|(entered?2U:0U)|
+        (diag_tick_ir && mask!=diag_last_mask?4U:0U)|
+        ((saturated&~diag_last_sat)?8U:0U)|(diag_chain_align_pending?16U:0U));
+    diag_last_mask=mask;diag_last_sat=saturated;diag_chain_align_pending=0U;
+    if(diag_level>=3U){
+        AD_Push(&diag_trace,&sample);
+        if(relevant && reasons && !diag_end_requested)(void)AD_Trigger(&diag_trace,reasons,0U);
+        if(fault && relevant)(void)AD_Trigger(&diag_trace,(uint16_t)(0x8000U|reasons),1U);
+    }
+    if(relevant && (!diag_end_requested || fault) && (diag_tick%5U==0U || fault)){
+        AD_DebugSample d={0};d.fast=sample;
+        d.l45=ir.ema10_adc[IR_WALL_L45];d.r45=ir.ema10_adc[IR_WALL_R45];
+        d.l90=ir.ema10_adc[IR_WALL_L90];d.r90=ir.ema10_adc[IR_WALL_R90];
+        d.sp_l=diag_i16(Encoder_GetLeftSpeedPPS());d.sp_r=diag_i16(Encoder_GetRightSpeedPPS());
+        d.ref_l=diag_i16(diag_ref_l);d.ref_r=diag_i16(diag_ref_r);
+        d.fwd_d10=diag_i16(arc_forward_mm*10.0f);d.out_d10=diag_i16(arc_outgoing_mm*10.0f);
+        d.lat_d10=diag_i16(diag_lat*10.0f);d.steer_d10=diag_i16(diag_steer*10.0f);
+        d.ir_scan=(uint16_t)ir.scan_count;d.imu_seq=(uint16_t)imu_seq;
+        d.valid=(uint16_t)((diag_lat_valid && !is_path?1U:0U)|
+            ((after==ARC || (was_arc&&!was_path))?2U:0U)|(state?4U:0U)|
+            (diag_ref_valid?8U:0U)|(diag_steer_valid?32U:0U)|(saturated<<6));
+        AD_PushDebug(&diag_trace,&d);
+        if(fault)AD_FreezeDebug(&diag_trace,2U);
+    }
+    if(diag_end_requested && !diag_windows_active())diag_capture=0U;
+}
+static void diag_report(void){
+    BT_Printf("MAZE,ARC_DIAG,level=%u,pending=%u,run=%lu\r\n",
+        diag_level,diag_export_pending,(unsigned long)diag_run_id);
+}
+static void diag_service(uint32_t now,uint8_t other_busy){
+    if(!diag_export_pending || other_busy || !Motor_OutputsLocked())return;
+    if(diag_capture){
+        if(now-diag_end_ms<100U)return;
+        /* If control is no longer scheduled, export explicitly partial windows. */
+        uint32_t p=irq_lock();diag_capture=0U;irq_unlock(p);
+    }
+    if(!diag_export_started){
+        AD_ExportStart(&diag_export,diag_run_id);diag_export_started=1U;
+    }
+    if(!diag_export.stage)return; /* Retain RAM until host ACK or cancel. */
+    BT_Profile_t profile;BT_GetProfile(&profile);
+    if(profile.tx_queue>512U)return;
+    uint8_t packet[AD_WIRE_MAX];AD_Export next;
+    uint16_t n=AD_ExportFrame(&diag_trace,&diag_export,&next,packet);
+    if(n && BT_TrySendData(packet,n))diag_export=next;
+}
+static void diag_command(void){
+    if(phase!=IDLE || !Motor_OutputsLocked()){reject("ARC_DIAG_BUSY");return;}
+    if(diag_frame_n==1U && diag_frame[0]>='0' && diag_frame[0]<='3'){
+        if(diag_export_pending){reject("ARC_EXPORT_PENDING");return;}
+        diag_level=(uint8_t)(diag_frame[0]-'0');
+    }else if(diag_frame_n==1U && diag_frame[0]=='C'){
+        uint32_t p=irq_lock();diag_capture=0U;diag_export_pending=0U;irq_unlock(p);
+        diag_export_started=0U;
+    }else if(diag_frame_n==1U && diag_frame[0]=='R' && diag_has_data){
+        diag_export_pending=1U;diag_export_started=0U;diag_end_ms=millis();
+    }else if(diag_frame_n==9U && diag_frame[0]=='A'){
+        uint32_t id=0U;
+        for(unsigned i=1;i<9U;i++){
+            char c=diag_frame[i];unsigned n=(c>='0'&&c<='9')?(unsigned)(c-'0'):
+                (c>='a'&&c<='f')?(unsigned)(c-'a'+10):(c>='A'&&c<='F')?(unsigned)(c-'A'+10):16U;
+            if(n>15U){reject("ARC_ACK_FORMAT");return;}id=(id<<4)|n;
+        }
+        if(!diag_export_started || diag_export.stage || id!=diag_run_id){reject("ARC_ACK_INVALID");return;}
+        diag_export_pending=0U;
+    }else{reject("ARC_DIAG_FRAME");return;}
+    diag_report();
+}
+
 static int classify_mid(uint16_t v,uint16_t on,uint16_t off){
     uint16_t mid=(uint16_t)((uint32_t)off+((uint32_t)(on-off)*2U)/5U);
     return v>=mid?1:0;
@@ -1046,7 +1212,7 @@ static void arm_arc(void){
     if(diff!=1U && diff!=3U){arc_blind_chain=0U;reason="NO_TURN";goto done_arm;}
     if(arc_blind_chain>=5U &&
        (grid.walls[cy][cx]&((1U<<dir)|(1U<<((dir+3U)&3U))|(1U<<((dir+1U)&3U))))!=0U){
-        arc_blind_chain=0U;reason="CHAIN_ALIGN";goto done_arm;
+        arc_blind_chain=0U;reason="CHAIN_ALIGN";if(diag_capture)diag_chain_align_pending=1U;goto done_arm;
     }
     TurnArc_Config cfg;
     TurnArc_GetPreset(is_fast_mode()?FAST_TURN_PRESET:TURN_ARC_SS90E,diff==3U?1:-1,&cfg);
@@ -1086,7 +1252,7 @@ static void arm_arc(void){
             arc_origin_counts=seg_last_center_counts;
             arc_scan=0U;
             arc_defer_logged=0U;
-            arc_entry_lat_mm=0.0f;
+            arc_entry_lat_mm=0.0f;diag_lat_valid=0U;diag_lat=0.0f;
             arc_armed=1U;
             armed=1U;
         }else{
@@ -1345,8 +1511,10 @@ static void countdown(uint32_t now){
     }
     if(!center_l || !center_r){fail("NEED_CENTERED_START");return;}
     north_yaw=a;Board_StatusLed(1U);started=now;last_log=now;
+    diag_origin_us=micros();diag_capture=(uint8_t)(diag_level>=2U);
     BT_Printf("MAZE,START,mode=%u,size=%u,end_mode=%u,speed_pps=%u,pwm_max=%u,pwm_reserve=%u,pivot_pwm_max=%u,gx1=%u,gy1=%u,gx2=%u,gy2=%u,lr=%u,rr=%u,fast_pps=%u,arc_safe_pps=%u,arc_speed10=%u\r\n",
        mode,grid.size,grid.end_mode,dw_cfg.speed_pps,(unsigned)wheel_cfg.max_pwm,(unsigned)SLOW_STEER_RESERVE_PWM,(unsigned)SLOW_PIVOT_PWM,grid.gx1,grid.gy1,grid.gx2,grid.gy2,center_l,center_r,fast_pps,(unsigned)MAZE_ARC_WHEEL_SAFE_PPS,(unsigned)lroundf(MAZE_ARC_SPEED_MM_S*10.0f));
+    BT_Printf("MAZE,ARC_DIAG_RUN,run=%lu,level=%u\r\n",(unsigned long)diag_run_id,diag_level);
     if(is_fast_mode())BT_Printf("MAZE,PLAN,cells=%u,fast_pps=%u\r\n",fast_count,fast_pps);
     set_wait(COUNTDOWN,OBSERVE,now);
 }
@@ -1421,6 +1589,7 @@ void MazeRun_Service(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t resources,u
     uint8_t sm=selected_mode(m);
     if(frame_active && now-frame_start>=1000U)frame_active=0U;
     if(phase==IDLE){
+        diag_service(now,other_busy);
         if(sm!=armed_mode){
             armed_mode=sm;hand_state=hand_timing=0U;arm_cal_ok=0U;
             if(sm){
@@ -1430,7 +1599,7 @@ void MazeRun_Service(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t resources,u
             }
         }
         map_service(now);
-        if(sm==2U && !key_latch)hand_service(m,mpu,resources,now,other_busy);
+        if(sm==2U && !key_latch && !diag_export_pending)hand_service(m,mpu,resources,now,other_busy);
         return;
     }
     if(sm!=mode || resources!=RES_ALL || other_busy || !Control_IsRunning())fail("RESOURCE_LOST");
@@ -1581,8 +1750,12 @@ void MazeRun_Service(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t resources,u
         }
         BT_Printf("MAZE,RESULT,reason=%s,mode=%u,ms=%lu,steps=%u,x=%u,y=%u,dir=%u,solved=%u,locked=%u,drops=%lu,ev_drops=%lu\r\n",
             why,mode,(unsigned long)(now-started),steps,px,py,dir,grid.solved_flag,(unsigned)Motor_OutputsLocked(),(unsigned long)log_drops,(unsigned long)ev_drops);
-        uint32_t p=irq_lock();phase=IDLE;irq_unlock(p);
+        uint32_t p=irq_lock();
+        if(diag_capture){diag_has_data=1U;diag_export_pending=1U;diag_export_started=0U;
+            diag_end_ms=now;diag_end_fault=(uint8_t)(st==FAILED && !diag_fault_seen);diag_end_requested=1U;}
+        phase=IDLE;irq_unlock(p);
         hand_state=hand_timing=0U;values();queue_map("MAZE");
+        if(diag_export_pending)diag_report();
     }
 }
 static void apply_frame(uint8_t resources,uint8_t other_busy){
@@ -1597,7 +1770,21 @@ static void apply_frame(uint8_t resources,uint8_t other_busy){
     values();queue_map("CONFIG");
 }
 uint8_t MazeRun_Consume(char c,const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t resources,uint32_t now,uint8_t other_busy){
-    if(c=='P' && (MazeRun_Busy() || frame_active || MazeRun_Selected(m))){frame_active=0U;MazeRun_Abort();return 1U;}
+    if(c=='P' && (MazeRun_Busy() || frame_active || diag_frame_active || MazeRun_Selected(m))){frame_active=diag_frame_active=0U;MazeRun_Abort();return 1U;}
+    if(diag_frame_active){
+        if(now-diag_frame_ms>=1000U || c=='G' || c=='N' || c=='K' || c=='?'){
+            diag_frame_active=0U;
+            if(c=='G'){reject("ARC_DIAG_FRAME_ABORTED");return 1U;}
+        }else{
+            if(c==';'){diag_frame_active=0U;diag_command();return 1U;}
+            if(diag_frame_n<sizeof diag_frame)diag_frame[diag_frame_n++]=c;
+            return 1U;
+        }
+    }
+    if(c=='j' && phase==IDLE && !frame_active && (MazeRun_Selected(m)||diag_export_pending)){
+        diag_frame_active=1U;diag_frame_n=0U;diag_frame_ms=now;return 1U;
+    }
+    if(c=='G' && diag_export_pending){reject("ARC_EXPORT_PENDING");return 1U;}
     if(MazeRun_Busy()){
         frame_active=0U;
         if(c=='N' || c=='K'){MazeRun_Abort();return 1U;}
