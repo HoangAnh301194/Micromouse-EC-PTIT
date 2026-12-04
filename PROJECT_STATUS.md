@@ -1,5 +1,13 @@
 # PROJECT_STATUS — Micromouse STM32F411CEU6
 
+## Fault-aware Transition Auto Tuning V3 — arc-debug (2026-12-05 ICT)
+
+- Base logs through 119738a: 4000 PPS uses scaled SS90F, not requested high-speed geometry; 7500 PPS baseline failed twice at ARC_EXIT_POSE. V3 requires high-speed Mode 3 / fast PPS >=4500 / Level 3, freezes acknowledged session config and planned route CRC, verifies effective config per arc. No V2 log in V3 rankings.
+- RAM-only explicit one-shot trial (including baseline), locked motor at Apply, SPP START within 120 s, route rechecked, reset defaults at result or mode switch. jD; restores/disarms. Existing PID, clamp, CHAIN_ALIGN, safety guards and calibration Flash retained. No auto-start or auto-deploy.
+- Fixed normal entry 3.5 mm; 8 combinations chain 2.5/3.5/4.5, exit 7/8/9, combined added length <=3 mm. Nominal budget 7.1 mm minus added length >=4.1 mm is a conservative arithmetic screen, not measured clearance. No 10/11 mm or automatic expansion. Stage 1 exit sweep; stage 2 neighbors of best validated exit; max 24 runs. Three successful repeats for rank, mean + 0.5 sample std. Fault-aware excludes ARC_EXIT_POSE/YAW_LIMIT with complete evidence, requires recorded operator safety review before next candidate. Other faults, changed profile/route, lost trace or disconnect block.
+- Per-arc effective cfg and start distance in ARC_SUMMARY; report V3 transition Exit+Gap+Entry, gyro and L0/R0/L45/R45 trends; shadow pose and signed raw-clamp/applied offset separation. Legacy 04:26:19 replay finds 9 short transitions, mean 93.874 ms, ARC10→12 L0 +1571 ADC, L45 +1461 ADC. Proxies only; no ground truth clearance/pose.
+- Independent CI #715 at bad05e9 PASS V3 native/host regression and both firmware builds; mode_menu_96m RAM 107356/131072, Flash 165816/262144 B. Later host report and Dashboard commits at 0f96a6e: CI #717 host regression passed, final build status to be checked. Production TAA_LATE remains FAIL. V3 physical robot and live GUI unqualified; no optimal parameters claimed. No merge to giomuadongbac. See [V3 guide](docs/system_debug/ARC_TRANSITION_AUTO_TUNING_V3.md).
+
 ## Turn Arc Geometry Auto Tuning V2 — arc-debug (2026-12-05 ICT)
 
 - Merged giomuadongbac into arc-debug at `0b7c887` (source `3735fc8`), not vice versa; post-merge robot traces at `016b1bb` show repeatable return-chain IR proximity increases and 2 Mode 3 failures even at Level 0.
