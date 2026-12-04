@@ -26,10 +26,10 @@ int main(void) { return ClassicSppRateDiag_Main(); }
 int main(void) { return FlashMapDiag_Main(); }
 #else
 int Main_Runtime(void);
-#if defined(DIAG_FUSION_SHADOW)
+#if defined(DIAG_FUSION_SHADOW) || defined(DIAG_BENCH_METHOD)
 #include "stm32f4xx.h"
 #if !defined(__ARM_FP) || !(__ARM_FP & 4)
-#error "Diagonal shadow requires Cortex-M4F single precision hardware FP"
+#error "Diagonal experiment requires Cortex-M4F single precision hardware FP"
 #endif
 /* CMSIS SystemInit normally enables CP10/11. Explicitly ensure access
  * before application code, including any floating-point ISR, can run.
