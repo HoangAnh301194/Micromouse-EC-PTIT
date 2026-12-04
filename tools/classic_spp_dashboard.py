@@ -866,6 +866,19 @@ class Dashboard:
         if self.arc_pending and messagebox.askyesno("Cancel Arc export","Discard the pending export? The RAM copy may be overwritten by the next run."):
             self.reader._enqueue(b"jC;")
 
+    def _arc_analyze(self,base):
+        # Analysis and matplotlib run outside the Tk/SPP event handlers.
+        def job():
+            import subprocess
+            import sys
+            try:
+                with base.with_suffix(".analysis_process.txt").open("w",encoding="utf-8") as out:
+                    subprocess.run([sys.executable,str(Path(__file__).with_name("arc_diag_analysis.py")),str(base)],
+                                   stdout=out,stderr=subprocess.STDOUT,check=False)
+            except OSError:
+                pass
+        threading.Thread(target=job,daemon=True).start()
+
     def _arc_receive_bundle(self,bundle):
         self.arc_pending=True
         if not bundle.get("transfer_ok"):
@@ -882,6 +895,7 @@ class Dashboard:
         except (OSError,ValueError) as exc:
             self.arc_status.set("Arc file save failed; retry: "+str(exc))
             return
+        self._arc_analyze(base)
         ack=self.reader._enqueue(f"jA{run:08X};".encode("ascii"))
         self.arc_status.set(f"Arc export saved: {len(bundle['transition'])} transition / {len(bundle['debug'])} debug samples; "+("waiting ACK" if ack else "ACK queue failed, retry"))
 
@@ -2024,6 +2038,10 @@ class Dashboard:
                 # Disk permissions/full disk must never break SPP event processing.
                 self._logging_disabled = True
                 self.status.set("Auto-save failed: %s (reconnect to retry)" % exc)
+        if line.startswith("MAZE,RESULT,") and not self._replaying and not self._logging_disabled and self.arc_level_ack in (None,0,1):
+            base=self.dual_log.last_saved_path
+            if base and base==self.dual_log.paths.get("MAZE"):
+                self._arc_analyze(base)
         # Encoder parent is navigation only; never turn on logging here.
         if line == "Selected mode 1: Calibration":
             self.active_test_name="Calibration"
