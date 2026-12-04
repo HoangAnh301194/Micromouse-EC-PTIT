@@ -41,7 +41,7 @@ def score(base):
     out=dict(run=base.name,params=p,mode=start.get("mode"),level=origin.get("level"),
              config=[start.get(k) for k in CONFIG],reason=result.get("reason","MISSING_RESULT"),
              route=[[a.get(k) for k in ("x","y","h_in45","h_out45","turn")] for a in arcs],
-             arcs=len(arcs),eligible=False,cost=None,metrics={},proxies_only=True)
+             arcs=len(arcs),eligible=False,cost=None,metrics={},proxies_only=True,run_id=origin.get("run"))
     if out["reason"]!="DONE":return out
     if out["mode"]!="3" or origin.get("level")!="3" or not arcs:
         out["reason"]="NOT_MODE3_LEVEL3";return out
@@ -50,6 +50,13 @@ def score(base):
         tr=json.loads(base.with_suffix(".arc_transfer.json").read_text(encoding="utf-8"))
         if not tr.get("transfer_ok") or not tr.get("capture_complete") or int(tr["run"])!=int(origin["run"]):
             raise ValueError("trace incomplete")
+        if tagged:
+            debug=read_csv(base.with_suffix(".arc_debug.csv"))
+            transition=read_csv(base.with_suffix(".arc_transition.csv"))
+            if len(debug)!=int(tr["expected_debug"]) or len(transition)!=int(tr["expected_transition"]) or not debug or not transition:
+                raise ValueError("trace CSV missing or truncated")
+            if len({r["index"] for r in debug})!=len(debug) or len({(r["window"],r["index"]) for r in transition})!=len(transition):
+                raise ValueError("duplicate trace samples")
         if result.get("locked")!="1" or any(int(result[k])!=0 for k in ("drops","ev_drops","arc_sum_drops")):
             raise ValueError("loss or unlocked")
         if any(a.get("result")!="DONE" or a.get("geom_valid")!="1" or a.get("offset_valid")!="1" or a.get("pose_ok")!="1" for a in arcs):
@@ -82,7 +89,7 @@ def score(base):
               .15*metrics["ir_near_mean"]/2)
         out.update(eligible=tagged,cost=cost,metrics=metrics)
         if not tagged:out["reason"]="LEGACY_DESCRIPTIVE_ONLY"
-    except (KeyError,ValueError,TypeError,ZeroDivisionError,OSError) as exc:
+    except (KeyError,ValueError,TypeError,ZeroDivisionError,OverflowError,OSError) as exc:
         out["reason"]="INVALID_EVIDENCE: "+str(exc)
     return out
 
