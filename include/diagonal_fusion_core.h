@@ -19,11 +19,19 @@ typedef struct {
     float history[DIAG_HISTORY][DIAG_HYPOTHESES];
     float total[DIAG_HYPOTHESES], distances[DIAG_HISTORY];
     float s0, last_s, last_yaw, last_update_s;
-    float pending_travel, pending_dt;
+    float motion_total;
+    /* Cooperative measurement job. Work() performs one bounded slice. */
+    float job_s, job_motion, job_y[4];
+    float job_med[5][4], job_spread[5][4], job_cost[41], job_residual[41];
+    float job_phase, job_margin;
+    uint8_t job_stage, job_i, job_ready;
     uint8_t head, count, started;
     DiagFusionOutput out;
 } DiagFusion;
 void DiagFusion_Reset(DiagFusion *s,float initial_mm);
 void DiagFusion_Predict(DiagFusion *s,float distance_mm,float yaw_error_deg,float dt_s);
+uint8_t DiagFusion_Begin(DiagFusion *s,float distance_mm,const uint16_t adc[4]);
+uint8_t DiagFusion_Work(DiagFusion *s,const DiagLut *lut);
+/* Synchronous convenience wrapper for host replay, not motion foreground. */
 void DiagFusion_Measure(DiagFusion *s,const DiagLut *lut,float distance_mm,const uint16_t adc[4]);
 #endif
