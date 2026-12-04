@@ -1340,9 +1340,9 @@ static void shadow_service(uint32_t now){
     uint8_t leg=path_leg;
     float s=path_distance;
     float h=active?DriveHeading_WrapDeg(yaw-(north_yaw-path.legs[leg].heading*45.0f)):0.0f;
-    float cross=0.0f;
-    if(active){float hd=path.legs[leg].heading*45.0f*PATH_RAD;
-        cross=(path.legs[leg].y-path_y)*sinf(hd)-(path.legs[leg].x-path_x)*cosf(hd);}
+    /* Snapshot only inside IRQ lock. Compute diagnostics at measurement capture. */
+    float dx=active?path.legs[leg].x-path_x:0.0f,dy=active?path.legs[leg].y-path_y:0.0f;
+    uint8_t heading45=active?path.legs[leg].heading:0U;
     uint32_t start=started;
     irq_unlock(p);
     if(!active){shadow_active=0;return;}
@@ -1486,7 +1486,9 @@ static void shadow_service(uint32_t now){
         shadow_measure_s=s;shadow_scan=v.scan_count;
         shadow_job_us=micros();
         if(DiagFusion_Begin(&shadow,s,a)){
-            memcpy(shadow_q.sample_adc,a,sizeof a);shadow_q.sample_cross=cross;shadow_q.sample_heading=h;
+            memcpy(shadow_q.sample_adc,a,sizeof a);
+            float hd=heading45*45.0f*PATH_RAD;
+            shadow_q.sample_cross=dy*sinf(hd)-dx*cosf(hd);shadow_q.sample_heading=h;
             shadow_q.job_ms=now-start;
         }else shadow_q.saturated++;
     }
