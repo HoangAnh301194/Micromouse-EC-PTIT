@@ -90,6 +90,6 @@ mode_menu_96m RAM 107356/131072, Flash 165816/262144 bytes. Static RAM
 remaining 23716 B is not stack measurement. Legacy trace 04:26:19: 9 short
 transitions, mean 93.874 ms, ARC10 to ARC12 L0 +1571 ADC, L45 +1461 ADC;
 not eligible as V3 evidence. Full production regression still fails at
-TAA_LATE (existing blocker). Later host report/dashboard commits need their
-own CI check. No V3 GUI/hardware validation, no optimal geometry claim,
+TAA_LATE (existing blocker). Final implementation at 0f96a6e: independent CI #717 (47433119469)
+PASS native/host regression and both firmware builds; same RAM/Flash usage. No V3 GUI/hardware validation, no optimal geometry claim,
 no Bayesian/adaptive controller or merging to giomuadongbac.
