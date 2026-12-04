@@ -1,5 +1,14 @@
 # PROJECT_STATUS — Micromouse STM32F411CEU6
 
+## Arc Motion Diagnostic V1 — arc-debug (2026-12-05 ICT)
+
+- Feature branch only, from `2cb1b65`; no merge to giomuadongbac. Default level OFF. Maze modes 2–5 observer, extended 20 Hz CSV, per-arc summary, 200 Hz buffer, 1 kHz event windows, post-lock CRC/sequence checked export and dashboard/analysis added.
+- Independent CI run 47410730784 at `dd6bb14`: PASS native trace, wire, host protocol/analysis, SPP parser and PlatformIO builds (mode_menu_96m, genericSTM32F411CE). mode_menu_96m static RAM 107,148 / 131,072 B (81.7%), Flash 162,796 / 262,144 B (62.1%). Static remaining RAM 23,924 B is not measured stack margin.
+- Full production CI still FAILS at existing Turn Arc Approach test assertion `sample(&state, 300.0f, 0, 0, 1) == TAA_LATE`; no control changes to hide it. Merge blocked.
+- Remaining: shared Mode 7 diagnostic integration, robust preservation of a selected earlier 200 Hz chain within RAM budget, exact geometric reference/pose evaluation, whole TIM11 and stack instrumentation, board/SPP/STOP/START and maze validation. No hardware qualification claimed.
+- Details: [Arc diagnostic V1 guide](docs/system_debug/ARC_MOTION_DIAGNOSTIC_V1.md).
+
+
 **Ngày cập nhật:** 03/12/2026 (UTC+7). **Nhánh làm việc:** `giomuadongbac` (nền log gốc `5241d3a` / firmware `c552fcb`). Đây là hồ sơ ngữ cảnh dự án để agent/chat mới tiếp tục mà không cần đọc toàn bộ lịch sử.
 
 **Nguyên tắc:** trạng thái *đã bàn giao* chỉ áp dụng trong phạm vi đã kiểm tra; CI PASS không thay thế phép đo trên MCU và encoder có xung không chứng minh đã đo được điện áp/dòng điện. Khi có kết quả mới, cập nhật hồ sơ này và giữ nguyên các log gốc.
