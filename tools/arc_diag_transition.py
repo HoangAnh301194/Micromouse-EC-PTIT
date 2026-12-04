@@ -2,7 +2,7 @@
 from __future__ import annotations
 import argparse,json,statistics as st
 from pathlib import Path
-from arc_diag_analysis import events,read_csv,save_csv
+from arc_diag_analysis import events,read_csv,save_csv,number
 from arc_diag_tuning import BASE,params,shadow,score as legacy_score
 GRID=tuple((35,c,e) for c in (25,35,45) for e in (70,80,90) if c+e<=125)
 REPEATS=3
@@ -57,6 +57,30 @@ def trend(arcs,links):
             except (KeyError,ValueError,IndexError):continue
     return out
 
+def arc_metrics(arcs):
+    out=[]
+    for a in arcs:
+        n=lambda k:number(a,k)
+        valid=a.get("offset_valid")=="1"
+        raw,capped,applied=(n(k) for k in ("raw10","clamp10","applied10"))
+        r=dict(arc_id=a.get("id"),x=a.get("x"),y=a.get("y"),turn=a.get("turn"),
+               result=a.get("result"),pose_ok=a.get("pose_ok"),exit_reason=a.get("exit_reason"),
+               start_fwd_mm=n("start_fwd10")/10 if n("start_fwd10") is not None else None,
+               forward_residual_mm=n("fwd10")/10-180 if a.get("geom_valid")=="1" and n("fwd10") is not None else None,
+               yaw_error_deg=n("yaw_end_err_cd")/100 if n("yaw_end_err_cd") is not None else None,
+               gyro_exit_dps=n("gz_out_d10")/10 if n("gz_out_d10") is not None else None,
+               offset_valid=valid,raw_mm=raw/10 if valid and raw is not None else None,
+               capped_mm=capped/10 if valid and capped is not None else None,
+               applied_mm=applied/10 if valid and applied is not None else None,
+               clamp_loss_mm=(raw-capped)/10 if valid and raw is not None and capped is not None else None,
+               quantization_loss_mm=(capped-applied)/10 if valid and capped is not None and applied is not None else None)
+        try:
+            ir=list(map(int,a["ir_out"].split(":")))
+            r.update(l0=ir[2],r0=ir[3],l45=ir[1],r45=ir[4],wall=a["wall_out"])
+        except (KeyError,ValueError,IndexError):pass
+        out.append(r)
+    return out
+
 def score(base):
     base=Path(base);ev=events(base);arcs=ev.get("ARC_SUMMARY",[])
     start=ev.get("START",[{}])[-1];res=ev.get("RESULT",[{}])[-1]
@@ -65,7 +89,7 @@ def score(base):
     links=transitions(arcs);trends=trend(arcs,links)
     report.update(eligible=False,evidence_valid=False,motion_fault=False,
                   plan=[tune.get(k) for k in ("route_crc","route_n","goal_steps")],
-                  transitions=links,ir_trends=trends,raw_result=res.get("reason","MISSING_RESULT"),
+                  transitions=links,ir_trends=trends,arc_metrics=arc_metrics(arcs),raw_result=res.get("reason","MISSING_RESULT"),
                   version=tune.get("grid"),cost=None)
     report["metrics"].update(transition_count=len(links),transition_mean_ms=st.mean(r["transition_ms"] for r in links) if links else None)
     if tune.get("grid")!="3" or tune.get("armed")!="1":
@@ -121,7 +145,7 @@ def select_next(records):
         if r["metrics"]["ir_wall_samples"]<.8*ref["ir_wall_samples"] or r["metrics"]["ir_near_max"]>ref["ir_near_max"]+.5:
             failed[p]="PROXIMITY_OR_COVERAGE_REGRESSION";continue
         groups[p].append(r["cost"])
-    ranks=sorted((dict(params=p,mean=st.mean(v),std=st.stdev(v),n=len(v),faults=0) for p,v in groups.items() if p not in failed and len(v)>=REPEATS),key=lambda r:(r["mean"],r["std"]))
+    ranks=sorted((dict(params=p,mean=st.mean(v),std=st.stdev(v),robust_cost=st.mean(v)+0.5*st.stdev(v),n=len(v),faults=0) for p,v in groups.items() if p not in failed and len(v)>=REPEATS),key=lambda r:r["robust_cost"])
     meta=dict(completed=len(records),total=MAX_TRIALS,ranks=ranks,rejected=[dict(params=p,reason=v) for p,v in failed.items()],review_required=tuple(records[-1]["params"]) in failed)
     stage1=[p for p in GRID if p[1]==25]
     for p in stage1:
@@ -138,13 +162,39 @@ def select_next(records):
 
 def write_report(base):
     base=Path(base);r=score(base);shadow(base)
-    for key,suffix in (("transitions",".arc_transition_metrics.csv"),("ir_trends",".arc_ir_trends.csv")):
+    for key,suffix in (("transitions",".arc_transition_metrics.csv"),("ir_trends",".arc_ir_trends.csv"),("arc_metrics",".arc_transition_arcs.csv")):
         rows=r[key]
-        if rows:save_csv(base.with_suffix(suffix),rows,list(rows[0]))
+        if rows:save_csv(base.with_suffix(suffix),rows,list(dict.fromkeys(k for row in rows for k in row)))
     if r.get("effective"):
         rows=[dict(arc_id=i+1,**v) for i,v in enumerate(r["effective"])]
         save_csv(base.with_suffix(".arc_effective_config.csv"),rows,list(rows[0]))
     base.with_suffix(".arc_tune_v3.json").write_text(json.dumps(r,indent=2),encoding="utf-8")
+    if r["transitions"]:
+        try:
+            import matplotlib
+            matplotlib.use("Agg")
+            import matplotlib.pyplot as plt
+            links=r["transitions"];arcs=r["arc_metrics"]
+            labels=[f'{v["from_arc"]}->{v["to_arc"]}' for v in links]
+            fig,ax=plt.subplots(4,1,figsize=(10,10))
+            ex=[v["exit_ms"] for v in links];gap=[v["gap_ms"] for v in links]
+            ax[0].bar(labels,ex,label="Exit");ax[0].bar(labels,gap,bottom=ex,label="Gap")
+            ax[0].bar(labels,[v["entry_ms"] for v in links],bottom=[a+b for a,b in zip(ex,gap)],label="Next entry")
+            ax[0].set_ylabel("ms")
+            for k in ("exit_gz_dps","entry_gz_dps"):ax[1].plot(labels,[abs(v[k]) for v in links],".-",label=k)
+            ax[1].set_ylabel("abs gyro (deg/s)")
+            for a,keys in zip(ax[2:],(("l0","r0"),("l45","r45"))):
+                for k in keys:
+                    pts=[(int(v["arc_id"]),v[k]) for v in arcs if v.get(k) is not None]
+                    if pts:a.plot(*zip(*pts),".-",label=k)
+                a.set_ylabel("ADC")
+            for a in ax:
+                if a.lines or a.containers:a.legend()
+                a.grid(alpha=.25)
+            ax[-1].set_xlabel("Arc ID")
+            fig.suptitle("Short arc transitions and raw IR proxies")
+            fig.tight_layout();fig.savefig(base.with_suffix(".arc_transition_metrics.png"),dpi=130);plt.close(fig)
+        except ImportError:pass
     return r
 
 if __name__=="__main__":
