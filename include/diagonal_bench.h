@@ -13,6 +13,23 @@
 #define DB_POST_L_OFF 150U
 #define DB_POST_R_OFF 180U
 #define DB_MAX_PPS 4000U
+/* Calibration must measure the signed along-track axle offset relative to
+ * the geometric post projection at the falling edge, for each sensor.
+ * Default is deliberately capture-only; do not use unanchored LUT phase. */
+#ifndef DB_POST_CAL_VALID
+#define DB_POST_CAL_VALID 0
+#endif
+#if DB_POST_CAL_VALID
+#if !defined(DB_POST_L_EDGE_MM) || !defined(DB_POST_R_EDGE_MM)
+#error "B3 requires measured left/right post falling-edge offsets"
+#endif
+#else
+#define DB_POST_L_EDGE_MM 0.0f
+#define DB_POST_R_EDGE_MM 0.0f
+#endif
+/* Pure correction gate; no pose mutation in the controller module. */
+float DB_PostCorrection(unsigned calibrated,unsigned unique_isolated,
+                        float error,float cumulative,float cross,float heading_error);
 typedef struct {
     uint8_t active[4],on_count[4],off_count[4];
     uint8_t post_active[2],post_high[2],post_low[2];
