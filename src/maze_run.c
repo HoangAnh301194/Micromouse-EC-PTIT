@@ -151,6 +151,29 @@ static uint8_t diag_last_mask,diag_last_sat,diag_tick_ir,diag_tick_imu,diag_ref_
 static volatile uint8_t diag_chain_align_pending;
 static uint8_t diag_lat_valid;
 static float diag_lat,diag_ref_l,diag_ref_r,diag_steer;
+static uint32_t diag_lat_us;
+#define AD_SUM_CAP 8U
+typedef struct {
+    uint32_t id,start_us,end_us,gap_us;
+    uint16_t phase_ticks[6],ir_entry[6],ir_exit[6],sat_l,sat_r;
+    int16_t yaw_entry,yaw_exit,gz_entry,gz_exit,gz_peak,profile_peak,yaw_end_err;
+    int16_t pwm_l,pwm_r,fwd10,out10,lat10,raw10,clamp10,applied10;
+    int32_t lat_age_ms;
+    float ref_yaw_start,ref_rel;
+    uint8_t kind,is_path,x,y,h_in,h_out,wall_entry,wall_exit,lat_valid,geom_valid,offset_valid,chain,pose_ok,exit_reason;
+    int8_t turn;
+    const char *result;
+} MazeArcSummary;
+static MazeArcSummary diag_summary,diag_summary_queue[AD_SUM_CAP];
+static volatile uint8_t diag_summary_active,diag_sum_head,diag_sum_tail;
+static uint32_t diag_sum_drops,diag_last_end_us,diag_finish_wait_ms;
+static int16_t diag_i16(float v);
+static uint8_t diag_wall_mask(void);
+static void diag_sum_begin(const TurnArc_State *st,const TurnArc_Config *cfg,uint8_t is_path);
+static void diag_sum_tick(const TurnArc_State *st);
+static void diag_sum_pwm(uint16_t cap);
+static void diag_sum_finish(const TurnArc_State *st,uint8_t pose_ok,const char *why,float raw,float capped,float applied,uint8_t offset_valid);
+static uint8_t diag_sum_drain(void);
 static void diag_service(uint32_t now,uint8_t other_busy);
 static TurnArc_Config arc_cfg;
 static TurnArc_State arc;
@@ -424,6 +447,7 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
     arc_armed=arc_started_pending=arc_pose_pending=0U;arc_entry_lat_mm=0.0f;arc_blind_chain=0U;
     diag_arc_id=0U;run_origin_l=Encoder_GetLeftCount();run_origin_r=Encoder_GetRightCount();
     AD_Reset(&diag_trace);
+    diag_summary_active=diag_sum_head=diag_sum_tail=0U;diag_sum_drops=diag_last_end_us=diag_finish_wait_ms=0U;diag_lat_us=0U;
     diag_run_id=micros();if(!diag_run_id)diag_run_id=1U;
     diag_origin_us=diag_run_id;
     diag_tick=diag_last_arc_tick=diag_last_ir_scan=diag_last_mpu_seq=0U;
@@ -555,6 +579,7 @@ static uint8_t try_start_arc(int32_t avg,float heading_error,uint16_t fl,uint16_
         TurnArc_Start(&arc,&arc_cfg,target_yaw);diag_arc_id++;
         arc_start_mm=arc_last_mm=arc_forward_mm=dist_mm-leg0_shift_mm;
         arc_outgoing_mm=0.0f;arc_front_near=0U;
+        diag_sum_begin(&arc,&arc_cfg,0U);
         stall_l=stall_r=0U;
         arc_started_pending=1U;
         phase=ARC;
@@ -578,6 +603,7 @@ static uint8_t try_start_arc(int32_t avg,float heading_error,uint16_t fl,uint16_
     TurnArc_Start(&arc,&arc_cfg,target_yaw);diag_arc_id++;
     arc_start_mm=arc_last_mm=arc_forward_mm=dist_mm-leg0_shift_mm;
     arc_outgoing_mm=0.0f;arc_front_near=0U;
+    diag_sum_begin(&arc,&arc_cfg,0U);
     stall_l=stall_r=0U;
     arc_started_pending=1U;
     phase=ARC;
@@ -597,6 +623,7 @@ static void step_arc(int32_t l,int32_t r){
     if(!TurnArc_Step(&arc,&arc_cfg,dist_mm-arc_start_mm,yaw,gz,TURN_ARC_DT_S)){
         fail("ARC_INVALID");return;
     }
+    diag_sum_tick(&arc);
     if(arc.timed_out){fail("ARC_TIMEOUT");return;}
     if(arc_cfg.dir*arc.rel_yaw_deg<-8.0f || arc_cfg.dir*arc.angle_error_deg<-8.0f){
         fail("ARC_YAW_LIMIT");return;
@@ -622,8 +649,10 @@ static void step_arc(int32_t l,int32_t r){
                  (int32_t)lroundf(DriveHeading_WrapDeg(grid_yaw(arc_dir)-yaw)*10.0f),
                  (int32_t)lroundf(gz*10.0f));
         if(!pose_ok){
+            diag_sum_finish(&arc,0U,"ARC_EXIT_POSE",arc_outgoing_mm+(float)arc_cfg.dir*arc_entry_lat_mm,eff_out_mm,0.0f,0U);
             fail("ARC_EXIT_POSE");return;
         }
+        if(diag_summary_active)diag_sum_finish(&arc,1U,"DONE",arc_outgoing_mm+(float)arc_cfg.dir*arc_entry_lat_mm,eff_out_mm,(float)lroundf(eff_out_mm/MOTION_MM_PER_COUNT)*MOTION_MM_PER_COUNT,1U);
         reset_leg(l,r,(int32_t)lroundf(eff_out_mm/MOTION_MM_PER_COUNT));
         arc_entry_lat_mm=0.0f;
         if(arc_approach.event==LC_EDGE_NONE){if(arc_blind_chain<255U)arc_blind_chain++;}
@@ -651,6 +680,7 @@ static void step_arc(int32_t l,int32_t r){
                           Encoder_GetLeftSpeedPPS(),Encoder_GetRightSpeedPPS(),&pl,&pr);
     if(diag_capture){diag_ref_l=ref_l;diag_ref_r=ref_r;diag_ref_valid=1U;}
     Motor_SetPairPermille(pl,pr);
+    diag_sum_pwm(arc_cfg.max_pwm);
 }
 
 static void path_odometry(void){
@@ -672,6 +702,7 @@ static void path_next_leg(void){
     TurnArc_GetPreset(leg->kind,leg->turn,&path_cfg);
     path_cfg.speed_mm_s=leg->speed_mm_s;
     TurnArc_Start(&path_arc,&path_cfg,DriveHeading_WrapDeg(north_yaw-leg->heading*45.0f));diag_arc_id++;
+    diag_sum_begin(&path_arc,&path_cfg,1U);
 }
 static void step_smooth_path(void){
     path_odometry();
@@ -695,12 +726,15 @@ static void step_smooth_path(void){
            path_cfg.dir*path_arc.rel_yaw_deg<-8.0f || path_cfg.dir*path_arc.angle_error_deg<-8.0f){
             fail("PATH_ARC_TRACKING");return;
         }
+        diag_sum_tick(&path_arc);
         if(path_arc.done){
             float ex=path_x-leg->x,ey=path_y-leg->y;
             float max_err2=(leg->kind==TURN_ARC_SD135 || leg->kind==TURN_ARC_DS135)?900.0f:400.0f;
             if(ex*ex+ey*ey>max_err2 || fabsf(path_arc.angle_error_deg)>6.0f){
+                diag_sum_finish(&path_arc,0U,"PATH_ARC_EXIT",0.0f,0.0f,0.0f,0U);
                 fail("PATH_ARC_EXIT");return;
             }
+            diag_sum_finish(&path_arc,1U,"DONE",0.0f,0.0f,0.0f,0U);
             path_ref_speed=leg->speed_mm_s;
             path_next_leg();
             return;
@@ -755,6 +789,7 @@ static void step_smooth_path(void){
     DriveWheel_StepSigned(&wheels,&DriveWheel_CorridorDefault,left,right,speed_l,speed_r,&pl,&pr);
     if(diag_capture){diag_ref_l=left;diag_ref_r=right;diag_ref_valid=1U;}
     Motor_SetPairPermille(pl,pr);
+    if(leg->kind!=MAZE_PATH_STRAIGHT)diag_sum_pwm(path_cfg.max_pwm);
 }
 
 static uint8_t front_wall_visible(uint16_t fl,uint16_t fr){
@@ -868,7 +903,7 @@ static void maze_control_tick(void){
         if(lat_n){
             float lat_meas=clampf(lat_sum/(float)lat_n,-12.0f,12.0f);
             arc_entry_lat_mm=clampf(arc_entry_lat_mm+0.25f*(lat_meas-arc_entry_lat_mm),-12.0f,12.0f);
-            if(diag_capture){diag_lat=arc_entry_lat_mm;diag_lat_valid=1U;}
+            if(diag_level){diag_lat=arc_entry_lat_mm;diag_lat_valid=1U;diag_lat_us=micros();}
         }
     }
     if(ticks==1U || ticks%2U==0U){
@@ -1014,18 +1049,107 @@ static uint8_t diag_wall_mask(void){
         ((ir.ema10_adc[IR_WALL_L90]>=fa_ref.wall_on_l90 &&
           ir.ema10_adc[IR_WALL_R90]>=fa_ref.wall_on_r90)?4U:0U));
 }
+
+static void diag_sum_begin(const TurnArc_State *st,const TurnArc_Config *cfg,uint8_t is_path){
+    if(!diag_level)return;
+    if(diag_summary_active){diag_sum_drops++;diag_summary_active=0U;}
+    MazeArcSummary *q=&diag_summary;
+    memset(q,0,sizeof *q);
+    q->id=diag_arc_id;q->start_us=micros()-diag_origin_us;
+    q->gap_us=diag_last_end_us?q->start_us-diag_last_end_us:UINT32_MAX;
+    q->kind=cfg->kind;q->turn=cfg->dir;q->is_path=is_path;q->x=px;q->y=py;
+    q->h_in=is_path?path.legs[path_leg].heading:(uint8_t)(dir*2U);
+    q->h_out=is_path?(uint8_t)((q->h_in+8-(int)lroundf(st->target_angle_deg/45.0f))&7):(uint8_t)(arc_dir*2U);
+    q->yaw_entry=diag_i16(yaw*100.0f);q->gz_entry=diag_i16(gz*10.0f);
+    q->ref_yaw_start=st->prev_yaw_deg;q->wall_entry=diag_wall_mask();
+    for(unsigned i=0;i<6U;i++)q->ir_entry[i]=ir.ema10_adc[i];
+    q->lat_valid=(uint8_t)(!is_path && diag_lat_valid);
+    q->lat10=q->lat_valid?diag_i16(diag_lat*10.0f):0;
+    q->lat_age_ms=q->lat_valid?(int32_t)((micros()-diag_lat_us)/1000U):-1;
+    q->chain=is_path?0U:arc_blind_chain;
+    diag_summary_active=1U;
+}
+static void diag_sum_tick(const TurnArc_State *st){
+    if(!diag_summary_active)return;
+    MazeArcSummary *q=&diag_summary;
+    uint8_t ap=st->done?TURN_ARC_PHASE_EXIT:st->phase;
+    if(ap>0U && ap<6U && q->phase_ticks[ap]<UINT16_MAX)q->phase_ticks[ap]++;
+    /* Integrate the controller's rate target: diagnostic profile reference,
+       not an independent open-loop geometric yaw trajectory. */
+    q->ref_rel+=st->w_target_dps*TURN_ARC_DT_S;
+    int16_t e=diag_i16(fabsf(st->rel_yaw_deg-q->ref_rel)*100.0f);
+    int16_t g=diag_i16(fabsf(gz)*10.0f);
+    if(e>q->profile_peak)q->profile_peak=e;
+    if(g>q->gz_peak)q->gz_peak=g;
+}
+static void diag_sum_pwm(uint16_t cap){
+    if(!diag_summary_active)return;
+    int16_t pl,pr;Motor_GetAppliedPairPermille(&pl,&pr);
+    MazeArcSummary *q=&diag_summary;
+    int l=abs(pl),r=abs(pr);
+    if(l>q->pwm_l)q->pwm_l=(int16_t)l;
+    if(r>q->pwm_r)q->pwm_r=(int16_t)r;
+    if(l>=cap && q->sat_l<UINT16_MAX)q->sat_l++;
+    if(r>=cap && q->sat_r<UINT16_MAX)q->sat_r++;
+}
+static void diag_sum_finish(const TurnArc_State *st,uint8_t pose_ok,const char *why,float raw,float capped,float applied,uint8_t offset_valid){
+    if(!diag_summary_active)return;
+    MazeArcSummary *q=&diag_summary;
+    q->end_us=micros()-diag_origin_us;diag_last_end_us=q->end_us;
+    q->yaw_exit=diag_i16(yaw*100.0f);q->gz_exit=diag_i16(gz*10.0f);
+    int16_t g=diag_i16(fabsf(gz)*10.0f);if(g>q->gz_peak)q->gz_peak=g;
+    q->yaw_end_err=diag_i16(st->angle_error_deg*100.0f);
+    q->wall_exit=diag_wall_mask();
+    for(unsigned i=0;i<6U;i++)q->ir_exit[i]=ir.ema10_adc[i];
+    q->geom_valid=(uint8_t)!q->is_path;
+    if(q->geom_valid){q->fwd10=diag_i16(arc_forward_mm*10.0f);q->out10=diag_i16(arc_outgoing_mm*10.0f);}
+    q->raw10=diag_i16(raw*10.0f);q->clamp10=diag_i16(capped*10.0f);q->applied10=diag_i16(applied*10.0f);
+    q->offset_valid=offset_valid;q->pose_ok=pose_ok;q->exit_reason=st->exit_reason;q->result=why;
+    uint8_t next=(uint8_t)((diag_sum_head+1U)%AD_SUM_CAP);
+    if(next==diag_sum_tail)diag_sum_drops++;
+    else{diag_summary_queue[diag_sum_head]=*q;__DMB();diag_sum_head=next;}
+    diag_summary_active=0U;
+}
+static void diag_sum_fault(void){
+    if(diag_summary_active)diag_sum_finish(diag_summary.is_path?&path_arc:&arc,0U,failure?failure:"FAIL",0.0f,0.0f,0.0f,0U);
+}
+static uint8_t diag_sum_drain(void){
+    if(diag_sum_tail==diag_sum_head)return 1U;
+    const MazeArcSummary *q=&diag_summary_queue[diag_sum_tail];
+    char line[768];
+    int n=snprintf(line,sizeof line,
+        "MAZE,ARC_SUMMARY,id=%lu,kind=%u,turn=%d,path=%u,x=%u,y=%u,h_in45=%u,h_out45=%u,start_us=%lu,end_us=%lu,gap_us=%lu,entry_ms=%u,accel_ms=%u,cruise_ms=%u,decel_ms=%u,exit_ms=%u,yaw_in_cd=%d,yaw_out_cd=%d,yaw_end_err_cd=%d,profile_peak_cd=%d,gz_in_d10=%d,gz_out_d10=%d,gz_peak_d10=%d,wall_in=%u,wall_out=%u,ir_in=%u:%u:%u:%u:%u:%u,ir_out=%u:%u:%u:%u:%u:%u,lat10=%d,lat_valid=%u,lat_age_ms=%ld,fwd10=%d,out10=%d,geom_valid=%u,raw10=%d,clamp10=%d,applied10=%d,offset_valid=%u,pwm_l_peak=%d,pwm_r_peak=%d,sat_l_ms=%u,sat_r_ms=%u,chain=%u,pose_ok=%u,exit_reason=%u,result=%s\r\n",
+        (unsigned long)q->id,q->kind,q->turn,q->is_path,q->x,q->y,q->h_in,q->h_out,
+        (unsigned long)q->start_us,(unsigned long)q->end_us,(unsigned long)q->gap_us,
+        q->phase_ticks[1],q->phase_ticks[2],q->phase_ticks[3],q->phase_ticks[4],q->phase_ticks[5],
+        q->yaw_entry,q->yaw_exit,q->yaw_end_err,q->profile_peak,q->gz_entry,q->gz_exit,q->gz_peak,
+        q->wall_entry,q->wall_exit,q->ir_entry[0],q->ir_entry[1],q->ir_entry[2],q->ir_entry[3],q->ir_entry[4],q->ir_entry[5],
+        q->ir_exit[0],q->ir_exit[1],q->ir_exit[2],q->ir_exit[3],q->ir_exit[4],q->ir_exit[5],
+        q->lat10,q->lat_valid,(long)q->lat_age_ms,q->fwd10,q->out10,q->geom_valid,q->raw10,q->clamp10,q->applied10,q->offset_valid,
+        q->pwm_l,q->pwm_r,q->sat_l,q->sat_r,q->chain,q->pose_ok,q->exit_reason,q->result);
+    if(n<=0 || n>=(int)sizeof line){diag_sum_drops++;}
+    else{
+        BT_Profile_t p;BT_GetProfile(&p);
+        if(p.tx_queue>BT_TX_BUF_SIZE-(uint16_t)n-128U)return 0U;
+        if(!BT_TrySendData((const uint8_t *)line,(uint16_t)n))return 0U;
+    }
+    diag_sum_tail=(uint8_t)((diag_sum_tail+1U)%AD_SUM_CAP);
+    return diag_sum_tail==diag_sum_head;
+}
+
 static uint8_t diag_windows_active(void){
     for(unsigned i=0;i<AD_WINDOWS;i++)if(diag_trace.windows[i].active)return 1U;
     return 0U;
 }
 void MazeRun_Tick(void){
-    if(!diag_capture){maze_control_tick();return;}
+    if(!diag_capture){maze_control_tick();if(phase==FAILED)diag_sum_fault();return;}
     uint8_t before=phase,was_path=diag_path_arc(before);
     uint8_t was_arc=(uint8_t)(before==ARC || was_path);
     uint32_t prev_id=diag_arc_id;
     diag_tick_imu=diag_tick_ir=diag_ref_valid=diag_steer_valid=0U;
     maze_control_tick();
     uint8_t after=phase,is_path=diag_path_arc(after);
+    if(after==FAILED)diag_sum_fault();
     uint8_t in_arc=(uint8_t)(after==ARC || is_path);
     uint8_t entered=(uint8_t)(in_arc && (!was_arc || prev_id!=diag_arc_id));
     uint8_t exited=(uint8_t)(was_arc && (!in_arc || prev_id!=diag_arc_id));
@@ -1056,10 +1180,11 @@ void MazeRun_Tick(void){
     const TurnArc_State *state=in_arc?(is_path?&path_arc:&arc):((was_arc && !was_path)?&arc:0);
     if(state){
         sample.arc_id=(uint16_t)(in_arc?diag_arc_id:prev_id);
-        sample.phase=state->phase;
+        sample.phase=state->done?TURN_ARC_PHASE_EXIT:state->phase;
         sample.w_ref_d10=diag_i16(state->w_target_dps*10.0f);
         sample.w_cmd_d10=diag_i16(state->w_cmd_dps*10.0f);
     }
+    if(!state && was_arc){sample.arc_id=(uint16_t)prev_id;sample.phase=TURN_ARC_PHASE_EXIT;}
     uint8_t saturated=(uint8_t)((abs(sample.pwm_l)>=1000?1U:0U)|(abs(sample.pwm_r)>=1000?2U:0U));
     uint16_t reasons=(uint16_t)((exited?1U:0U)|(entered?2U:0U)|
         (diag_tick_ir && mask!=diag_last_mask?4U:0U)|
@@ -1079,9 +1204,12 @@ void MazeRun_Tick(void){
         d.fwd_d10=diag_i16(arc_forward_mm*10.0f);d.out_d10=diag_i16(arc_outgoing_mm*10.0f);
         d.lat_d10=diag_i16(diag_lat*10.0f);d.steer_d10=diag_i16(diag_steer*10.0f);
         d.ir_scan=(uint16_t)ir.scan_count;d.imu_seq=(uint16_t)imu_seq;
-        d.valid=(uint16_t)((diag_lat_valid && !is_path?1U:0U)|
+        d.valid=(uint16_t)((diag_lat_valid && (after==ARC || arc_armed || (was_arc&&!was_path))?1U:0U)|
             ((after==ARC || (was_arc&&!was_path))?2U:0U)|(state?4U:0U)|
             (diag_ref_valid?8U:0U)|(diag_steer_valid?32U:0U)|(saturated<<6));
+        if(in_arc && diag_summary_active && diag_summary.id==diag_arc_id){
+            d.reserved=(uint16_t)diag_i16(DriveHeading_WrapDeg(diag_summary.ref_yaw_start+diag_summary.ref_rel)*100.0f);d.valid|=16U;
+        }
         AD_PushDebug(&diag_trace,&d);
         if(fault)AD_FreezeDebug(&diag_trace,2U);
     }
@@ -1604,6 +1732,7 @@ void MazeRun_Service(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t resources,u
     }
     if(sm!=mode || resources!=RES_ALL || other_busy || !Control_IsRunning())fail("RESOURCE_LOST");
     drain_events();
+    (void)diag_sum_drain();
     if(!report_arc())return;
     uint8_t st=phase;
     if(st==COUNTDOWN){map_service(now);countdown(now);return;}
@@ -1739,6 +1868,12 @@ void MazeRun_Service(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t resources,u
         }
     }else if(st==COMPLETE || st==FAILED){
         Motor_LockOutputs();Board_StatusLed(0U);
+        if(st==FAILED && diag_summary_active){uint32_t q=irq_lock();diag_sum_fault();irq_unlock(q);}
+        if(!diag_sum_drain()){
+            if(!diag_finish_wait_ms)diag_finish_wait_ms=now;
+            if(now-diag_finish_wait_ms<200U)return;
+            diag_sum_drops+=(diag_sum_head+AD_SUM_CAP-diag_sum_tail)%AD_SUM_CAP;diag_sum_tail=diag_sum_head;
+        }
         const char *why=failure?failure:"DONE";
         if(st==COMPLETE){
             if(!stopped()){if(now-phase_ms>1000U)fail("NOT_SETTLED");return;}
@@ -1748,8 +1883,8 @@ void MazeRun_Service(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t resources,u
             }
             if(phase==FAILED)why=failure;
         }
-        BT_Printf("MAZE,RESULT,reason=%s,mode=%u,ms=%lu,steps=%u,x=%u,y=%u,dir=%u,solved=%u,locked=%u,drops=%lu,ev_drops=%lu\r\n",
-            why,mode,(unsigned long)(now-started),steps,px,py,dir,grid.solved_flag,(unsigned)Motor_OutputsLocked(),(unsigned long)log_drops,(unsigned long)ev_drops);
+        BT_Printf("MAZE,RESULT,reason=%s,mode=%u,ms=%lu,steps=%u,x=%u,y=%u,dir=%u,solved=%u,locked=%u,drops=%lu,ev_drops=%lu,arc_sum_drops=%lu\r\n",
+            why,mode,(unsigned long)(now-started),steps,px,py,dir,grid.solved_flag,(unsigned)Motor_OutputsLocked(),(unsigned long)log_drops,(unsigned long)ev_drops,(unsigned long)diag_sum_drops);
         uint32_t p=irq_lock();
         if(diag_capture){diag_has_data=1U;diag_export_pending=1U;diag_export_started=0U;
             diag_end_ms=now;diag_end_fault=(uint8_t)(st==FAILED && !diag_fault_seen);diag_end_requested=1U;}
