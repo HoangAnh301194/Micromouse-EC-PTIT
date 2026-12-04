@@ -1296,9 +1296,10 @@ static void finish_path(uint32_t now){
  * Shadow output is experimental; not map-anchored or a control input. */
 static DiagFusion shadow;
 static uint8_t shadow_active,shadow_leg,shadow_disabled;
-static uint32_t shadow_start,shadow_ms,shadow_scan,shadow_log,shadow_max_us,shadow_drops;
+static uint32_t shadow_start,shadow_ms,shadow_scan,shadow_log,shadow_max_us,shadow_drops,shadow_job_us;
 static float shadow_measure_s;
 static void shadow_service(uint32_t now){
+    now=millis();
     uint32_t p=irq_lock();
     uint8_t active=(mode==5U && phase==SMOOTH_PATH && path_leg<path.count &&
         path.legs[path_leg].kind==MAZE_PATH_STRAIGHT && (path.legs[path_leg].heading&1U));
@@ -1308,33 +1309,26 @@ static void shadow_service(uint32_t now){
     uint32_t start=started;
     irq_unlock(p);
     if(!active){shadow_active=0;return;}
+    /* MPU is serviced in the main loop. Never start optional work on an
+       aging snapshot; the motor controller's original stale guard is unchanged. */
+    MPU6050_Snapshot_t snap;
+    if(!run_mpu || !MPU6050_GetSnapshot(run_mpu,&snap) || !snap.valid ||
+       (uint32_t)(micros()-snap.completed_us)>1500U)return;
     if(!shadow_active || leg!=shadow_leg || start!=shadow_start){
         DiagFusion_Reset(&shadow,0.0f);
         shadow_active=1;shadow_leg=leg;shadow_start=start;shadow_disabled=0;
-        shadow_ms=now;shadow_scan=0;shadow_log=now;shadow_max_us=0;shadow_drops=0;
+        shadow_ms=now;shadow_scan=0;shadow_log=now-50U;shadow_max_us=0;shadow_drops=0;
         shadow_measure_s=s-2.0f;
         DiagFusion_Predict(&shadow,s,h,0);
     }
-    if(now-shadow_ms>=2U && !shadow_disabled){
+    if(!shadow_disabled && now-shadow_ms>=2U){
         uint32_t dt=now-shadow_ms;shadow_ms=now;
         DiagFusion_Predict(&shadow,s,h,dt*0.001f);
-        IR_WallSnapshot v;
-        if(s-shadow_measure_s>=2.0f && Control_GetWallIRSnapshot(&v)==IR_WALL_VALID &&
-           v.scan_count!=shadow_scan){
-            if(s-shadow_measure_s>8.0f){
-                /* Undersampling invalidates phase acquisition; disable for this leg. */
-                shadow_disabled=2;
-            }else{
-                uint16_t a[4]={v.ema10_adc[IR_WALL_L0],v.ema10_adc[IR_WALL_R0],
-                               v.ema10_adc[IR_WALL_L45],v.ema10_adc[IR_WALL_R45]};
-                uint32_t t=micros();
-                DiagFusion_Measure(&shadow,&DiagLut_Fomex,s,a);
-                uint32_t us=micros()-t;
-                if(us>shadow_max_us)shadow_max_us=us;
-                if(us>1000U)shadow_disabled=1;
-                shadow_measure_s=s;shadow_scan=v.scan_count;
-            }
-        }
+    }
+    if(!shadow_disabled && shadow.job_stage &&
+       ((uint32_t)(micros()-shadow_job_us)>12000U || s-shadow_measure_s>8.0f)){
+        shadow_disabled=3;shadow.out.ir_valid=0;shadow.out.gain=0;
+        shadow_log=now-50U;
     }
     if(now-shadow_log>=50U){
         shadow_log=now;
@@ -1349,6 +1343,34 @@ static void shadow_service(uint32_t now){
             (unsigned)o->initialized,(long)lroundf(o->age_mm*100),
             (unsigned long)shadow_max_us,(unsigned)shadow_disabled,(unsigned long)shadow_drops);
         if(n<=0 || n>=(int)sizeof line || !BT_TrySendData((const uint8_t*)line,(uint16_t)n))shadow_drops++;
+        return; /* Never format telemetry and search in the same pass. */
+    }
+    if(shadow_disabled)return;
+    if(shadow.job_stage){
+        uint32_t t=micros();
+        (void)DiagFusion_Work(&shadow,&DiagLut_Fomex);
+        uint32_t us=micros()-t;
+        if(us>shadow_max_us)shadow_max_us=us;
+        if(us>500U){
+            shadow_disabled=1;shadow.out.ir_valid=0;shadow.out.gain=0;
+            shadow_log=now-50U;
+        }
+        return; /* Yield to MPU6050_Update before the next search slice. */
+    }
+    IR_WallSnapshot v;
+    if(s-shadow_measure_s>=2.0f && Control_GetWallIRSnapshot(&v)==IR_WALL_VALID &&
+       v.scan_count!=shadow_scan){
+        if(s-shadow_measure_s>8.0f){
+            shadow_disabled=2;shadow_log=now-50U;return;
+        }
+        uint16_t a[4]={v.ema10_adc[IR_WALL_L0],v.ema10_adc[IR_WALL_R0],
+                       v.ema10_adc[IR_WALL_L45],v.ema10_adc[IR_WALL_R45]};
+        /* Align the prediction with the captured IR position. */
+        DiagFusion_Predict(&shadow,s,h,(now-shadow_ms)*0.001f);
+        shadow_ms=now;
+        shadow_measure_s=s;shadow_scan=v.scan_count;
+        shadow_job_us=micros();
+        (void)DiagFusion_Begin(&shadow,s,a);
     }
 }
 #endif
