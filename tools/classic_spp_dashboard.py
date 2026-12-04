@@ -25,7 +25,8 @@ import time
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from classic_spp_protocol import LineFramer, MazeState, numeric_fields, kv_fields
+from classic_spp_protocol import MazeState, numeric_fields, kv_fields
+from arc_diag_protocol import ArcFramer, ArcCollector, write_bundle
 from classic_spp_handshake import SPPHandshake
 from classic_spp_ports import classify_port
 from spp_dual_log import (DualSessionLog, classify_spp_line,
@@ -155,7 +156,8 @@ class SPPReader:
                                write_timeout=1.5) as link:
                 connected_at = time.monotonic()
                 self._emit("state", "%s COM open; verifying SPP firmware" % port)
-                framer = LineFramer()
+                framer = ArcFramer()
+                arc_collector = ArcCollector()
                 handshake = SPPHandshake()
                 last_motion_ping = 0.0
                 ping_timeouts = 0
@@ -202,12 +204,17 @@ class SPPReader:
                         self._emit("state", "SPP RX data seen; waiting for firmware handshake")
                     if total_bytes <= len(chunk) or total_bytes % 512 < len(chunk):
                         self._emit("rx_bytes", total_bytes)
-                    for line in framer.feed(chunk):
-                        handshake.observe_line(line)
-                        self._emit("line", line)
-                    if framer.discarded:
-                        self._emit("warning", "Line buffer overflow: %d" % framer.discarded)
-                        framer.discarded = 0
+                    for kind,value in framer.feed(chunk):
+                        if kind=="line":
+                            handshake.observe_line(value)
+                            self._emit("line",value)
+                        elif kind=="frame":
+                            bundle=arc_collector.feed(value)
+                            if bundle is not None:self._emit("arc_bundle",bundle)
+                        else:
+                            arc_collector.error(value)
+                            self._emit("warning",value)
+                    framer.discarded=0
         except Exception as exc:
             age = ("before COM opened" if connected_at is None else
                    "%.2fs after COM open" % (time.monotonic() - connected_at))
@@ -747,6 +754,11 @@ class Dashboard:
         self.maze_speed = tk.StringVar(value="5000")
         self.maze_fast = tk.StringVar(value="7000")
         self.maze_note = tk.StringVar(value="Select Run Slow to explore or Run Faster to follow the verified map.")
+        self.arc_level=tk.StringVar(value="0")
+        self.arc_level_ack=None
+        self.arc_pending=False
+        self.arc_run_paths={}
+        self.arc_status=tk.StringVar(value="Arc Diagnostic: OFF (firmware acknowledgement pending)")
         cfg = ttk.Frame(self.maze_tab)
         cfg.pack(fill="x")
         for label,var,w in (("Size",self.maze_size,3),("gx1",self.maze_goal[0],3),("gy1",self.maze_goal[1],3),
@@ -767,6 +779,15 @@ class Dashboard:
         ttk.Button(controls,text="6. Reset Map",command=lambda:self._maze_select("RESET_MAP")).pack(side="left",padx=3)
         ttk.Button(controls,text="Start / Confirm",command=self._maze_start).pack(side="left",padx=3)
         ttk.Button(controls,text="Stop (P)",command=lambda:self.reader.send_menu(b"P")).pack(side="left",padx=3)
+        diag=ttk.Frame(self.maze_tab)
+        diag.pack(fill="x",pady=3)
+        ttk.Label(diag,text="Arc Diagnostic:").pack(side="left",padx=4)
+        ttk.Combobox(diag,textvariable=self.arc_level,values=("0","1","2","3"),state="readonly",width=3).pack(side="left")
+        ttk.Button(diag,text="Apply level",command=self._arc_apply).pack(side="left",padx=3)
+        ttk.Button(diag,text="Retry export",command=lambda:self.reader._enqueue(b"jR;")).pack(side="left",padx=3)
+        ttk.Button(diag,text="Cancel export",command=self._arc_cancel).pack(side="left",padx=3)
+        ttk.Label(diag,text="0 OFF / 1 Summary / 2 200Hz / 3 1kHz").pack(side="left",padx=5)
+        ttk.Label(self.maze_tab,textvariable=self.arc_status).pack(anchor="w")
         ttk.Label(self.maze_tab,textvariable=self.maze_note).pack(anchor="w")
         row = ttk.Frame(self.maze_tab)
         row.pack(fill="x")
@@ -833,7 +854,44 @@ class Dashboard:
         if self.reader._enqueue(("z"+"".join(f"{x:05d}" for x in v)+";").encode("ascii")):
             self.maze_note.set("Waiting for firmware configuration acknowledgement.")
 
+    def _arc_apply(self):
+        if not self.menu_ready or self.maze_running or self.arc_pending or self.maze_armed not in (2,3,4,5):
+            self.arc_status.set("Select an idle Maze mode; finish pending export first.")
+            return
+        level=self.arc_level.get()
+        if level in ("0","1","2","3") and self.reader._enqueue(("j"+level+";").encode("ascii")):
+            self.arc_status.set("Waiting for diagnostic level acknowledgement.")
+
+    def _arc_cancel(self):
+        if self.arc_pending and messagebox.askyesno("Cancel Arc export","Discard the pending export? The RAM copy may be overwritten by the next run."):
+            self.reader._enqueue(b"jC;")
+
+    def _arc_receive_bundle(self,bundle):
+        self.arc_pending=True
+        if not bundle.get("transfer_ok"):
+            self.arc_status.set("Arc export incomplete; retry. "+ "; ".join(bundle.get("errors",[])[:3]))
+            return
+        run=bundle["run"]
+        base=self.arc_run_paths.get(run)
+        if base is None:
+            # Reconnect/recovery: never attach an unknown run to an unrelated maze CSV.
+            base=self.dual_log.root/"maze_runs"/(datetime.now().strftime("%Y%m%d_%H%M%S_%f")+f"_RECOVERY_{run:08X}.csv")
+            self.arc_run_paths[run]=base
+        try:
+            write_bundle(base,bundle)
+        except (OSError,ValueError) as exc:
+            self.arc_status.set("Arc file save failed; retry: "+str(exc))
+            return
+        ack=self.reader._enqueue(f"jA{run:08X};".encode("ascii"))
+        self.arc_status.set(f"Arc export saved: {len(bundle['transition'])} transition / {len(bundle['debug'])} debug samples; "+("waiting ACK" if ack else "ACK queue failed, retry"))
+
     def _maze_start(self):
+        if self.arc_pending:
+            self.maze_note.set("Complete or cancel Arc export before START.")
+            return
+        if self.maze_armed!=6 and self.arc_level.get()!=str(self.arc_level_ack if self.arc_level_ack is not None else 0):
+            self.maze_note.set("Apply the Arc Diagnostic level and wait for acknowledgement.")
+            return
         if not self.menu_ready or self.maze_running or self.maze_armed not in (2,3,4,5,6):
             self.maze_note.set("Select an available Maze mode first.")
             return
@@ -1677,6 +1735,20 @@ class Dashboard:
                 self.cal_hub_status.set(line)
         elif line.startswith(("CALH,REJECT,","CALH,LC_SAVE,","LC_CAL,START,","LC_CAL,PROGRESS,","LC_CAL,HOLD_START,","LC_CAL,HOLD_RESET,","LC_CAL,BAD_PUSH,","LC_CAL,RESULT,","LC_CAL,END,")):
             self.cal_hub_status.set(line)
+        if line.startswith("MAZE,ARC_DIAG_RUN,"):
+            try:
+                run=int(kv_fields(line)["run"])
+                base=self.dual_log.paths.get("MAZE")
+                if base is not None:self.arc_run_paths[run]=base
+            except (ValueError,KeyError):pass
+        elif line.startswith("MAZE,ARC_DIAG,"):
+            try:
+                fields=kv_fields(line);level=int(fields["level"])
+                if level not in (0,1,2,3):raise ValueError()
+                self.arc_level_ack=level;self.arc_level.set(str(level))
+                self.arc_pending=fields["pending"]=="1"
+                self.arc_status.set(f"Arc Diagnostic level {level} | "+("export pending" if self.arc_pending else "ready"))
+            except (ValueError,KeyError):pass
         if line.startswith("MAZE,ARMED,"):
             try:self.maze_armed=int(kv_fields(line)["mode"])
             except (ValueError,KeyError):self.maze_armed=0
@@ -2438,6 +2510,8 @@ class Dashboard:
                 if value.strip() == "SPP CONNECTED":
                     self._set_menu_ready(True)
                     self.status.set("SPP CONNECTED: " + self.port_value.get().strip())
+            elif kind == "arc_bundle":
+                self._arc_receive_bundle(value)
             else:
                 if kind == "rx_bytes":
                     self.rx_byte_count.set("RX %d bytes" % value)
@@ -2446,6 +2520,8 @@ class Dashboard:
                 if kind == "closed":
                     self._set_menu_ready(False)
                     self.dual_log.close()
+                    self.arc_level_ack=None;self.arc_level.set("0");self.arc_pending=False
+                    self.arc_run_paths.clear()
                 if kind == "warning":
                     self._append("WARNING: " + value, datetime.now().strftime("%H:%M:%S"), "status")
 
