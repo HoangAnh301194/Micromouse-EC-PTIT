@@ -43,8 +43,9 @@ def score(base):
              route=[[a.get(k) for k in ("x","y","h_in45","h_out45","turn")] for a in arcs],
              arcs=len(arcs),eligible=False,cost=None,metrics={},proxies_only=True)
     if out["reason"]!="DONE":return out
-    if p not in GRID or out["mode"]!="3" or origin.get("level")!="3" or not arcs:
-        out["reason"]="NOT_TAGGED_MODE3_LEVEL3";return out
+    if out["mode"]!="3" or origin.get("level")!="3" or not arcs:
+        out["reason"]="NOT_MODE3_LEVEL3";return out
+    tagged=p in GRID and tune.get("grid")=="1"
     try:
         tr=json.loads(base.with_suffix(".arc_transfer.json").read_text(encoding="utf-8"))
         if not tr.get("transfer_ok") or not tr.get("capture_complete") or int(tr["run"])!=int(origin["run"]):
@@ -55,6 +56,8 @@ def score(base):
             raise ValueError("invalid arc geometry")
         if [int(a["id"]) for a in arcs]!=list(range(1,len(arcs)+1)):raise ValueError("missing arcs")
         if any(v is None for v in out["config"]):raise ValueError("missing run config")
+        if start.get("end_mode")=="1" and (result.get("x"),result.get("y"))!=("0","0"):raise ValueError("not returned to origin")
+        out["steps"]=int(result["steps"])
         yaw=[float(a["yaw_end_err_cd"])/100 for a in arcs]
         gz=[float(a["gz_out_d10"])/10 for a in arcs]
         fwd=[float(a["fwd10"])/10-180 for a in arcs]
@@ -64,6 +67,7 @@ def score(base):
         for a in arcs:
             ir=list(map(int,a["ir_out"].split(":"))); mask=int(a["wall_out"])
             if len(ir)!=6 or not all(0<=v<=4095 for v in ir):raise ValueError("IR range")
+            if max(ir[2],ir[3])>=3900:raise ValueError("side IR near saturation; review clearance")
             if mask&1:near.append(max(0,ir[2]/float(start["lr"])-1))
             if mask&2:near.append(max(0,ir[3]/float(start["rr"])-1))
         if not near:raise ValueError("no wall-observed endpoints")
@@ -76,7 +80,8 @@ def score(base):
         cost=(.25*metrics["yaw_rms_deg"]/1.5+.25*metrics["gyro_rms_dps"]/45+
               .20*metrics["forward_rms_mm"]/5+.15*metrics["offset_lost_rms_mm"]/3+
               .15*metrics["ir_near_mean"]/2)
-        out.update(eligible=True,cost=cost,metrics=metrics)
+        out.update(eligible=tagged,cost=cost,metrics=metrics)
+        if not tagged:out["reason"]="LEGACY_DESCRIPTIVE_ONLY"
     except (KeyError,ValueError,TypeError,ZeroDivisionError,OSError) as exc:
         out["reason"]="INVALID_EVIDENCE: "+str(exc)
     return out
@@ -108,14 +113,23 @@ def shadow(base):
 def select_next(records):
     """One session, three repeats per candidate. Never mix routes or ignore failed trials."""
     if not records:return dict(state="next",params=BASE,completed=0,total=len(GRID)*REPEATS)
-    first=records[0]; cfg=first["config"]; route=first["route"]
+    first=records[0]; cfg=first["config"]; route=first["route"]; steps=first.get("steps")
     if tuple(first.get("params") or ())!=BASE:
         return dict(state="blocked",reason="session must start at baseline")
     groups={p:[] for p in GRID}
     for r in records:
         p=tuple(r.get("params") or ())
-        if not r.get("eligible") or r["config"]!=cfg or r["route"]!=route or p not in groups:
+        if not r.get("eligible") or r["config"]!=cfg or r["route"]!=route or r.get("steps")!=steps or p not in groups:
             return dict(state="blocked",reason="failed/invalid or changed route: "+r["run"]+" "+r["reason"])
+        if p!=BASE and len(groups[BASE])<REPEATS:
+            return dict(state="blocked",reason="baseline not complete")
+        if p!=BASE:
+            baseline=[q["metrics"] for q in records if tuple(q.get("params") or ())==BASE and q.get("eligible")]
+            nmin=min(q["ir_wall_samples"] for q in baseline)
+            if r["metrics"]["ir_wall_samples"]<0.8*nmin:
+                return dict(state="blocked",reason="wall observation coverage decreased: "+r["run"])
+            if r["metrics"]["ir_near_max"]>max(q["ir_near_max"] for q in baseline)+0.5:
+                return dict(state="blocked",reason="worsened IR proximity proxy: "+r["run"])
         groups[p].append(r["cost"])
     ranks=sorted((dict(params=p,mean=st.mean(v),std=st.stdev(v) if len(v)>1 else None,n=len(v)) for p,v in groups.items() if len(v)>=REPEATS),key=lambda x:x["mean"])
     for p in GRID:
