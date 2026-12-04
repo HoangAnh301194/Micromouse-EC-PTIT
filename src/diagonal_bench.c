@@ -3,7 +3,7 @@
 #include <string.h>
 
 static float clip(float x,float lo,float hi){return x<lo?lo:(x>hi?hi:x);}
-static const uint16_t on[4]={DB_FRONT_L_ON,DB_FRONT_R_ON,DB_SIDE_L_ON,DB_SIDE_R_ON};
+static const uint16_t on[4]={DB_DIAG_L_ON,DB_DIAG_R_ON,DB_SIDE_L_ON,DB_SIDE_R_ON};
 static const uint16_t post_on[2]={DB_POST_L_ON,DB_POST_R_ON};
 static const uint16_t post_off[2]={DB_POST_L_OFF,DB_POST_R_OFF};
 void DB_Reset(DB_State *s){memset(s,0,sizeof *s);}
@@ -20,13 +20,13 @@ static void hysteresis(DB_State *s,unsigned k,uint16_t a){
 }
 /* One-sided proximity only. Both active => ambiguous; no differential ADC.
  * No integral memory. Independent thresholds account for sensor asymmetry. */
-static float pair_bias(const DB_State *s,const uint16_t a[6],unsigned k,float gain,float cap){
+static float pair_bias(const DB_State *s,const uint16_t a[4],unsigned k,float gain,float cap){
     if(s->active[k]==s->active[k+1])return 0;
     unsigned j=s->active[k]?k:k+1;
     float e=clip(((float)a[j]-(float)on[j])/(float)on[j],0,2);
     return (j==k?-1.0f:1.0f)*clip(gain*e,0,cap);
 }
-DB_Output DB_Step(DB_State *s,unsigned method,uint32_t scan,const uint16_t adc[6],
+DB_Output DB_Step(DB_State *s,unsigned method,uint32_t scan,const uint16_t adc[4],
                   float distance,float remaining,float yaw_error){
     DB_Output o={0};
     if(method>3 || !isfinite(distance)||!isfinite(remaining)||!isfinite(yaw_error)){
@@ -41,7 +41,7 @@ DB_Output DB_Step(DB_State *s,unsigned method,uint32_t scan,const uint16_t adc[6
         for(unsigned k=0;k<4;k++)hysteresis(s,k,adc[k]);
         if(method==3){
             for(unsigned j=0;j<2;j++){
-                uint16_t a=adc[j+4];
+                uint16_t a=adc[j+2];
                 if(!s->post_active[j]){
                     if(a>=post_on[j]){
                         if(!s->post_high[j]){s->post_start[j]=distance;s->peak[j]=a;s->post_peak_s[j]=distance;}
@@ -67,15 +67,17 @@ DB_Output DB_Step(DB_State *s,unsigned method,uint32_t scan,const uint16_t adc[6
             }
         }
     }
-    o.front_mask=s->active[0]|(s->active[1]<<1);
+    o.diag_mask=s->active[0]|(s->active[1]<<1);
     o.side_mask=s->active[2]|(s->active[3]<<1);
-    float front=method>=1?pair_bias(s,adc,0,3.0f,3.0f):0;
+    float diag=method>=1?pair_bias(s,adc,0,3.0f,3.0f):0;
     float side=method>=2?pair_bias(s,adc,2,2.0f,2.0f):0;
-    /* Front priority; conflicting cues cannot add. Both front high -> no bias. */
-    float target=o.front_mask==3?0:(front!=0?front:side);
+    /* Diagonal pair first. If either enabled pair is ambiguous or the
+     * two pairs disagree, do not choose a side from conflicting cues. */
+    float target=(method>=1 && o.diag_mask==3) || (method>=2 && o.side_mask==3) ||
+                 (diag*side<0)?0:(diag!=0?diag:side);
     /* 1 kHz call: 0.04 deg/tick -> 40 deg/s. No abrupt steering at post edges. */
     s->bias+=clip(target-s->bias,-.04f,.04f);
-    o.bias=s->bias;o.front_bias=front;o.side_bias=side;
+    o.bias=s->bias;o.diag_bias=diag;o.side_bias=side;
     return o;
 }
 
