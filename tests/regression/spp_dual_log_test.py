@@ -17,6 +17,21 @@ def read_csv(path):
 
 
 def main():
+    maze_old = ("MAZE_CSV,ms=100,mode=3,st=13,x=1,y=2,dir=0,l0=500,r0=600,"
+                "l90=80,r90=90,wl=1,wr=1,wf=0,dl=123,dr=124,sp_l=1000,sp_r=1000,"
+                "pwm_l=200,pwm_r=210,yaw_cd=-30,gz_cd=80,target=2410")
+    maze_ir = maze_old + ",l45=111,r45=222"
+    maze_motion = maze_ir + ",enc_l=12345,enc_r=-12345,arc_id=7,arc_phase=4,wall_mask=3,steer_mode=0"
+    for line in (maze_old, maze_ir, maze_motion):
+        record = sensor_test_csv(line)
+        assert record[0] == "MAZE" and record[1] == TEST_CSV_COLUMNS["MAZE"]
+    legacy = dict(zip(*sensor_test_csv(maze_old)[1:]))
+    current = dict(zip(*sensor_test_csv(maze_motion)[1:]))
+    assert legacy["l45"] == legacy["enc_l"] == ""
+    assert current["l45"] == "111" and current["enc_l"] == "12345"
+    assert current["arc_id"] == "7" and current["arc_phase"] == "4"
+    assert sensor_test_csv(maze_ir + ",enc_l=12345") is None
+    assert sensor_test_csv(maze_motion.replace("arc_phase=4", "arc_phase=6")) is None
     t0 = "2026-11-23T15:33:40.852"
     t1 = "2026-11-23T15:33:56.848"
     t2 = "2026-11-23T15:34:05.123"
