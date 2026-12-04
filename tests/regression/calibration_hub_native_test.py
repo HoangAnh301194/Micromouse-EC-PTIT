@@ -43,7 +43,7 @@ int main(void) {
         assert(ModeMenu_Select(&m)==MODE_MENU_EVENT_CAL_CHANGE);
         unsigned expected=i==MENU_CAL_MPU?TEST_RES_MPU:
             i<=MENU_CAL_FA?TEST_RES_IR:
-            i<=MENU_CAL_ENTER?(TEST_RES_IR|TEST_RES_MPU|TEST_RES_ENCODER):0;
+            (i<=MENU_CAL_ENTER || i>=MENU_CAL_DIAG_F_M10)?(TEST_RES_IR|TEST_RES_MPU|TEST_RES_ENCODER):0;
         assert(ModeTest_Resources(&m)==expected);
         assert(!(ModeTest_Resources(&m)&TEST_RES_MOTOR));
         assert(ModeMenu_Select(&m)==MODE_MENU_EVENT_CAL_START);
