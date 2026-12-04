@@ -158,6 +158,7 @@ static uint32_t path_scan;
 static float path_x,path_y,path_prev_heading,path_distance,path_ref_speed;
 static float path_last_ir_bias,path_last_correction;
 #ifdef DIAG_BENCH_METHOD
+static void db_reset_leg(void);
 static DB_State db;
 static DB_Output db_out;
 static float db_cumulative;
@@ -802,8 +803,7 @@ static void step_smooth_path(void){
         if(mode==5U && (leg->heading&1U)){
             /* Same odometry heading feedback for all methods. B0 excludes IR. */
             cross_gain=remaining>90.0f?0.15f:0.4f;
-            uint16_t a[6]={ir.ema10_adc[IR_WALL_L90],ir.ema10_adc[IR_WALL_R90],
-                ir.ema10_adc[IR_WALL_L45],ir.ema10_adc[IR_WALL_R45],
+            uint16_t a[4]={ir.ema10_adc[IR_WALL_L45],ir.ema10_adc[IR_WALL_R45],
                 ir.ema10_adc[IR_WALL_L0],ir.ema10_adc[IR_WALL_R0]};
             db_out=DB_Step(&db,DIAG_BENCH_METHOD,ir.scan_count,a,path_distance,remaining,heading_error);
             ir_bias=db_out.bias;
@@ -1604,11 +1604,11 @@ static void db_telemetry(uint32_t now){
     }
     if(!active)return;
     float fx=sinf(hd*PATH_RAD),fy=cosf(hd*PATH_RAD);
-    BT_Printf("MAZE,DB_SAMPLE,b=%u,ms=%lu,leg=%u,s100=%ld,cross100=%ld,yawerr100=%ld,rem100=%ld,fb100=%ld,sb100=%ld,bias100=%ld,corr100=%ld,fmask=%u,smask=%u,cum100=%ld,edrops=%lu\r\n",
+    BT_Printf("MAZE,DB_SAMPLE,b=%u,ms=%lu,leg=%u,s100=%ld,cross100=%ld,yawerr100=%ld,rem100=%ld,diag100=%ld,sb100=%ld,bias100=%ld,corr100=%ld,dmask=%u,smask=%u,cum100=%ld,edrops=%lu\r\n",
         DIAG_BENCH_METHOD,(unsigned long)(now-started),leg,(long)lroundf(s*100),
         (long)lroundf((ey*fx-ex*fy)*100),(long)lroundf(DriveHeading_WrapDeg(h-hd)*100),
-        (long)lroundf((ex*fx+ey*fy)*100),(long)lroundf(o.front_bias*100),(long)lroundf(o.side_bias*100),
-        (long)lroundf(o.bias*100),(long)lroundf(corr*100),o.front_mask,o.side_mask,(long)lroundf(cum*100),(unsigned long)drops);
+        (long)lroundf((ex*fx+ey*fy)*100),(long)lroundf(o.diag_bias*100),(long)lroundf(o.side_bias*100),
+        (long)lroundf(o.bias*100),(long)lroundf(corr*100),o.diag_mask,o.side_mask,(long)lroundf(cum*100),(unsigned long)drops);
 }
 #endif
 static void telemetry(uint32_t now){
@@ -1659,8 +1659,8 @@ static void countdown(uint32_t now){
     BT_Printf("MAZE,START,mode=%u,size=%u,end_mode=%u,speed_pps=%u,pwm_max=%u,pwm_reserve=%u,pivot_pwm_max=%u,gx1=%u,gy1=%u,gx2=%u,gy2=%u,lr=%u,rr=%u,fast_pps=%u,arc_safe_pps=%u,arc_speed10=%u\r\n",
        mode,grid.size,grid.end_mode,dw_cfg.speed_pps,(unsigned)wheel_cfg.max_pwm,(unsigned)SLOW_STEER_RESERVE_PWM,(unsigned)SLOW_PIVOT_PWM,grid.gx1,grid.gy1,grid.gx2,grid.gy2,center_l,center_r,fast_pps,(unsigned)MAZE_ARC_WHEEL_SAFE_PPS,(unsigned)lroundf(MAZE_ARC_SPEED_MM_S*10.0f));
 #ifdef DIAG_BENCH_METHOD
-    if(mode==5U)BT_Printf("MAZE,DB_CONFIG,b=%u,speed_pps=%u,front_l=%u,front_r=%u,side_l=%u,side_r=%u,post_cal=%u,post_l_on=%u,post_r_on=%u,post_l_off=%u,post_r_off=%u\r\n",
-        DIAG_BENCH_METHOD,fast_pps,DB_FRONT_L_ON,DB_FRONT_R_ON,DB_SIDE_L_ON,DB_SIDE_R_ON,
+    if(mode==5U)BT_Printf("MAZE,DB_CONFIG,b=%u,schema=%u,speed_pps=%u,diag_l=%u,diag_r=%u,side_l=%u,side_r=%u,post_cal=%u,post_l_on=%u,post_r_on=%u,post_l_off=%u,post_r_off=%u\r\n",
+        DIAG_BENCH_METHOD,DB_SCHEMA,fast_pps,DB_DIAG_L_ON,DB_DIAG_R_ON,DB_SIDE_L_ON,DB_SIDE_R_ON,
         DB_POST_CAL_VALID,DB_POST_L_ON,DB_POST_R_ON,DB_POST_L_OFF,DB_POST_R_OFF);
 #endif
 
