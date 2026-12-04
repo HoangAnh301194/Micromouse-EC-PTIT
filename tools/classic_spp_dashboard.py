@@ -766,6 +766,7 @@ class Dashboard:
         self.tune_plan=None
         self.tune_target=None
         self.tune_paths=[]
+        self.tune_reviews=[]
         self.tune_manifest=None
         self.tune_started=False
         self.tune_fault=None
@@ -819,6 +820,8 @@ class Dashboard:
         self.map_canvas.bind("<Button-3>", lambda e:self._maze_click(e,True))
 
     def _maze_select(self, target):
+        if self.tune_manifest is not None and target!="RUN_FASTER":
+            self.maze_note.set("Restore defaults / end tuning session before switching modes.");return
         if self.maze_running:
             self.maze_note.set("Stop the current maze run first.")
             return
@@ -892,7 +895,7 @@ class Dashboard:
     def _tune_save(self,report=None):
         if self.tune_manifest is None:return
         data=dict(paths=[str(p) for p in self.tune_paths],target=self.tune_target,
-                  report=report,fault=self.tune_fault,version=3,config=self.tune_config,plan=self.tune_plan)
+                  report=report,fault=self.tune_fault,version=3,config=self.tune_config,plan=self.tune_plan,reviews=self.tune_reviews)
         self.tune_manifest.parent.mkdir(parents=True,exist_ok=True)
         tmp=self.tune_manifest.with_suffix(".tmp")
         tmp.write_text(json.dumps(data,indent=2),encoding="utf-8")
@@ -909,7 +912,7 @@ class Dashboard:
             self.tune_status.set(str(exc));return
         if not messagebox.askyesno("New tuning session V3","Fixed high-speed route, speed and calibration. Existing safety guards remain. Every trial needs manual START; motion faults require physical review. Begin with baseline?"):
             return
-        self.tune_paths=[]
+        self.tune_paths=[];self.tune_reviews=[]
         self.tune_config=cfg;self.tune_plan=None
         self.tune_manifest=self.dual_log.root/("arc_tuning_"+datetime.now().strftime("%Y%m%d_%H%M%S_%f")+".json")
         self.tune_started=False
@@ -944,13 +947,14 @@ class Dashboard:
             self.tune_status.set("No feasible candidate. Restore defaults; inspect report. Do not expand envelope automatically.");return
         if report["state"]=="complete":
             best=report["best"]
-            self.tune_status.set("Grid complete. Best mean cost %.3f, E/C/X=%s mm. Restore defaults; review report before validation."%(best["mean"],"/".join(str(v/10) for v in best["params"])))
+            self.tune_status.set("Search complete. Best robust cost %.3f (mean %.3f), E/C/X=%s mm. Restore defaults; review report before validation."%(best["robust_cost"],best["mean"],"/".join(str(v/10) for v in best["params"])))
             return
         target=tuple(report["params"])
         if report.get("review_required"):
             rejected=report["rejected"][-1]
             if not messagebox.askyesno("Motion fault review","Rejected candidate: %s (%s). Inspect robot, walls, route, calibration and fault trace. If collision, unsafe clearance, unexplained fault or damage: choose No and stop. Have you checked and cleared a supervised next trial?"%(rejected["params"],rejected["reason"])):
                 self.tune_status.set("PAUSED for safety review.");return
+            self.tune_reviews.append(dict(time=datetime.now().isoformat(),run=records[-1]["run"],rejected=rejected,next_candidate=target,operator_confirmed=True))
         budget=tune_preflight(target)
         if target!=TUNE_BASE and not messagebox.askyesno("Experimental geometry","Apply E/C/X=%s mm? Nominal remaining budget %.1f mm, NOT measured clearance. Confirm safe test setup and existing guards."%("/".join(str(v/10) for v in target),budget["nominal_remaining_mm"])):
             return
@@ -1013,11 +1017,22 @@ class Dashboard:
         except (OSError,ValueError) as exc:
             self.arc_status.set("Arc file save failed; retry: "+str(exc))
             return
+        if self.tune_manifest is not None and self.tune_paths and base==self.tune_paths[-1]:
+            try:
+                records=[tune_score(p) for p in self.tune_paths]
+                report=tune_next(records);report["records"]=records
+                self._tune_save(report)
+                self.tune_status.set("Trial saved: "+records[-1]["reason"]+" | "+str(report["state"])+" | Next / Apply after export ACK.")
+            except (OSError,ValueError,KeyError) as exc:
+                self.tune_fault="Cannot save scored trial: "+str(exc)
+                self.tune_status.set("PAUSED: "+self.tune_fault)
         self._arc_analyze(base)
         ack=self.reader._enqueue(f"jA{run:08X};".encode("ascii"))
         self.arc_status.set(f"Arc export saved: {len(bundle['transition'])} transition / {len(bundle['debug'])} debug samples; "+("waiting ACK" if ack else "ACK queue failed, retry"))
 
     def _maze_start(self):
+        if self.tune_manifest is not None and self.maze_armed!=3:
+            self.maze_note.set("Tuning session requires Mode 3; end session first.");return
         if self.maze_armed==3 and self.tune_manifest is not None:
             if self.tune_fault or self.tune_started or self.tune_target is None or self.tune_ack!=self.tune_target or not self.tune_ack_armed or self.arc_level_ack!=3:
                 self.maze_note.set("Auto tuning: use Next / Apply and wait for matching ACK.");return
