@@ -132,6 +132,9 @@ static DriveWheel_Config wheel_cfg, pivot_cfg;
 static DriveWheel_Pair wheels;
 static float north_yaw,target_yaw,yaw,gz;
 static int32_t start_l,start_r,last_l,last_r,dl,dr,target_counts;
+/* Diagnostic-only run-relative hardware counts and arc sequence. */
+static int32_t run_origin_l,run_origin_r;
+static uint32_t diag_arc_id;
 static TurnArc_Config arc_cfg;
 static TurnArc_State arc;
 static TAA_State arc_approach;
@@ -400,6 +403,7 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
     run_mpu=mpu; mode=sm; returning=seen_goal=finish_after_turn=0U;px=py=dir=0U;steps=0U;
     endpoint_align_req=full_map_done=0U;side_align_dir=side_align_final=0xFFU;
     arc_armed=arc_started_pending=arc_pose_pending=0U;arc_entry_lat_mm=0.0f;arc_blind_chain=0U;
+    diag_arc_id=0U;run_origin_l=Encoder_GetLeftCount();run_origin_r=Encoder_GetRightCount();
     if(sm==2U)memset(grid.visited,0,sizeof grid.visited);
     fast_terminal_pps=fminf(MAZE_ARC_SPEED_MM_S,(float)fast_pps/TURN_ARC_COUNTS_PER_MM)*TURN_ARC_COUNTS_PER_MM;
     uint8_t sm_fast=(sm==3U || sm==4U || sm==5U);
@@ -522,7 +526,7 @@ static uint8_t try_start_arc(int32_t avg,float heading_error,uint16_t fl,uint16_
         }
         float leg0_shift_mm=(leg0_start && arc_approach.event!=LC_EDGE_NONE)?clampf(arc_approach.trigger_mm-93.1f,0.0f,55.0f):0.0f;
         arc_origin_counts+=(int32_t)lroundf(leg0_shift_mm/MOTION_MM_PER_COUNT);
-        TurnArc_Start(&arc,&arc_cfg,target_yaw);
+        TurnArc_Start(&arc,&arc_cfg,target_yaw);diag_arc_id++;
         arc_start_mm=arc_last_mm=arc_forward_mm=dist_mm-leg0_shift_mm;
         arc_outgoing_mm=0.0f;arc_front_near=0U;
         stall_l=stall_r=0U;
@@ -545,7 +549,7 @@ static uint8_t try_start_arc(int32_t avg,float heading_error,uint16_t fl,uint16_
     if(reason!=0U){arc_aborted=1U;trace_dump_pending=1U;return 0U;}
     float leg0_shift_mm=(leg0_start && arc_approach.event!=LC_EDGE_NONE)?clampf(arc_approach.trigger_mm-93.1f,0.0f,55.0f):0.0f;
     arc_origin_counts+=(int32_t)lroundf(leg0_shift_mm/MOTION_MM_PER_COUNT);
-    TurnArc_Start(&arc,&arc_cfg,target_yaw);
+    TurnArc_Start(&arc,&arc_cfg,target_yaw);diag_arc_id++;
     arc_start_mm=arc_last_mm=arc_forward_mm=dist_mm-leg0_shift_mm;
     arc_outgoing_mm=0.0f;arc_front_near=0U;
     stall_l=stall_r=0U;
@@ -640,7 +644,7 @@ static void path_next_leg(void){
     if(leg->kind==MAZE_PATH_STRAIGHT)return;
     TurnArc_GetPreset(leg->kind,leg->turn,&path_cfg);
     path_cfg.speed_mm_s=leg->speed_mm_s;
-    TurnArc_Start(&path_arc,&path_cfg,DriveHeading_WrapDeg(north_yaw-leg->heading*45.0f));
+    TurnArc_Start(&path_arc,&path_cfg,DriveHeading_WrapDeg(north_yaw-leg->heading*45.0f));diag_arc_id++;
 }
 static void step_smooth_path(void){
     path_odometry();
@@ -1296,13 +1300,21 @@ static void telemetry(uint32_t now){
     (void)DriveBase_ReadIMU(run_mpu,&a,&g);
     Motor_GetAppliedPairPermille(&pl,&pr);
     uint32_t p=irq_lock();int32_t l=dl,r=dr,t=target_counts;uint8_t st=phase;
-    uint8_t pending=lc_pending;LC_StepResult ev=lc_event;int32_t cum=lc_cum100;lc_pending=0U;irq_unlock(p);
-    char line[320];
-    int n=snprintf(line,sizeof line,"MAZE_CSV,ms=%lu,mode=%u,st=%u,x=%u,y=%u,dir=%u,l0=%u,r0=%u,l90=%u,r90=%u,wl=%u,wr=%u,wf=%u,dl=%ld,dr=%ld,sp_l=%ld,sp_r=%ld,pwm_l=%d,pwm_r=%d,yaw_cd=%ld,gz_cd=%ld,target=%ld,l45=%u,r45=%u\r\n",
+    uint8_t pending=lc_pending;LC_StepResult ev=lc_event;int32_t cum=lc_cum100;lc_pending=0U;
+    int32_t enc_l=(int32_t)((uint32_t)Encoder_GetLeftCount()-(uint32_t)run_origin_l);
+    int32_t enc_r=(int32_t)((uint32_t)Encoder_GetRightCount()-(uint32_t)run_origin_r);
+    uint8_t in_path_arc=(uint8_t)(st==SMOOTH_PATH && path_leg<path.count && path.legs[path_leg].kind!=MAZE_PATH_STRAIGHT);
+    uint8_t arc_phase=st==ARC?arc.phase:in_path_arc?path_arc.phase:0U;
+    uint32_t active_arc=(st==ARC || in_path_arc)?diag_arc_id:0U;
+    uint8_t steer_mode=(st==STRAIGHT && prev_steer_state!=0xFFU)?((prev_steer_state&4U)?2U:1U):0U;
+    irq_unlock(p);
+    unsigned wall_mask=(v.ema10_adc[IR_WALL_L0]>=ir_cal.wall_on_l0?1U:0U) | (v.ema10_adc[IR_WALL_R0]>=ir_cal.wall_on_r0?2U:0U) | ((v.ema10_adc[IR_WALL_L90]>=fa_ref.wall_on_l90 && v.ema10_adc[IR_WALL_R90]>=fa_ref.wall_on_r90)?4U:0U);
+    char line[448];
+    int n=snprintf(line,sizeof line,"MAZE_CSV,ms=%lu,mode=%u,st=%u,x=%u,y=%u,dir=%u,l0=%u,r0=%u,l90=%u,r90=%u,wl=%u,wr=%u,wf=%u,dl=%ld,dr=%ld,sp_l=%ld,sp_r=%ld,pwm_l=%d,pwm_r=%d,yaw_cd=%ld,gz_cd=%ld,target=%ld,l45=%u,r45=%u,enc_l=%ld,enc_r=%ld,arc_id=%lu,arc_phase=%u,wall_mask=%u,steer_mode=%u\r\n",
         (unsigned long)(now-started),mode,st,px,py,dir,v.ema10_adc[IR_WALL_L0],v.ema10_adc[IR_WALL_R0],v.ema10_adc[IR_WALL_L90],v.ema10_adc[IR_WALL_R90],
         v.ema10_adc[IR_WALL_L0]>=ir_cal.wall_on_l0,v.ema10_adc[IR_WALL_R0]>=ir_cal.wall_on_r0,v.ema10_adc[IR_WALL_L90]>=fa_ref.wall_on_l90 && v.ema10_adc[IR_WALL_R90]>=fa_ref.wall_on_r90,
         (long)l,(long)r,(long)Encoder_GetLeftSpeedPPS(),(long)Encoder_GetRightSpeedPPS(),pl,pr,(long)lroundf(a*100.0f),(long)lroundf(g*100.0f),(long)t,
-        v.ema10_adc[IR_WALL_L45],v.ema10_adc[IR_WALL_R45]);
+        v.ema10_adc[IR_WALL_L45],v.ema10_adc[IR_WALL_R45],(long)enc_l,(long)enc_r,(unsigned long)active_arc,arc_phase,wall_mask,steer_mode);
     if(n<=0 || n>=(int)sizeof line || !BT_TrySendData((const uint8_t*)line,(uint16_t)n))log_drops++;
     if(pending)BT_Printf("MAZE,LC,step=%u,edge=%u,side=%u,cell=%ld,dx100=%ld,cum100=%ld\r\n",steps,(unsigned)ev.edge_kind,(unsigned)ev.side_used,(long)ev.cell_index,(long)lroundf(ev.dx_err_mm*100.0f),(long)cum);
 }
