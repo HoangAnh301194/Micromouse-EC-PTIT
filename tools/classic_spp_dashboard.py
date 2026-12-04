@@ -27,6 +27,8 @@ from tkinter import filedialog, messagebox, ttk
 
 from classic_spp_protocol import MazeState, numeric_fields, kv_fields
 from arc_diag_protocol import ArcFramer, ArcCollector, write_bundle
+from arc_diag_tuning import BASE as TUNE_BASE, frame as tune_frame, params as tune_params, score as tune_score, select_next as tune_next
+import json
 from classic_spp_handshake import SPPHandshake
 from classic_spp_ports import classify_port
 from spp_dual_log import (DualSessionLog, classify_spp_line,
@@ -758,6 +760,12 @@ class Dashboard:
         self.arc_level_ack=None
         self.arc_pending=False
         self.arc_run_paths={}
+        self.tune_ack=None
+        self.tune_target=None
+        self.tune_paths=[]
+        self.tune_manifest=None
+        self.tune_started=False
+        self.tune_status=tk.StringVar(value="Auto tuning inactive; defaults 3.5 / 2.5 / 7 mm.")
         self.arc_status=tk.StringVar(value="Arc Diagnostic: OFF (firmware acknowledgement pending)")
         cfg = ttk.Frame(self.maze_tab)
         cfg.pack(fill="x")
@@ -788,6 +796,13 @@ class Dashboard:
         ttk.Button(diag,text="Cancel export",command=self._arc_cancel).pack(side="left",padx=3)
         ttk.Label(diag,text="0 OFF / 1 Summary / 2 200Hz / 3 1kHz").pack(side="left",padx=5)
         ttk.Label(self.maze_tab,textvariable=self.arc_status).pack(anchor="w")
+        tune=ttk.Frame(self.maze_tab)
+        tune.pack(fill="x",pady=3)
+        ttk.Label(tune,text="Arc Auto Tuning (Mode 3):").pack(side="left",padx=3)
+        ttk.Button(tune,text="New session",command=self._tune_new).pack(side="left",padx=3)
+        ttk.Button(tune,text="Next / Apply",command=self._tune_next).pack(side="left",padx=3)
+        ttk.Button(tune,text="Restore defaults",command=self._tune_restore).pack(side="left",padx=3)
+        ttk.Label(self.maze_tab,textvariable=self.tune_status,wraplength=950).pack(anchor="w")
         ttk.Label(self.maze_tab,textvariable=self.maze_note).pack(anchor="w")
         row = ttk.Frame(self.maze_tab)
         row.pack(fill="x")
@@ -854,6 +869,70 @@ class Dashboard:
         if self.reader._enqueue(("z"+"".join(f"{x:05d}" for x in v)+";").encode("ascii")):
             self.maze_note.set("Waiting for firmware configuration acknowledgement.")
 
+    def _tune_idle(self):
+        if self._replaying or self._logging_disabled or not self.menu_ready or self.maze_running or self.arc_pending or self.maze_armed!=3:
+            self.tune_status.set("Select idle Mode 3, enable logging and finish export.")
+            return False
+        return True
+
+    def _tune_save(self,report=None):
+        if self.tune_manifest is None:return
+        data=dict(paths=[str(p) for p in self.tune_paths],target=self.tune_target,
+                  report=report)
+        tmp=self.tune_manifest.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data,indent=2),encoding="utf-8")
+        tmp.replace(self.tune_manifest)
+
+    def _tune_new(self):
+        if not self._tune_idle():return
+        if self.arc_level_ack!=3:
+            self.tune_status.set("Apply Arc Diagnostic level 3 first.");return
+        if not messagebox.askyesno("New tuning session","Fixed route, speed and calibration. Every trial requires manual START. Begin with legacy baseline?"):
+            return
+        self.tune_paths=[]
+        self.tune_manifest=self.dual_log.root/("arc_tuning_"+datetime.now().strftime("%Y%m%d_%H%M%S_%f")+".json")
+        self.tune_started=False
+        self.tune_target=None
+        self._tune_next()
+
+    def _tune_next(self):
+        if not self._tune_idle():return
+        if self.tune_manifest is None or self.arc_level_ack!=3:
+            self.tune_status.set("New session requires Level 3.");return
+        if self.tune_started:
+            self.tune_status.set("Previous START has not produced a run record. Restore defaults and review.");return
+        try:
+            records=[tune_score(p) for p in self.tune_paths]
+            report=tune_next(records)
+            report["records"]=records
+            self._tune_save(report)
+        except (OSError,ValueError) as exc:
+            self.tune_status.set("Cannot read/save session: "+str(exc));return
+        self.tune_target=None
+        self.tune_ack=None
+        if report["state"]=="blocked":
+            self.tune_status.set("PAUSED: "+report["reason"]+". Review before restoring defaults.");return
+        if report["state"]=="complete":
+            best=report["best"]
+            self.tune_status.set("Grid complete. Best mean cost %.3f, E/C/X=%s mm. Restore defaults; review report before validation."%(best["mean"],"/".join(str(v/10) for v in best["params"])))
+            return
+        target=tuple(report["params"])
+        if target!=TUNE_BASE and not messagebox.askyesno("Experimental geometry","Apply bounded experimental E/C/X=%s mm? Inspect clearance at low-risk test setup. Existing safety guards remain; this is not a validated profile."%("/".join(str(v/10) for v in target))):
+            return
+        if self.reader._enqueue(tune_frame(target)):
+            self.tune_target=target
+            self.tune_status.set("Trial %d/%d: E/C/X=%s mm; wait for ACK, then manually START."%(report["completed"]+1,report["total"],"/".join(str(v/10) for v in target)))
+            try:self._tune_save(report)
+            except OSError:
+                self.tune_target=None;self.tune_status.set("Session save failed; START blocked.")
+
+    def _tune_restore(self):
+        if not self._tune_idle():return
+        if self.reader._enqueue(tune_frame(TUNE_BASE)):
+            self.tune_target=None;self.tune_ack=None;self.tune_started=False
+            self.tune_manifest=None
+            self.tune_status.set("Restoring defaults; wait for firmware ACK.")
+
     def _arc_apply(self):
         if not self.menu_ready or self.maze_running or self.arc_pending or self.maze_armed not in (2,3,4,5):
             self.arc_status.set("Select an idle Maze mode; finish pending export first.")
@@ -875,6 +954,7 @@ class Dashboard:
                 with base.with_suffix(".analysis_process.txt").open("w",encoding="utf-8") as out:
                     subprocess.run([sys.executable,str(Path(__file__).with_name("arc_diag_analysis.py")),str(base)],
                                    stdout=out,stderr=subprocess.STDOUT,check=False)
+                    subprocess.run([sys.executable,str(Path(__file__).with_name("arc_diag_tuning.py")),str(base)],stdout=out,stderr=subprocess.STDOUT,check=False)
             except OSError:
                 pass
         threading.Thread(target=job,daemon=True).start()
@@ -900,6 +980,11 @@ class Dashboard:
         self.arc_status.set(f"Arc export saved: {len(bundle['transition'])} transition / {len(bundle['debug'])} debug samples; "+("waiting ACK" if ack else "ACK queue failed, retry"))
 
     def _maze_start(self):
+        if self.maze_armed==3 and self.tune_manifest is not None:
+            if self.tune_started or self.tune_target is None or self.tune_ack!=self.tune_target or self.arc_level_ack!=3:
+                self.maze_note.set("Auto tuning: use Next / Apply and wait for matching ACK.");return
+        if self.maze_armed==3 and self.tune_manifest is None and self.tune_ack not in (None,TUNE_BASE):
+            self.maze_note.set("Restore default geometry before ordinary START.");return
         if self.arc_pending:
             self.maze_note.set("Complete or cancel Arc export before START.")
             return
@@ -927,6 +1012,7 @@ class Dashboard:
             if not messagebox.askyesno(mode_name,"Robot at (0,0), facing north, centered and stationary? Motor will move after 3 seconds."):
                 return
         if self.reader.send_menu(b"G"):
+            if self.maze_armed==3 and self.tune_manifest is not None:self.tune_started=True
             self.maze_running=True
             self.maze_note.set("Waiting for firmware acknowledgement.")
 
@@ -1755,6 +1841,23 @@ class Dashboard:
                 base=self.dual_log.paths.get("MAZE")
                 if base is not None:self.arc_run_paths[run]=base
             except (ValueError,KeyError):pass
+        elif line.startswith("MAZE,ARC_TUNE,") and not self._replaying:
+            try:
+                self.tune_ack=tune_params(kv_fields(line))
+                if self.tune_target==self.tune_ack:
+                    self.tune_status.set("Geometry ACK %s mm. Place robot, then START."%("/".join(str(v/10) for v in self.tune_ack)))
+                elif self.tune_ack==TUNE_BASE:
+                    self.tune_status.set("Default geometry acknowledged.")
+                else:self.tune_status.set("Unexpected geometry ACK; START blocked in tuning session.")
+            except (ValueError,KeyError):self.tune_ack=None
+        elif line.startswith("MAZE,ARC_TUNE_RUN,") and not self._replaying:
+            if self.tune_manifest is not None and self.tune_started:
+                base=self.dual_log.paths.get("MAZE")
+                if base is not None:
+                    self.tune_paths.append(base)
+                    self.tune_started=False;self.tune_target=None
+                    try:self._tune_save()
+                    except OSError:self.tune_status.set("Manifest save failed; restore defaults and review.")
         elif line.startswith("MAZE,ARC_DIAG,"):
             try:
                 fields=kv_fields(line);level=int(fields["level"])
@@ -2540,6 +2643,8 @@ class Dashboard:
                     self.dual_log.close()
                     self.arc_level_ack=None;self.arc_level.set("0");self.arc_pending=False
                     self.arc_run_paths.clear()
+                    self.tune_ack=None;self.tune_target=None
+                    self.tune_status.set("Disconnected; review last trial before Next / Apply.")
                 if kind == "warning":
                     self._append("WARNING: " + value, datetime.now().strftime("%H:%M:%S"), "status")
 
