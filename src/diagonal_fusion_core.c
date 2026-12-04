@@ -290,7 +290,8 @@ void DiagFusion_Predict(DiagFusion *s,float distance_mm,float yaw_error_deg,floa
     if(!s->started){s->started=1;s->last_s=distance_mm;s->last_yaw=yaw_error_deg;return;}
     float ds=distance_mm-s->last_s;
     float mid=s->last_yaw+0.5f*wrap_deg(yaw_error_deg-s->last_yaw);
-    s->out.estimate_mm+=ds*sinf(mid*0.0174532925199433f);
+    float dy=ds*sinf(mid*0.0174532925199433f);
+    s->out.estimate_mm+=dy;s->motion_total+=dy;
     s->out.variance_mm2+=0.04f*fabsf(ds)+0.02f*dt_s;
     s->last_s=distance_mm;s->last_yaw=yaw_error_deg;
     if(s->out.initialized)s->out.age_mm=fmaxf(0,distance_mm-s->last_update_s);
@@ -300,71 +301,102 @@ static void pop(DiagFusion *s){
     for(unsigned j=0;j<DIAG_HYPOTHESES;j++)s->total[j]-=s->history[i][j];
     s->count--;
 }
-void DiagFusion_Measure(DiagFusion *s,const DiagLut *lut,float distance_mm,const uint16_t adc[4]){
+uint8_t DiagFusion_Begin(DiagFusion *s,float distance_mm,const uint16_t adc[4]){
+    if(s->job_stage)return 0;
     s->out.ir_valid=0;s->out.gain=0;
-    if(!isfinite(distance_mm))return;
-    float y[4];for(unsigned c=0;c<4;c++){
-        if(adc[c]>=4095){s->out.phase_ready=0;return;}
-        y[c]=log1adc(adc[c]);
+    if(!isfinite(distance_mm))return 0;
+    for(unsigned c=0;c<4;c++){
+        if(adc[c]>=4095){s->out.phase_ready=0;return 0;}
+        s->job_y[c]=log1adc(adc[c]);
     }
-    if(!s->count)s->s0=distance_mm;
-    while(s->count && (s->count>=DIAG_HISTORY ||
-        distance_mm-s->distances[(s->head+DIAG_HISTORY-s->count)%DIAG_HISTORY]>80.0f))pop(s);
-    /* Embedded approximation: 64 phase origins, 5 measured offsets.
-       M5 uses all 41 offset candidates after phase selection. */
-    float best=FLT_MAX;unsigned b=0;
-    for(unsigned i=0;i<DIAG_HYPOTHESES;i++){
-        unsigned j;float t;phase_index(distance_mm+i*(DIAG_PERIOD_MM/DIAG_HYPOTHESES),&j,&t);
-        float v=FLT_MAX;
-        for(unsigned o=0;o<5;o++){
-            float sum=0;
-            for(unsigned c=0;c<4;c++){
-                float e=(y[c]-log1adc(cell(lut->median,o,j,t,c)))/0.15f;sum+=e*e;
+    s->job_s=distance_mm;s->job_motion=s->motion_total;
+    s->job_stage=1;s->job_i=0;
+    return 1;
+}
+uint8_t DiagFusion_Work(DiagFusion *s,const DiagLut *lut){
+    if(!s->job_stage)return 1;
+    float distance_mm=s->job_s;
+    if(s->job_stage==1){
+        if(!s->count)s->s0=distance_mm;
+        if(s->count && (s->count>=DIAG_HISTORY ||
+            distance_mm-s->distances[(s->head+DIAG_HISTORY-s->count)%DIAG_HISTORY]>80.0f)){
+            pop(s);return 0;
+        }
+        s->job_stage=2;return 0;
+    }
+    if(s->job_stage==2){
+        /* Two phase hypotheses per foreground slice. */
+        for(unsigned n=0;n<2 && s->job_i<DIAG_HYPOTHESES;n++){
+            unsigned i=s->job_i++,j;float t;
+            phase_index(distance_mm+i*(DIAG_PERIOD_MM/DIAG_HYPOTHESES),&j,&t);
+            float v=FLT_MAX;
+            for(unsigned o=0;o<5;o++){
+                float sum=0;
+                for(unsigned c=0;c<4;c++){
+                    float e=(s->job_y[c]-log1adc(cell(lut->median,o,j,t,c)))/0.15f;sum+=e*e;
+                }
+                if(sum<v)v=sum;
             }
-            if(sum<v)v=sum;
+            v*=0.25f;s->history[s->head][i]=v;s->total[i]+=v;
         }
-        v*=0.25f;s->history[s->head][i]=v;s->total[i]+=v;
-        if(s->total[i]<best){best=s->total[i];b=i;}
+        if(s->job_i==DIAG_HYPOTHESES)s->job_stage=3;
+        return 0;
     }
-    s->distances[s->head]=distance_mm;
-    s->head=(s->head+1)%DIAG_HISTORY;s->count++;
-    float alt=FLT_MAX;
-    for(unsigned i=0;i<DIAG_HYPOTHESES;i++){
-        unsigned d=i>b?i-b:b-i;if(d>DIAG_HYPOTHESES/2)d=DIAG_HYPOTHESES-d;
-        if(d*(DIAG_PERIOD_MM/DIAG_HYPOTHESES)>=10.0f)alt=fminf(alt,s->total[i]);
-    }
-    s->out.phase_mm=phase_wrap(distance_mm+b*(DIAG_PERIOD_MM/DIAG_HYPOTHESES));
-    s->out.phase_margin=(alt-best)/s->count;
-    s->out.phase_ready=distance_mm-s->s0>=40.0f && s->out.phase_margin>=0.03f;
-    unsigned j;float t;phase_index(s->out.phase_mm,&j,&t);
-    float costs[41],residuals[41],med[5][4],spread[5][4];
-    for(unsigned o=0;o<5;o++)for(unsigned c=0;c<4;c++){
-        med[o][c]=cell(lut->median,o,j,t,c);spread[o][c]=cell(lut->spread,o,j,t,c);
-    }
-    unsigned bo=0;best=FLT_MAX;
-    for(unsigned i=0;i<41;i++){
-        unsigned o=i/10;if(o>3)o=3;
-        float f=(i-o*10)*0.1f,cs=0,rs=0;
-        for(unsigned c=0;c<4;c++){
-            float h=med[o][c]+f*(med[o+1][c]-med[o][c]);
-            float sp=spread[o][c]+f*(spread[o+1][c]-spread[o][c]);
-            float sig=clip(sp/(h+1),0.08f,0.60f);
-            float e=(y[c]-log1adc(h))/sig;
-            rs+=e*e;cs+=e*e+2.0f*logf(sig/0.08f);
+    if(s->job_stage==3){
+        float best=FLT_MAX,alt=FLT_MAX;unsigned b=0;
+        for(unsigned i=0;i<DIAG_HYPOTHESES;i++)if(s->total[i]<best){best=s->total[i];b=i;}
+        s->distances[s->head]=distance_mm;s->head=(s->head+1)%DIAG_HISTORY;s->count++;
+        for(unsigned i=0;i<DIAG_HYPOTHESES;i++){
+            unsigned d=i>b?i-b:b-i;if(d>DIAG_HYPOTHESES/2)d=DIAG_HYPOTHESES-d;
+            if(d*(DIAG_PERIOD_MM/DIAG_HYPOTHESES)>=10.0f)alt=fminf(alt,s->total[i]);
         }
-        costs[i]=cs*0.25f;residuals[i]=sqrtf(rs*0.25f);
-        if(costs[i]<best){best=costs[i];bo=i;}
+        s->job_phase=phase_wrap(distance_mm+b*(DIAG_PERIOD_MM/DIAG_HYPOTHESES));
+        s->job_margin=(alt-best)/s->count;
+        s->job_ready=distance_mm-s->s0>=40.0f && s->job_margin>=0.03f;
+        unsigned j;float t;phase_index(s->job_phase,&j,&t);
+        for(unsigned o=0;o<5;o++)for(unsigned c=0;c<4;c++){
+            s->job_med[o][c]=cell(lut->median,o,j,t,c);
+            s->job_spread[o][c]=cell(lut->spread,o,j,t,c);
+        }
+        s->job_i=0;s->job_stage=4;return 0;
     }
-    alt=FLT_MAX;
-    for(unsigned i=0;i<41;i++)if(i+4<=bo || i>=bo+4)alt=fminf(alt,costs[i]);
-    s->out.ir_mm=-10.0f+0.5f*bo;s->out.offset_margin=alt-best;s->out.residual=residuals[bo];
+    if(s->job_stage==4){
+        /* Two fine-offset candidates per slice. */
+        for(unsigned n=0;n<2 && s->job_i<41;n++){
+            unsigned i=s->job_i++,o=i/10;if(o>3)o=3;
+            float f=(i-o*10)*0.1f,cs=0,rs=0;
+            for(unsigned c=0;c<4;c++){
+                float h=s->job_med[o][c]+f*(s->job_med[o+1][c]-s->job_med[o][c]);
+                float sp=s->job_spread[o][c]+f*(s->job_spread[o+1][c]-s->job_spread[o][c]);
+                float sig=clip(sp/(h+1),0.08f,0.60f);
+                float e=(s->job_y[c]-log1adc(h))/sig;
+                rs+=e*e;cs+=e*e+2.0f*logf(sig/0.08f);
+            }
+            s->job_cost[i]=cs*0.25f;s->job_residual[i]=sqrtf(rs*0.25f);
+        }
+        if(s->job_i==41)s->job_stage=5;
+        return 0;
+    }
+    float best=FLT_MAX,alt=FLT_MAX;unsigned bo=0;
+    for(unsigned i=0;i<41;i++)if(s->job_cost[i]<best){best=s->job_cost[i];bo=i;}
+    for(unsigned i=0;i<41;i++)if(i+4<=bo||i>=bo+4)alt=fminf(alt,s->job_cost[i]);
+    s->job_stage=0;
+    s->out.phase_mm=phase_wrap(s->job_phase+(s->started?s->last_s-distance_mm:0));
+    s->out.phase_margin=s->job_margin;s->out.phase_ready=s->job_ready;
+    s->out.ir_mm=-10.0f+0.5f*bo;s->out.offset_margin=alt-best;s->out.residual=s->job_residual[bo];
     s->out.ir_valid=s->out.phase_ready&&s->out.offset_margin>=0.10f&&s->out.residual<=3.0f;
-    if(!s->out.ir_valid)return;
+    if(!s->out.ir_valid)return 1;
     float pm=fmaxf(0,s->out.phase_margin),om=fmaxf(0,s->out.offset_margin),r=s->out.residual/1.5f;
     float sig=clip(1.5f*sqrtf((1+0.15f/(pm+0.03f))*(1+0.5f/(om+0.1f))*(1+r*r)),1.5f,6.0f);
     float R=sig*sig,P=s->out.variance_mm2,K=clip(P/(P+R),0.03f,0.65f);
     float lim=3.0f*sqrtf(P+R);
-    s->out.estimate_mm+=K*clip(s->out.ir_mm-s->out.estimate_mm,-lim,lim);
+    float ir_now=s->out.ir_mm+s->motion_total-s->job_motion;
+    s->out.estimate_mm+=K*clip(ir_now-s->out.estimate_mm,-lim,lim);
     s->out.variance_mm2=(1-K)*(1-K)*P+K*K*R;
-    s->out.gain=K;s->out.initialized=1;s->last_update_s=distance_mm;s->out.age_mm=0;
+    s->out.gain=K;s->out.initialized=1;s->last_update_s=distance_mm;
+    s->out.age_mm=s->started?fmaxf(0,s->last_s-distance_mm):0;
+    return 1;
+}
+void DiagFusion_Measure(DiagFusion *s,const DiagLut *lut,float distance_mm,const uint16_t adc[4]){
+    if(DiagFusion_Begin(s,distance_mm,adc))while(!DiagFusion_Work(s,lut)){}
 }
