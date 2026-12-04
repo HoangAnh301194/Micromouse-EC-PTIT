@@ -66,7 +66,7 @@ def provisional_wall_threshold(samples, min_samples=20, min_span=40):
     return (p10 + span * 30 // 100, p10 + span * 70 // 100)
 
 
-STATUS_PREFIXES = ("MAZE,", "CELL:", "CAL,", "STATUS,", "Mode ", "Selected mode ", "SPP CONNECTED", "W,HELLO",
+STATUS_PREFIXES = ("DIAG_REC,", "DIAG,", "MAZE,", "CELL:", "CAL,", "STATUS,", "Mode ", "Selected mode ", "SPP CONNECTED", "W,HELLO",
                    "W,MENU", "W,WAIT", "W,FATAL", "W,START", "W,END",
                    "W,REJECT", "CALIB ", "CALIB...", "READY CAL", "TEST ",
                    "TEST,", "STOP ", "START ", "MAPCFG", "MAPROW", "MAPEND")
@@ -613,8 +613,16 @@ class DualSessionLog:
                 vals=dict(x.split("=",1) for x in line.split(",")[2:] if "=" in x)
                 if "hcells" in vals: self.diag_hcells=vals["hcells"]
                 self._open_run("DIAG",DIAG_KEYS+DIAG_META,host_time)
+                self._maze_event_file=self.paths["DIAG"].with_suffix(".events.txt").open("x",encoding="utf-8",buffering=1)
+                self._maze_event_file.write(f"{host_time or datetime.now().isoformat()} {line}\n")
+            return
+        if line.startswith(("DIAG_REC,","DIAG,REC_START,","DIAG,CHAIN_PLAN,","DIAG,REC_RESULT,")):
+            if self.active_sensor=="DIAG" and self._streaming and self._maze_event_file:
+                self._maze_event_file.write(f"{host_time or datetime.now().isoformat()} {line}\n")
             return
         if line.startswith(("DIAG,RESULT,","DIAG,REJECT,")):
+            if self.active_sensor=="DIAG" and self._maze_event_file:
+                self._maze_event_file.write(f"{host_time or datetime.now().isoformat()} {line}\n")
             if self.active_sensor=="DIAG":self._streaming=False;self._close_active()
             return
         if line.startswith("TURN,VALUES,"):
