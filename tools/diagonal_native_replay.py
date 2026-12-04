@@ -44,6 +44,10 @@ def load(tmp):
     c.DiagFusion_Reset.argtypes=[ct.c_void_p,ct.c_float]
     c.DiagFusion_Predict.argtypes=[ct.c_void_p,ct.c_float,ct.c_float,ct.c_float]
     c.DiagFusion_Measure.argtypes=[ct.c_void_p,ct.c_void_p,ct.c_float,ct.c_void_p]
+    c.DiagFusion_Begin.argtypes=[ct.c_void_p,ct.c_float,ct.c_void_p]
+    c.DiagFusion_Begin.restype=ct.c_uint8
+    c.DiagFusion_Work.argtypes=[ct.c_void_p,ct.c_void_p]
+    c.DiagFusion_Work.restype=ct.c_uint8
     c.get_out.argtypes=[ct.c_void_p,ct.POINTER(Out)]
     return c
 
@@ -104,6 +108,32 @@ def synthetic(c):
     assert abs(o.estimate_mm-5)<1e-4
     assert o.variance_mm2>36 and o.initialized==0
     print("PASS: native left-positive prediction, state initialization")
+    # Compare synchronous wrapper against explicitly scheduled work units,
+    # including history expiry. Verify a job never blocks or accepts a second start.
+    table=(ct.c_uint16*5120).in_dll(c,"DiagLut_Fomex")
+    lut=ct.addressof(table)
+    a,b=state(c),state(c)
+    oa,ob=Out(),Out()
+    accepted=0
+    for i in range(160):
+        s=i*PERIOD/128
+        adc=(ct.c_uint16*4)(*[table[(2*128+i%128)*4+k] for k in range(4)])
+        for x in (a,b):c.DiagFusion_Predict(x,s,0,.004)
+        c.DiagFusion_Measure(a,lut,s,adc)
+        assert c.DiagFusion_Begin(b,s,adc)==1
+        assert c.DiagFusion_Begin(b,s,adc)==0
+        for step in range(100):
+            if c.DiagFusion_Work(b,lut):break
+        else:raise AssertionError("Unbounded cooperative job")
+        c.get_out(a,ct.byref(oa));c.get_out(b,ct.byref(ob))
+        for key,_ in Out._fields_:assert getattr(oa,key)==getattr(ob,key),key
+        accepted+=ob.ir_valid
+    assert accepted>0
+    # Saturated ADC must reject, and no incomplete job remains.
+    bad=(ct.c_uint16*4)(4095,100,100,100)
+    assert c.DiagFusion_Begin(b,s,bad)==0
+    assert c.DiagFusion_Work(b,lut)==1
+    print("PASS: sliced work equivalent to synchronous work, bounded calls, saturation rejection")
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
