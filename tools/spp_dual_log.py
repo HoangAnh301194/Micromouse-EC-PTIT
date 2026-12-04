@@ -20,7 +20,9 @@ ONEBOX_CELL_COUNTS = 2410
 ONEBOX_MM_PER_COUNT = ONEBOX_CELL_MM / ONEBOX_CELL_COUNTS
 
 LC_CAL_KEYS = ('ms','kind','repeat','x100','enc_l','enc_r','L0','R0','L45','R45','L90','R90','yaw_cd')
-MAZE_KEYS = ('ms','mode','st','x','y','dir','l0','r0','l90','r90','wl','wr','wf','dl','dr','sp_l','sp_r','pwm_l','pwm_r','yaw_cd','gz_cd','target')
+MAZE_LEGACY_KEYS = ('ms','mode','st','x','y','dir','l0','r0','l90','r90','wl','wr','wf','dl','dr','sp_l','sp_r','pwm_l','pwm_r','yaw_cd','gz_cd','target')
+MAZE_DIAG_IR_KEYS = ('l45','r45')
+MAZE_KEYS = MAZE_LEGACY_KEYS + MAZE_DIAG_IR_KEYS
 DATA_PREFIXES = ("LC_CAL_CSV,", "MAZE_CSV,", "DW_CSV,", "DW,CAL_SAMPLE,", "FA_CSV,", "FA,CAL_SAMPLE,", "TURN_CSV,", "TURN_OBS,", "DIAG_CSV,", "CAL_IR,", "PIVOT_CSV,", "MPU,", "IR,", "ENC,", "ALL,", "ONEBOX_CSV,", "ENC_CSV,", "CSV,", "DATA,", "MW,", "WI,", "WS,")
 MENU_NAVIGATION_PREFIXES = (
     "Mode ", "Selected mode ", "System Test ", "System Test:",
@@ -196,17 +198,23 @@ def sensor_test_csv(line, host_time=None):
             if not sep or k in fields:
                 return None
             fields[k] = v
-        if not all(_DECIMAL.fullmatch(fields.get(k, "")) for k in MAZE_KEYS):
+        # Old firmware omitted both diagonal channels. Preserve missing values
+        # as empty CSV cells; reject incomplete or malformed new frames.
+        diag_present = tuple(k in fields for k in MAZE_DIAG_IR_KEYS)
+        if any(diag_present) and not all(diag_present):
             return None
-        d = {k: int(fields[k]) for k in MAZE_KEYS}
+        keys = MAZE_KEYS if all(diag_present) else MAZE_LEGACY_KEYS
+        if not all(_DECIMAL.fullmatch(fields.get(k, "")) for k in keys):
+            return None
+        d = {k: int(fields[k]) for k in keys}
         if (d["mode"] not in (2, 3, 4, 5) or not 0 <= d["st"] <= 15
                 or not 0 <= d["x"] < 16 or not 0 <= d["y"] < 16 or not 0 <= d["dir"] < 4
-                or any(not 0 <= d[k] <= 4095 for k in ("l0","r0","l90","r90"))
+                or any(not 0 <= d[k] <= 4095 for k in ("l0","r0","l90","r90") + (MAZE_DIAG_IR_KEYS if all(diag_present) else ()))
                 or any(d[k] not in (0,1) for k in ("wl","wr","wf"))
                 or any(abs(d[k]) > 1000 for k in ("pwm_l","pwm_r"))
                 or d["ms"] < 0):
             return None
-        return ("MAZE", MAZE_KEYS, tuple(fields[k] for k in MAZE_KEYS))
+        return ("MAZE", MAZE_KEYS, tuple(fields.get(k, "") for k in MAZE_KEYS))
     if line.startswith(("DW_CSV,", "DW,CAL_SAMPLE,")):
         cal = line.startswith("DW,CAL_SAMPLE,")
         keys = CAL_KEYS if cal else KEYS
