@@ -114,7 +114,7 @@ static uint8_t cfg_valid(const Diag_Config *c)
 #ifdef DIAG_BENCH_METHOD
            && c->speed_pps >= 1000U && c->speed_pps <= DB_MAX_PPS && c->variant<=3U && c->chain<=2U
            && isfinite(c->offset_mm) && fabsf(c->offset_mm)<=10.0f
-           && (!c->chain || (c->offset_mm==0.0f && c->speed_pps>=3300U))
+           && (!c->chain || (c->offset_mm==0.0f && (float)c->speed_pps>=246.4f*TURN_ARC_COUNTS_PER_MM))
 #endif
            ;
 }
@@ -239,7 +239,7 @@ void DIAG_Start(const ModeMenu *menu, uint8_t resources, uint32_t now)
     }
 
 #ifdef DIAG_BENCH_METHOD
-    if(Flash_LoadFrontCenter(&test_fa)!=FLASH_OK || test_fa.l90<100 || test_fa.r90<100){
+    if(Flash_LoadFrontCenter(&test_fa)!=FLASH_OK || test_fa.l90<100 || test_fa.r90<100 || test_fa.l90>3800 || test_fa.r90>3800){
         BT_SendString("DIAG,REJECT,reason=NEED_FA_CALIB\r\n");return;
     }
     if(cfg.chain){
@@ -527,7 +527,9 @@ uint8_t DIAG_Consume(char c, const ModeMenu *m, uint32_t now)
 {
     /* Protocol: 'd' + 8 x 6-digit unsigned ints + ';' (48 digits total)
      * slots: [0]half_cells, [1]speed_pps, [2]hkp100, [3]gkd100,
-     *        [4]cap_pps, [5]post_en, [6]post_th, [7]pkp100 */
+     *        [4]cap_pps, [5]post_en, [6]post_th, [7]pkp100
+     * benchmark extension: [8] variant, [9] offset100 + 1000, [10] chain.
+     * Legacy frames deliberately reset the chain and offset to safe defaults. */
     static uint8_t active, count, bad;
     static uint32_t values[11], begin;
     if (c == 'P' || c == 'N' || c == 'K' || c == '?' || c == 'H' || c == 'G') { active = 0U; return 0U; }
@@ -548,6 +550,7 @@ uint8_t DIAG_Consume(char c, const ModeMenu *m, uint32_t now)
             Diag_Config next=cfg;
             if(values[0]>255U||values[1]>65535U||values[5]>1U||values[6]>65535U){BT_SendString("DIAG,REJECT,reason=CONFIG_RANGE\r\n");return 1U;}
 #ifdef DIAG_BENCH_METHOD
+            if(count==48U){next.chain=0U;next.offset_mm=0.0f;next.variant=2U;}
             if(count==66U){
                 if(values[8]>3U||values[9]>2000U||values[10]>2U){BT_SendString("DIAG,REJECT,reason=CONFIG_RANGE\r\n");return 1U;}
                 next.variant=(uint8_t)values[8];next.offset_mm=((float)values[9]-1000)/100;next.chain=(uint8_t)values[10];
@@ -573,7 +576,8 @@ uint8_t DIAG_Consume(char c, const ModeMenu *m, uint32_t now)
         66U
 #else
         48U
-#endif) {
+#endif
+    ) {
         values[count / 6U] = values[count / 6U] * 10U + (uint32_t)(c - '0');
         count++;
     } else {
