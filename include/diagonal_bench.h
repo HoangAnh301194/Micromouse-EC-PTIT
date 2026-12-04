@@ -4,9 +4,13 @@
 /* Experimental thresholds from centered Fomex LUT max(median+2*spread).
  * L45/R45: 736.54/618.24; L0/R0: 802.19/1041.77.
  * These are proximity triggers, not calibrated metric distances.
- * Front L90/R90 are deliberately excluded from lateral control.
- * Yaw positive = turn left. */
-#define DB_SCHEMA 2U
+ * Front L90/R90 are additional early-warning cues in B2/B3.
+ * Positive differential PPS = turn right (left wheel faster). */
+#define DB_SCHEMA 3U
+#define DB_FRONT_L_ON 100U
+#define DB_FRONT_R_ON 100U
+#define DB_STEER_MAX_PPS 650.0f
+#define DB_STEER_SLEW_PPS 12.0f
 #define DB_DIAG_L_ON 740U
 #define DB_DIAG_R_ON 620U
 #define DB_SIDE_L_ON 810U
@@ -34,22 +38,22 @@
 float DB_PostCorrection(unsigned calibrated,unsigned unique_isolated,
                         float error,float cumulative,float cross,float heading_error);
 typedef struct {
-    uint8_t active[4],on_count[4],off_count[4];
+    uint8_t active[6],on_count[6],off_count[6];
     uint8_t post_active[2],post_high[2],post_low[2];
     uint16_t peak[2];
     float first_low_s[2],post_start[2],post_peak_s[2];
-    float bias,diag_bias,side_bias;
+    float steer_pps;
     uint32_t scan;
 } DB_State;
 typedef struct {
-    uint8_t event_mask,diag_mask,side_mask;
+    uint8_t event_mask,diag_mask,side_mask,front_mask,conflict;
     uint16_t peak[2];
     float edge_s[2],peak_s[2],width[2];
     float bias,diag_bias,side_bias;
 } DB_Output;
 void DB_Reset(DB_State *s);
-/* ADC: L45,R45,L0,R0. Fresh scan advances hysteresis only once.
+/* ADC: L45,R45,L0,R0,L90,R90. Fresh scan advances hysteresis only once.
  * remaining/yaw safety and the motor controller remain caller-owned. */
-DB_Output DB_Step(DB_State *s,unsigned method,uint32_t scan,const uint16_t adc[4],
+DB_Output DB_Step(DB_State *s,unsigned method,uint32_t scan,const uint16_t adc[6],
                   float distance,float remaining,float yaw_error);
 #endif
