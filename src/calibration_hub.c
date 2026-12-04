@@ -24,15 +24,23 @@ static LC_ManualData data;
 static uint16_t trace[2][LC_MANUAL_BINS];
 static uint8_t kind;
 static IR_Simple_Calib_t ir_ref;
+#define DIAG_SWEEP_MM 764.0f
+static uint32_t diag_repeats[10],diag_samples,diag_drops;
+static float diag_last_x,diag_max_gap;
+static uint8_t diag_option(uint8_t opt){return opt>=MENU_CAL_DIAG_F_M10 && opt<=MENU_CAL_DIAG_R_P10;}
+static unsigned diag_index(void){return active-MENU_CAL_DIAG_F_M10;}
+static int diag_offset(void){return ((int)(diag_index()%5U)-2)*5;}
 static uint8_t still(void){return fabsf(Encoder_GetLeftSpeedPPS())<100.0f&&fabsf(Encoder_GetRightSpeedPPS())<100.0f;}
 static void finish(const char *reason){
     if(active>=MENU_CAL_POST&&active<=MENU_CAL_ENTER && stage==1)
         BT_Printf("LC_CAL,END,reason=%s\r\n",reason);
+    if(diag_option(active)&&stage==1U)
+        BT_Printf("DGC,END,reason=%s,samples=%lu,drops=%lu,max_gap100=%ld\r\n",reason,(unsigned long)diag_samples,(unsigned long)diag_drops,(long)lroundf(diag_max_gap*100.0f));
     BT_Printf("CALH,RESULT,option=%u,reason=%s,locked=%u\r\n",active,reason,Motor_OutputsLocked());
     active=MODE_MENU_NO_SELECTION;stage=0U;
 }
 uint8_t CalHub_Busy(void){return active!=MODE_MENU_NO_SELECTION;}
-const char *CalHub_StateText(void){return !CalHub_Busy()?"Hold / Start":stage==0?"Wait: hands clear":active>=MENU_CAL_POST&&active<=MENU_CAL_ENTER?"Push 180 mm":"Keep still";}
+const char *CalHub_StateText(void){return !CalHub_Busy()?"Hold / Start":stage==0?"Wait: hands clear":active>=MENU_CAL_POST&&active<=MENU_CAL_ENTER?"Push 180 mm":diag_option(active)?"Push 764 mm":"Keep still";}
 void CalHub_Abort(IRC_Context *irc){
     if(IRC_IsMotionActive(irc))IRC_Abort(irc,"USER_STOP");
     if(CalHub_Busy())finish("STOP");
@@ -94,6 +102,9 @@ void CalHub_Start(const ModeMenu *m,IRC_Context *irc,MPU6050_Handle_t *mpu,uint3
         report_fit(&cfg,"CANDIDATE");flash_begin();Flash_Status_t st=Flash_SaveLCConfig(&cfg);flash_end(0U);
         BT_Printf("CALH,LC_SAVE,status=%u\r\n",st);CalHub_Report(mpu);return;
     }
+    if(diag_option(opt)&&(!mpu||!mpu->calibrated||mpu->calibrating)){
+        BT_SendString("CALH,REJECT,reason=NEED_MPU_READY\r\n");return;
+    }
     if(opt>=MENU_CAL_POST&&opt<=MENU_CAL_ENTER){
         if(!mpu||!mpu->calibrated||mpu->calibrating){BT_SendString("CALH,REJECT,reason=NEED_MPU_READY\r\n");return;}
         kind=opt-MENU_CAL_POST;
@@ -115,7 +126,7 @@ void CalHub_Retake(const ModeMenu *m, IRC_Context *irc, MPU6050_Handle_t *mpu, u
         return;
     }
     if(m->active_encoder_option==MENU_CAL_IR||m->active_encoder_option==MENU_CAL_MPU||
-       m->active_encoder_option==MENU_CAL_DW||m->active_encoder_option==MENU_CAL_FA)
+       m->active_encoder_option==MENU_CAL_DW||m->active_encoder_option==MENU_CAL_FA||diag_option(m->active_encoder_option))
         CalHub_Start(m,irc,mpu,now);
 }
 static uint8_t complete_trace(void){
@@ -187,6 +198,49 @@ static void static_center(const IR_WallSnapshot *v,MPU6050_Handle_t *mpu){
     }
     finish((st==FLASH_OK && (!save_sec || st_sec==FLASH_OK))?"DONE":"FLASH_SAVE");CalHub_Report(mpu);
 }
+/* Independent experimental capture: no Flash writes and no motor commands. */
+static void diag_service(const IR_WallSnapshot *v,MPU6050_Handle_t *mpu,uint32_t now){
+    int32_t l=Encoder_GetLeftCount()-l0,r=Encoder_GetRightCount()-r0;
+    float x=0.5f*((float)l+(float)r)*MOTION_MM_PER_COUNT,a=0.0f,gz=0.0f;
+    float lr=((float)l-(float)r)*MOTION_MM_PER_COUNT;
+    float sl=Encoder_GetLeftSpeedPPS()*MOTION_MM_PER_COUNT,sr=Encoder_GetRightSpeedPPS()*MOTION_MM_PER_COUNT;
+    const char *bad=NULL;
+    if(!DriveBase_ReadIMU(mpu,&a,&gz))bad="IMU";
+    float e=DriveHeading_WrapDeg(a-yaw0);
+    if(!bad){
+        if(fabsf(e)>3.0f)bad="YAW";
+        else if(fabsf(lr)>6.0f)bad="LR_DIFF";
+        else if(x< -2.0f||x<max_x-2.0f)bad="BACK";
+        else if(fabsf(sl)>100.0f||fabsf(sr)>100.0f)bad="SPEED";
+        else if(x>DIAG_SWEEP_MM+10.0f)bad="OVERSHOOT";
+    }
+    if(bad){
+        BT_Printf("DGC,BAD_PUSH,why=%s,s100=%ld,yaw_cd=%ld,lr100=%ld\r\n",bad,(long)lroundf(x*100),(long)lroundf(e*100),(long)lroundf(lr*100));
+        finish("BAD_PUSH");return;
+    }
+    if(x>max_x)max_x=x;
+    if(now-last_log_ms>=40U){
+        last_log_ms=now;
+        char line[320];
+        int len=snprintf(line,sizeof line,"DGC_CSV,ms=%lu,offset_mm=%d,dir=%u,repeat=%lu,s100=%ld,enc_l=%ld,enc_r=%ld,yaw_cd=%ld,gz_cd=%ld,scan=%lu,L0=%u,R0=%u,L45=%u,R45=%u,L90=%u,R90=%u,l0=%u,r0=%u,l45=%u,r45=%u,l90=%u,r90=%u\r\n",
+            (unsigned long)(now-start_ms),diag_offset(),diag_index()/5U,(unsigned long)diag_repeats[diag_index()],(long)lroundf(x*100),(long)l,(long)r,(long)lroundf(e*100),(long)lroundf(gz*100),(unsigned long)v->scan_count,
+            v->raw_adc[IR_WALL_L0],v->raw_adc[IR_WALL_R0],v->raw_adc[IR_WALL_L45],v->raw_adc[IR_WALL_R45],v->raw_adc[IR_WALL_L90],v->raw_adc[IR_WALL_R90],
+            v->ema10_adc[IR_WALL_L0],v->ema10_adc[IR_WALL_R0],v->ema10_adc[IR_WALL_L45],v->ema10_adc[IR_WALL_R45],v->ema10_adc[IR_WALL_L90],v->ema10_adc[IR_WALL_R90]);
+        if(len<=0||len>=(int)sizeof line||!BT_TrySendData((const uint8_t*)line,(uint16_t)len))diag_drops++;
+        else{
+            float gap=x-diag_last_x;if(gap>diag_max_gap)diag_max_gap=gap;
+            diag_last_x=x;diag_samples++;
+        }
+    }
+    if(now-last_prog_ms>=250U){
+        last_prog_ms=now;
+        BT_Printf("DGC,PROGRESS,s100=%ld,target_mm=764,samples=%lu,drops=%lu\r\n",(long)lroundf(x*100),(unsigned long)diag_samples,(unsigned long)diag_drops);
+    }
+    if(x>=DIAG_SWEEP_MM-2.0f&&still()){
+        if(!stationary_ms)stationary_ms=now;
+        if(now-stationary_ms>=300U)finish(diag_samples>=100U&&diag_drops==0U&&diag_max_gap<=5.0f?"DONE":"GAPS_OR_DROPS");
+    }else stationary_ms=0;
+}
 void CalHub_Service(const ModeMenu *m,MPU6050_Handle_t *mpu,uint32_t now){
     if(!CalHub_Busy())return;
     if(!m||m->page!=MODE_MENU_PAGE_CAL||m->active_encoder_option!=active||!Motor_OutputsLocked()||Board_GetClockFault()){
@@ -199,6 +253,14 @@ void CalHub_Service(const ModeMenu *m,MPU6050_Handle_t *mpu,uint32_t now){
         }
         IR_WallSnapshot v;
         if(Control_GetWallIRSnapshot(&v)!=IR_WALL_VALID){if(now-start_ms>5000U)finish("IR_NOT_READY");return;}
+        if(diag_option(active)){
+            float gz;
+            if(!DriveBase_ReadIMU(mpu,&yaw0,&gz)||fabsf(gz)>3.0f||!still()){if(now-start_ms>5000U)finish("NOT_STILL");return;}
+            l0=Encoder_GetLeftCount();r0=Encoder_GetRightCount();max_x=0.0f;
+            diag_samples=diag_drops=0U;diag_last_x=diag_max_gap=0.0f;
+            diag_repeats[diag_index()]++;
+            BT_Printf("DGC,START,offset_mm=%d,dir=%u,repeat=%lu,target_mm=764,yaw0_cd=%ld,locked=1,ir_seq=%lu\r\n",diag_offset(),diag_index()/5U,(unsigned long)diag_repeats[diag_index()],(long)lroundf(yaw0*100),(unsigned long)ir_seq);
+        }
         if(active>=MENU_CAL_POST&&active<=MENU_CAL_ENTER){
             float gz;
             if(!DriveBase_ReadIMU(mpu,&yaw0,&gz)||fabsf(gz)>3.0f||!still()){if(now-start_ms>5000U)finish("NOT_STILL");return;}
@@ -217,6 +279,14 @@ void CalHub_Service(const ModeMenu *m,MPU6050_Handle_t *mpu,uint32_t now){
             BT_Printf("CALH,MPU,bias_mdps=%ld,flash=%u\r\n",(long)lroundf(b.gyro_z_offset*1000),st);
             finish(st==FLASH_OK?"DONE":"FLASH_SAVE");CalHub_Report(mpu);
         }return;
+    }
+    if(diag_option(active)){
+        if(now-start_ms>45000U){finish("TIMEOUT");return;}
+        if(now-last_ms<10U)return;
+        IR_WallSnapshot v;
+        if(Control_GetWallIRSnapshot(&v)!=IR_WALL_VALID||v.scan_count==scan){if(now-last_ms>500U)finish("IR_STALE");return;}
+        scan=v.scan_count;last_ms=now;
+        diag_service(&v,mpu,now);return;
     }
     uint8_t manual=active>=MENU_CAL_POST&&active<=MENU_CAL_ENTER;
     if(now-start_ms>(manual?30000U:6000U)){if(manual)BT_SendString("LC_CAL,RESULT,reason=TIMEOUT\r\n");finish("TIMEOUT");return;}
