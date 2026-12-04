@@ -144,6 +144,9 @@ static uint32_t diag_arc_id;
 static AD_Trace diag_trace;
 static AD_Export diag_export;
 static uint8_t diag_level; /* Reset always OFF. */
+/* Experimental Mode 3 geometry grid, RAM only. Default remains bit-equivalent. */
+static uint8_t tune_entry10=35U,tune_chain10=25U,tune_exit10=70U;
+static uint8_t tune_nondefault(void){return tune_entry10!=35U || tune_chain10!=25U || tune_exit10!=70U;}
 static volatile uint8_t diag_capture,diag_end_requested,diag_end_fault,diag_export_pending;
 static uint8_t diag_has_data,diag_export_started,diag_fault_seen;
 static uint8_t diag_frame_active,diag_frame_n;
@@ -431,6 +434,7 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
     uint8_t sm=selected_mode(m);IR_WallSnapshot s;
     if(!sm || phase!=IDLE || other_busy || !Motor_OutputsLocked() || Board_ButtonPressed() || Board_GetClockFault() || !Control_IsRunning()){reject("NOT_IDLE");return;}
     if(diag_export_pending){reject("ARC_EXPORT_PENDING");return;}
+    if(sm==3U && tune_nondefault() && (diag_level!=3U || fast_pps<4500U)){reject("ARC_TUNE_NEEDS_LEVEL3_SPEED");return;}
     if(sm==6U){
         (void)Maze_Init(&grid,grid.size,grid.gx1,grid.gy1,grid.gx2,grid.gy2,grid.end_mode);
         px=py=dir=0U;
@@ -1276,8 +1280,31 @@ static void diag_service(uint32_t now,uint8_t other_busy){
     uint16_t n=AD_ExportFrame(&diag_trace,&diag_export,&next,packet);
     if(n && BT_TrySendData(packet,n))diag_export=next;
 }
-static void diag_command(void){
+static void tune_report(void){
+    BT_Printf("MAZE,ARC_TUNE,entry10=%u,chain10=%u,exit10=%u\r\n",tune_entry10,tune_chain10,tune_exit10);
+}
+static void diag_command(uint8_t sm,uint8_t other_busy){
     if(phase!=IDLE || !Motor_OutputsLocked()){reject("ARC_DIAG_BUSY");return;}
+    if(diag_frame_n==1U && diag_frame[0]=='Q'){
+        if(sm!=3U || other_busy || diag_export_pending){reject("ARC_TUNE_BUSY");return;}
+        tune_report();return;
+    }
+    if(diag_frame_n==7U && diag_frame[0]=='T'){
+        if(sm!=3U || other_busy || diag_export_pending){reject("ARC_TUNE_BUSY");return;}
+        unsigned v[3]={0U,0U,0U};
+        for(unsigned i=1U;i<7U;i++){
+            if(diag_frame[i]<'0'||diag_frame[i]>'9'){reject("ARC_TUNE_FORMAT");return;}
+            v[(i-1U)/2U]=v[(i-1U)/2U]*10U+(unsigned)(diag_frame[i]-'0');
+        }
+        if((v[0]!=30U && v[0]!=35U) || v[1]!=25U || (v[2]!=70U && v[2]!=80U && v[2]!=90U)){
+            reject("ARC_TUNE_RANGE");return;
+        }
+        if((v[0]!=35U || v[2]!=70U) && (diag_level!=3U || fast_pps<4500U)){
+            reject("ARC_TUNE_NEEDS_LEVEL3_SPEED");return;
+        }
+        tune_entry10=(uint8_t)v[0];tune_chain10=(uint8_t)v[1];tune_exit10=(uint8_t)v[2];
+        tune_report();return;
+    }
     if(diag_frame_n==1U && diag_frame[0]>='0' && diag_frame[0]<='3'){
         if(diag_export_pending){reject("ARC_EXPORT_PENDING");return;}
         diag_level=(uint8_t)(diag_frame[0]-'0');
@@ -1392,6 +1419,10 @@ static void arm_arc(void){
         cfg.alpha_dps2=MAZE_ARC_ALPHA_DPS2;
         cfg.entry_mm=(straight_offset_counts>0L && !seg_cells_done)?2.5f:MAZE_ARC_ENTRY_MM;
         cfg.exit_mm=MAZE_ARC_EXIT_MM;
+        if(mode==3U && tune_nondefault()){
+            cfg.entry_mm=(straight_offset_counts>0L && !seg_cells_done)?0.1f*tune_chain10:0.1f*tune_entry10;
+            cfg.exit_mm=0.1f*tune_exit10;
+        }
         cfg.angle_kp=MAZE_ARC_ANGLE_KP;
         cfg.gyro_rate_kp=MAZE_ARC_GYRO_RATE_KP;
         cfg.heading_kp=9.0f;
@@ -1801,6 +1832,7 @@ static void countdown(uint32_t now){
     BT_Printf("MAZE,START,mode=%u,size=%u,end_mode=%u,speed_pps=%u,pwm_max=%u,pwm_reserve=%u,pivot_pwm_max=%u,gx1=%u,gy1=%u,gx2=%u,gy2=%u,lr=%u,rr=%u,fast_pps=%u,arc_safe_pps=%u,arc_speed10=%u\r\n",
        mode,grid.size,grid.end_mode,dw_cfg.speed_pps,(unsigned)wheel_cfg.max_pwm,(unsigned)SLOW_STEER_RESERVE_PWM,(unsigned)SLOW_PIVOT_PWM,grid.gx1,grid.gy1,grid.gx2,grid.gy2,center_l,center_r,fast_pps,(unsigned)MAZE_ARC_WHEEL_SAFE_PPS,(unsigned)lroundf(MAZE_ARC_SPEED_MM_S*10.0f));
     BT_Printf("MAZE,ARC_DIAG_RUN,run=%lu,level=%u,north_yaw_cd=%ld\r\n",(unsigned long)diag_run_id,diag_level,(long)lroundf(north_yaw*100.0f));
+    if(mode==3U)BT_Printf("MAZE,ARC_TUNE_RUN,entry10=%u,chain10=%u,exit10=%u,grid=1\r\n",tune_entry10,tune_chain10,tune_exit10);
     if(is_fast_mode())BT_Printf("MAZE,PLAN,cells=%u,fast_pps=%u\r\n",fast_count,fast_pps);
     set_wait(COUNTDOWN,OBSERVE,now);
 }
@@ -2093,7 +2125,7 @@ uint8_t MazeRun_Consume(char c,const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
             diag_frame_active=0U;
             if(c=='G'){reject("ARC_DIAG_FRAME_ABORTED");return 1U;}
         }else{
-            if(c==';'){diag_frame_active=0U;diag_command();return 1U;}
+            if(c==';'){diag_frame_active=0U;diag_command(selected_mode(m),other_busy);return 1U;}
             if(diag_frame_n<sizeof diag_frame)diag_frame[diag_frame_n++]=c;
             return 1U;
         }
