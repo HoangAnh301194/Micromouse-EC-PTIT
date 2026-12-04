@@ -17,6 +17,10 @@ void Control_Stop(void);
  * Existing Control_GetIRSnapshot is unaffected (RAW ON-OFF). */
 IR_WallStatus Control_GetWallIRSnapshot(IR_WallSnapshot *out);
 uint8_t Control_IsRunning(void);
+#ifdef DIAG_FUSION_SHADOW
+/* Cumulative elapsed time in TIM11, including IRQs nested inside it. */
+uint32_t Control_ShadowIrqUs(void);
+#endif
 #if defined(MODE_MENU_ONLY)
 /* Runtime sensor acquisition routing; encoder timer and motor watchdog
  * continue running independently for safe odometry and actuator control. */
