@@ -1323,6 +1323,15 @@ static uint32_t shadow_start,shadow_ms,shadow_scan,shadow_log,shadow_max_us,shad
 static float shadow_measure_s;
 static uint32_t shadow_profile_log,shadow_cpu_us,shadow_job_max_us,shadow_jobs,shadow_valid_jobs,shadow_ready_jobs,shadow_stage_us[6],shadow_irq_max;
 static uint8_t shadow_peak_stage;
+/* Completed-job diagnostics, separate from live out.ir_valid (cleared at Begin). */
+static struct {
+    uint32_t ms,seq,log,last_sent,job_ms;
+    uint32_t warm,phase,offset,residual,edge,saturated,jump;
+    uint16_t adc[4],sample_adc[4];
+    float s,phi,origin,delta,pm,om,res,ir,ey,innovation,cross,heading;
+    float sample_cross,sample_heading,prev_origin;
+    uint8_t reject,valid,ready,have_origin;
+} shadow_q;
 static void shadow_service(uint32_t now){
     now=millis();
     uint32_t p=irq_lock();
@@ -1331,6 +1340,9 @@ static void shadow_service(uint32_t now){
     uint8_t leg=path_leg;
     float s=path_distance;
     float h=active?DriveHeading_WrapDeg(yaw-(north_yaw-path.legs[leg].heading*45.0f)):0.0f;
+    float cross=0.0f;
+    if(active){float hd=path.legs[leg].heading*45.0f*PATH_RAD;
+        cross=(path.legs[leg].y-path_y)*sinf(hd)-(path.legs[leg].x-path_x)*cosf(hd);}
     uint32_t start=started;
     irq_unlock(p);
     if(!active){shadow_active=0;return;}
@@ -1346,6 +1358,7 @@ static void shadow_service(uint32_t now){
         shadow_measure_s=s-2.0f;
         shadow_profile_log=now;shadow_cpu_us=shadow_job_max_us=shadow_jobs=shadow_valid_jobs=shadow_ready_jobs=shadow_irq_max=0;shadow_peak_stage=0;
         memset(shadow_stage_us,0,sizeof shadow_stage_us);
+        memset(&shadow_q,0,sizeof shadow_q);shadow_q.log=now;
         DiagFusion_Predict(&shadow,s,h,0);
     }
     if(!shadow_disabled && now-shadow_ms>=2U){
@@ -1387,12 +1400,31 @@ static void shadow_service(uint32_t now){
         if(n<=0 || n>=(int)sizeof profile || !BT_TrySendData((const uint8_t*)profile,(uint16_t)n))shadow_drops++;
         return;
     }
+    if(shadow_q.seq!=shadow_q.last_sent && now-shadow_q.log>=50U){
+        shadow_q.log=now;
+        char line[400];
+        int n=snprintf(line,sizeof line,
+            "MAZE,DIAG_QUALITY,ms=%lu,leg=%u,job=%lu,s100=%ld,l0=%u,r0=%u,l45=%u,r45=%u,phi100=%ld,origin100=%ld,jump100=%ld,pm1000=%ld,om1000=%ld,res1000=%ld,ir100=%ld,ey100=%ld,innov100=%ld,cross100=%ld,yawerr100=%ld,ready=%u,valid=%u,rej=%u,warm=%lu,phase=%lu,offset=%lu,residual=%lu,edge=%lu,sat=%lu,jumps=%lu\r\n",
+            (unsigned long)shadow_q.ms,leg,(unsigned long)shadow_q.seq,(long)lroundf(shadow_q.s*100),
+            shadow_q.adc[0],shadow_q.adc[1],shadow_q.adc[2],shadow_q.adc[3],
+            (long)lroundf(shadow_q.phi*100),(long)lroundf(shadow_q.origin*100),(long)lroundf(shadow_q.delta*100),
+            (long)lroundf(shadow_q.pm*1000),(long)lroundf(shadow_q.om*1000),(long)lroundf(shadow_q.res*1000),
+            (long)lroundf(shadow_q.ir*100),(long)lroundf(shadow_q.ey*100),(long)lroundf(shadow_q.innovation*100),
+            (long)lroundf(shadow_q.cross*100),(long)lroundf(shadow_q.heading*100),
+            shadow_q.ready,shadow_q.valid,shadow_q.reject,(unsigned long)shadow_q.warm,(unsigned long)shadow_q.phase,
+            (unsigned long)shadow_q.offset,(unsigned long)shadow_q.residual,(unsigned long)shadow_q.edge,
+            (unsigned long)shadow_q.saturated,(unsigned long)shadow_q.jump);
+        if(n>0 && n<(int)sizeof line && BT_TrySendData((const uint8_t*)line,(uint16_t)n))shadow_q.last_sent=shadow_q.seq;
+        else shadow_drops++;
+        return;
+    }
     if(shadow_disabled)return;
     if(shadow.job_stage){
         uint8_t stage=shadow.job_stage;
         uint32_t guard=irq_lock();
         uint32_t irq0=Control_ShadowIrqUs(),t=micros();
         irq_unlock(guard);
+        float prior=shadow.out.estimate_mm;
         uint8_t finished=DiagFusion_Work(&shadow,&DiagLut_Fomex);
         guard=irq_lock();
         uint32_t us=micros()-t,irq=Control_ShadowIrqUs()-irq0;
@@ -1402,7 +1434,35 @@ static void shadow_service(uint32_t now){
         if(cpu>shadow_cpu_us)shadow_cpu_us=cpu;
         if(irq>shadow_irq_max)shadow_irq_max=irq;
         if(stage<=5U && cpu>shadow_stage_us[stage])shadow_stage_us[stage]=cpu;
-        if(finished){uint32_t job=micros()-shadow_job_us;if(job>shadow_job_max_us)shadow_job_max_us=job;shadow_jobs++;shadow_ready_jobs+=shadow.out.phase_ready;shadow_valid_jobs+=shadow.out.ir_valid;}
+        if(finished){
+            uint32_t job=micros()-shadow_job_us;if(job>shadow_job_max_us)shadow_job_max_us=job;
+            shadow_jobs++;shadow_ready_jobs+=shadow.out.phase_ready;shadow_valid_jobs+=shadow.out.ir_valid;
+            const DiagFusionOutput *o=&shadow.out;
+            shadow_q.seq=shadow_jobs;shadow_q.ms=shadow_q.job_ms;shadow_q.s=shadow.job_s;
+            memcpy(shadow_q.adc,shadow_q.sample_adc,sizeof shadow_q.adc);
+            shadow_q.phi=shadow.job_phase;
+            float origin=shadow.job_phase-shadow.job_s;
+            origin-=DIAG_PERIOD_MM*floorf(origin/DIAG_PERIOD_MM);
+            shadow_q.delta=0;
+            if(shadow_q.have_origin && o->phase_ready){
+                float d=origin-shadow_q.prev_origin;
+                d-=DIAG_PERIOD_MM*floorf(d/DIAG_PERIOD_MM+0.5f);
+                shadow_q.delta=d;if(fabsf(d)>12.0f)shadow_q.jump++;
+            }
+            if(o->phase_ready){shadow_q.prev_origin=origin;shadow_q.have_origin=1;}
+            shadow_q.origin=origin;shadow_q.pm=o->phase_margin;shadow_q.om=o->offset_margin;shadow_q.res=o->residual;
+            shadow_q.ir=o->ir_mm;shadow_q.ey=o->estimate_mm;
+            shadow_q.innovation=o->ir_mm+shadow.motion_total-shadow.job_motion-prior;
+            shadow_q.cross=shadow_q.sample_cross;shadow_q.heading=shadow_q.sample_heading;
+            shadow_q.ready=o->phase_ready;shadow_q.valid=o->ir_valid;
+            uint8_t rej=0;
+            if(shadow.job_s-shadow.s0<40.0f){rej|=1U;shadow_q.warm++;}
+            if(o->phase_margin<0.03f){rej|=2U;shadow_q.phase++;}
+            if(o->offset_margin<0.10f){rej|=4U;shadow_q.offset++;}
+            if(o->residual>3.0f){rej|=8U;shadow_q.residual++;}
+            if(fabsf(o->ir_mm)>=9.99f){rej|=16U;shadow_q.edge++;} /* diagnostic only */
+            shadow_q.reject=rej;
+        }
         /* Keep the 500us non-TIM11 budget. Also bound wall time and MPU age. */
         uint8_t budget_fault=(cpu>500U || us>1000U)?1U:
             ((uint32_t)(micros()-snap.completed_us)>2500U?4U:0U);
@@ -1425,7 +1485,10 @@ static void shadow_service(uint32_t now){
         shadow_ms=now;
         shadow_measure_s=s;shadow_scan=v.scan_count;
         shadow_job_us=micros();
-        (void)DiagFusion_Begin(&shadow,s,a);
+        if(DiagFusion_Begin(&shadow,s,a)){
+            memcpy(shadow_q.sample_adc,a,sizeof a);shadow_q.sample_cross=cross;shadow_q.sample_heading=h;
+            shadow_q.job_ms=now-start;
+        }else shadow_q.saturated++;
     }
 }
 #endif
