@@ -129,16 +129,15 @@ uint8_t DIAG_Busy(void) { return phase != 0U; }
 
 void DIAG_Report(void)
 {
-    BT_Printf("DIAG,VALUES,hcells=%u,speed_pps=%u,hkp100=%u,gkd100=%u,cap=%u,post_en=%u,post_th=%u,pkp100=%u,busy=%u\r\n",
-              (unsigned)cfg.half_cells, (unsigned)cfg.speed_pps,
-              (unsigned)(cfg.heading_kp * 100.0f + 0.5f),
-              (unsigned)(cfg.gyro_kd * 100.0f + 0.5f),
-              (unsigned)(cfg.cap_pps + 0.5f),
-              (unsigned)cfg.post_en, (unsigned)cfg.post_th,
-              (unsigned)(cfg.post_kp * 100.0f + 0.5f),
-              (unsigned)phase);
 #ifdef DIAG_BENCH_METHOD
-    BT_Printf("DIAG,REC_CONFIG,schema=%u,variant=%u,chain=%u,offset100=%ld,legacy_post_params=ignored\r\n",DB_SCHEMA,cfg.variant,cfg.chain,(long)lroundf(cfg.offset_mm*100));
+    BT_Printf("DIAG,VALUES,hcells=%u,speed_pps=%u,hkp100=%u,gkd100=%u,cap=%u,post_en=%u,post_th=%u,pkp100=%u,busy=%u,schema=%u,variant=%u,chain=%u,offset100=%ld\r\n",
+        cfg.half_cells,cfg.speed_pps,(unsigned)lroundf(cfg.heading_kp*100),(unsigned)lroundf(cfg.gyro_kd*100),
+        (unsigned)lroundf(cfg.cap_pps),cfg.post_en,cfg.post_th,(unsigned)lroundf(cfg.post_kp*100),phase,
+        DB_SCHEMA,cfg.variant,cfg.chain,(long)lroundf(cfg.offset_mm*100));
+#else
+    BT_Printf("DIAG,VALUES,hcells=%u,speed_pps=%u,hkp100=%u,gkd100=%u,cap=%u,post_en=%u,post_th=%u,pkp100=%u,busy=%u\r\n",
+        cfg.half_cells,cfg.speed_pps,(unsigned)lroundf(cfg.heading_kp*100),(unsigned)lroundf(cfg.gyro_kd*100),
+        (unsigned)lroundf(cfg.cap_pps),cfg.post_en,cfg.post_th,(unsigned)lroundf(cfg.post_kp*100),phase);
 #endif
 }
 
@@ -513,13 +512,14 @@ void DIAG_Service(uint32_t now, MPU6050_Handle_t *mpu)
         if (DriveBase_ReadIMU(mpu, &yaw_deg, &gz_dps)) {
             err = DriveHeading_WrapDeg(yaw_deg - start_yaw);
         }
+#ifdef DIAG_BENCH_METHOD
+        BT_Printf("DIAG,REC_RESULT,stage=%u,s100=%ld,cross100=%ld,rem100=%ld,drops=%lu\r\n",test_stage,(long)lroundf(test_s*100),(long)lroundf(test_cross*100),(long)lroundf(test_rem*100),(unsigned long)test_drops);
+#endif
         BT_Printf("DIAG,RESULT,reason=%s,ms=%lu,hcells=%u,err_cd=%ld,dl=%ld,dr=%ld,target=%ld,locked=%u\r\n",
                   why ? why : "NONE", (unsigned long)(now - started),
                   (unsigned)cfg.half_cells, (long)(err * 100.0f),
                   (long)l, (long)r, (long)tgt, (unsigned)Motor_OutputsLocked());
-#ifdef DIAG_BENCH_METHOD
-        BT_Printf("DIAG,REC_RESULT,stage=%u,s100=%ld,cross100=%ld,rem100=%ld,drops=%lu\r\n",test_stage,(long)lroundf(test_s*100),(long)lroundf(test_cross*100),(long)lroundf(test_rem*100),(unsigned long)test_drops);
-#endif
+
     }
 }
 
