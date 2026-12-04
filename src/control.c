@@ -179,6 +179,11 @@ uint8_t Control_IsRunning(void)
     return control_running;
 }
 
+#ifdef DIAG_FUSION_SHADOW
+static volatile uint32_t shadow_irq_us;
+uint32_t Control_ShadowIrqUs(void){return shadow_irq_us;}
+#endif
+
 void TIM1_TRG_COM_TIM11_IRQHandler(void)
 {
     IR_Data_t sample;
@@ -206,6 +211,9 @@ void TIM1_TRG_COM_TIM11_IRQHandler(void)
         if (period > 1500U) di_stats.gaps_gt1500us++;
     }
     di_prev_irq_us = entry_us;
+#endif
+#ifdef DIAG_FUSION_SHADOW
+    uint32_t shadow_irq_start=micros();
 #endif
     /*
      * Hard real-time path:
@@ -348,5 +356,8 @@ void TIM1_TRG_COM_TIM11_IRQHandler(void)
                  cycles <= 4608U ? 6U : 7U;
         di_stats.irq_hist[bucket]++;
     }
+#endif
+#ifdef DIAG_FUSION_SHADOW
+    shadow_irq_us+=(uint32_t)(micros()-shadow_irq_start);
 #endif
 }
