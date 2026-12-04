@@ -148,6 +148,7 @@ static uint8_t diag_level; /* Reset always OFF. */
 /* Experimental Mode 3 geometry grid, RAM only. Default remains bit-equivalent. */
 static uint8_t tune_entry10=35U,tune_chain10=25U,tune_exit10=70U;
 static uint32_t tune_applied_ms;
+static uint8_t tune_armed; /* Explicit supervised trial, including baseline. */
 static uint8_t tune_nondefault(void){return tune_entry10!=35U || tune_chain10!=25U || tune_exit10!=70U;}
 static volatile uint8_t diag_capture,diag_end_requested,diag_end_fault,diag_export_pending;
 static uint8_t diag_has_data,diag_export_started,diag_fault_seen;
@@ -442,7 +443,7 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
     uint8_t sm=selected_mode(m);IR_WallSnapshot s;
     if(!sm || phase!=IDLE || other_busy || !Motor_OutputsLocked() || Board_ButtonPressed() || Board_GetClockFault() || !Control_IsRunning()){reject("NOT_IDLE");return;}
     if(diag_export_pending){reject("ARC_EXPORT_PENDING");return;}
-    if(sm==3U && tune_nondefault()){
+    if(sm==3U && tune_armed){
         if(strcmp(trigger,"SPP")!=0){reject("ARC_TUNE_REQUIRES_SPP_START");return;}
         if(now-tune_applied_ms>120000U){reject("ARC_TUNE_EXPIRED_REAPPLY");return;}
         if(diag_level!=3U || fast_pps<4500U || fast_pps!=tune_fast_pps){reject("ARC_TUNE_NEEDS_LEVEL3_SPEED");return;}
@@ -480,7 +481,7 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
     if(Control_GetWallIRSnapshot(&s)!=IR_WALL_VALID){reject("IR_NOT_READY");return;}
     const char *why=load_cal();if(why){reject(why);return;}
     if((sm==3U && !plan_fast()) || (sm==4U && !plan_astar()) || (sm==5U && !plan_fast_route(1U))){reject("NO_VERIFIED_ROUTE");return;}
-    if(sm==3U && tune_nondefault() && Flash_DataCrc32(fast_route,fast_count)!=tune_route_crc){reject("ARC_TUNE_ROUTE_CHANGED");return;}
+    if(sm==3U && tune_armed && Flash_DataCrc32(fast_route,fast_count)!=tune_route_crc){reject("ARC_TUNE_ROUTE_CHANGED");return;}
     LC_Config loaded_lc;
     LC_GetDefaultConfig(&loaded_lc);
     Flash_Status_t lc_st=Flash_LoadLCConfig(&loaded_lc);
@@ -1301,7 +1302,7 @@ static void diag_service(uint32_t now,uint8_t other_busy){
     if(n && BT_TrySendData(packet,n))diag_export=next;
 }
 static void tune_report(void){
-    BT_Printf("MAZE,ARC_TUNE,entry10=%u,chain10=%u,exit10=%u,grid=3,fast_pps=%u,route_crc=%lu\r\n",tune_entry10,tune_chain10,tune_exit10,fast_pps,(unsigned long)tune_route_crc);
+    BT_Printf("MAZE,ARC_TUNE,entry10=%u,chain10=%u,exit10=%u,grid=3,armed=%u,fast_pps=%u,route_crc=%lu\r\n",tune_entry10,tune_chain10,tune_exit10,tune_armed,fast_pps,(unsigned long)tune_route_crc);
 }
 static void diag_command(uint8_t sm,uint8_t other_busy){
     if(phase!=IDLE || !Motor_OutputsLocked()){reject("ARC_DIAG_BUSY");return;}
@@ -1309,21 +1310,27 @@ static void diag_command(uint8_t sm,uint8_t other_busy){
         if(sm!=3U || other_busy || diag_export_pending){reject("ARC_TUNE_BUSY");return;}
         tune_report();return;
     }
+    if(diag_frame_n==1U && diag_frame[0]=='D'){
+        if(sm!=3U || other_busy || diag_export_pending){reject("ARC_TUNE_BUSY");return;}
+        tune_entry10=35U;tune_chain10=25U;tune_exit10=70U;tune_armed=0U;tune_route_crc=0U;
+        tune_report();return;
+    }
     if(diag_frame_n==7U && diag_frame[0]=='T'){
         if(sm!=3U || other_busy || diag_export_pending){reject("ARC_TUNE_BUSY");return;}
         uint8_t v[3];
         AD_TuneResult parsed=AD_TuneParse(diag_frame,diag_frame_n,v);
         if(parsed!=AD_TUNE_OK){reject(parsed==AD_TUNE_RANGE?"ARC_TUNE_RANGE":"ARC_TUNE_FORMAT");return;}
-        if((v[0]!=35U || v[1]!=25U || v[2]!=70U) && (diag_level!=3U || fast_pps<4500U)){
+        if(diag_level!=3U || fast_pps<4500U){
             reject("ARC_TUNE_NEEDS_LEVEL3_SPEED");return;
         }
-        if((v[0]!=35U || v[1]!=25U || v[2]!=70U) && !plan_fast()){reject("NO_VERIFIED_ROUTE");return;}
+        if(!plan_fast()){reject("NO_VERIFIED_ROUTE");return;}
         tune_fast_pps=fast_pps;tune_route_crc=Flash_DataCrc32(fast_route,fast_count);
-        tune_entry10=v[0];tune_chain10=v[1];tune_exit10=v[2];tune_applied_ms=millis();
+        tune_entry10=v[0];tune_chain10=v[1];tune_exit10=v[2];tune_applied_ms=millis();tune_armed=1U;
         tune_report();return;
     }
     if(diag_frame_n==1U && diag_frame[0]>='0' && diag_frame[0]<='3'){
         if(diag_export_pending){reject("ARC_EXPORT_PENDING");return;}
+        if(tune_armed && diag_frame[0]!='3'){reject("ARC_TUNE_RESTORE_FIRST");return;}
         diag_level=(uint8_t)(diag_frame[0]-'0');
     }else if(diag_frame_n==1U && diag_frame[0]=='C'){
         uint32_t p=irq_lock();diag_capture=0U;diag_export_pending=0U;irq_unlock(p);
@@ -1849,7 +1856,7 @@ static void countdown(uint32_t now){
     BT_Printf("MAZE,START,mode=%u,size=%u,end_mode=%u,speed_pps=%u,pwm_max=%u,pwm_reserve=%u,pivot_pwm_max=%u,gx1=%u,gy1=%u,gx2=%u,gy2=%u,lr=%u,rr=%u,fast_pps=%u,arc_safe_pps=%u,arc_speed10=%u\r\n",
        mode,grid.size,grid.end_mode,dw_cfg.speed_pps,(unsigned)wheel_cfg.max_pwm,(unsigned)SLOW_STEER_RESERVE_PWM,(unsigned)SLOW_PIVOT_PWM,grid.gx1,grid.gy1,grid.gx2,grid.gy2,center_l,center_r,fast_pps,(unsigned)MAZE_ARC_WHEEL_SAFE_PPS,(unsigned)lroundf(MAZE_ARC_SPEED_MM_S*10.0f));
     BT_Printf("MAZE,ARC_DIAG_RUN,run=%lu,level=%u,north_yaw_cd=%ld\r\n",(unsigned long)diag_run_id,diag_level,(long)lroundf(north_yaw*100.0f));
-    if(mode==3U)BT_Printf("MAZE,ARC_TUNE_RUN,entry10=%u,chain10=%u,exit10=%u,grid=3,profile=%u,route_crc=%lu,route_n=%u,goal_steps=%u\r\n",tune_entry10,tune_chain10,tune_exit10,fast_pps>=4500U?1U:0U,(unsigned long)Flash_DataCrc32(fast_route,fast_count),fast_count,fast_goal_steps);
+    if(mode==3U)BT_Printf("MAZE,ARC_TUNE_RUN,entry10=%u,chain10=%u,exit10=%u,grid=3,armed=%u,profile=%u,route_crc=%lu,route_n=%u,goal_steps=%u\r\n",tune_entry10,tune_chain10,tune_exit10,tune_armed,fast_pps>=4500U?1U:0U,(unsigned long)Flash_DataCrc32(fast_route,fast_count),fast_count,fast_goal_steps);
     if(is_fast_mode())BT_Printf("MAZE,PLAN,cells=%u,fast_pps=%u\r\n",fast_count,fast_pps);
     set_wait(COUNTDOWN,OBSERVE,now);
 }
@@ -1926,6 +1933,7 @@ void MazeRun_Service(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t resources,u
     if(phase==IDLE){
         diag_service(now,other_busy);
         if(sm!=armed_mode){
+            if(sm!=3U && tune_armed){tune_entry10=35U;tune_chain10=25U;tune_exit10=70U;tune_armed=0U;tune_route_crc=0U;}
             armed_mode=sm;hand_state=hand_timing=0U;arm_cal_ok=0U;
             if(sm){
                 BT_Printf("MAZE,ARMED,mode=%u,name=%s,size=%u,goal=%u_%u_%u_%u,end_mode=%u\r\n",sm,ModeMenu_Name(sm-1U),grid.size,grid.gx1,grid.gy1,grid.gx2,grid.gy2,grid.end_mode);
@@ -2121,7 +2129,7 @@ void MazeRun_Service(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t resources,u
             diag_end_ms=now;diag_end_fault=(uint8_t)(st==FAILED && !diag_fault_seen);diag_end_requested=1U;}
         phase=IDLE;
         /* One-shot experimental geometry: never carry a trial to a later run. */
-        if(mode==3U){tune_entry10=35U;tune_chain10=25U;tune_exit10=70U;}
+        if(mode==3U){tune_entry10=35U;tune_chain10=25U;tune_exit10=70U;tune_armed=0U;tune_route_crc=0U;}
         irq_unlock(p);
         if(mode==3U)tune_report();
         hand_state=hand_timing=0U;values();queue_map("MAZE");
@@ -2174,6 +2182,7 @@ uint8_t MazeRun_Consume(char c,const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
     }
     if(!MazeRun_Selected(m))return 0U;
     if(c=='z'){
+        if(tune_armed){reject("ARC_TUNE_RESTORE_FIRST");return 1U;}
         frame_active=1U;frame_bad=frame_n=0U;frame_start=now;memset(frame,0,sizeof frame);return 1U;
     }
     if(c=='G'){MazeRun_Start(m,mpu,resources,now,other_busy);return 1U;}
