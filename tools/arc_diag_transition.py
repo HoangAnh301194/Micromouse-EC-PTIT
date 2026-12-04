@@ -27,7 +27,7 @@ def transitions(arcs):
             gap=int(a["gap_us"])/1000
             if not 0<=gap<=100 or int(a["id"])!=int(prev["id"])+1:continue
             if prev["result"]!="DONE" or prev["path"]!="0" or a["path"]!="0" or prev["h_out45"]!=a["h_in45"]:continue
-            dx,dy=((0,1),(1,0),(0,-1),(-1,0))[int(prev["h_out45"])//2]
+            dx,dy=((0,1),(1,0),(0,-1),(-1,0))[int(prev["h_in45"])//2]
             if (int(a["x"]),int(a["y"]))!=(int(prev["x"])+dx,int(prev["y"])+dy):continue
             ex=float(prev["exit_ms"]);en=float(a["entry_ms"])
             ir=list(map(int,prev["ir_out"].split(":")));ir2=list(map(int,a["ir_in"].split(":")))
