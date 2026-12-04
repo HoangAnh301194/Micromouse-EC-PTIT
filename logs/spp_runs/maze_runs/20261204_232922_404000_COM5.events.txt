@@ -1,0 +1,6 @@
+2026-12-04T23:29:22.404 MAZE,START,mode=5,size=6,end_mode=1,speed_pps=7500,pwm_max=1000,pwm_reserve=0,pivot_pwm_max=1000,gx1=5,gy1=5,gx2=5,gy2=5,lr=704,rr=815,fast_pps=7500,arc_safe_pps=8000,arc_speed10=3350
+2026-12-04T23:29:22.411 MAZE,PLAN,cells=20,fast_pps=7500
+2026-12-04T23:29:22.415 MAZE,PATH,legs=5,cells=7,x=3,y=4,dir=0
+2026-12-04T23:29:22.562 MAZE,SEG,kind=ARC,preset=SD45,heading45=0,turn=-1,speed10=2464
+2026-12-04T23:29:23.058 MAZE,SEG_DONE,kind=ARC,preset=SD45,heading45=0,turn=-1
+2026-12-04T23:29:23.801 MAZE,RESULT,reason=PATH_STRAIGHT_TRACKING,mode=5,ms=1404,steps=0,x=0,y=0,dir=0,solved=1,locked=1,drops=0,ev_drops=0
