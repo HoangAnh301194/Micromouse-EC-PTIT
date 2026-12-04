@@ -8,6 +8,7 @@ on:
       - 'src/diag_straight.c'
       - 'tools/classic_spp_dashboard.py'
       - 'tools/spp_dual_log.py'
+      - 'tests/regression/spp_dual_log_test.py'
       - 'tools/diagonal_recovery_bench.py'
       - 'tests/regression/diagonal_recovery_sim.c'
       - 'include/diagonal_bench.h'
