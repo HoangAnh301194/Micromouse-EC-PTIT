@@ -676,7 +676,9 @@ class Dashboard:
         self.ta_apply=ttk.Button(self.ta_panel,text="Apply Turn Arc",command=self.apply_ta);self.ta_apply.grid(row=8,column=0,columnspan=3)
         ttk.Label(self.ta_panel,textvariable=self.ta_note,wraplength=350).grid(row=9,column=0,columnspan=3)
 
-        self.diag_panel=ttk.LabelFrame(right,text="Diagonal Straight — MPU Heading + L45/R45 (RAM)",padding=5)
+        self.diag_panel=ttk.LabelFrame(right,text="Diagonal Straight / SD45–DIAG–DS45 (RAM)",padding=5)
+        self.diag_schema=0
+        self.diag_extra=[tk.StringVar(value=v) for v in ("2","0","0")]
         self.diag_vars=[tk.StringVar(value=v) for v in ("2","5500","45.00","5.00","2500","350","1.50")]
         self.diag_post_en=tk.BooleanVar(value=False)
         self.diag_entries=[];self.diag_ack=None;self.diag_pending=False;self.diag_updating=False
@@ -687,8 +689,16 @@ class Dashboard:
             var.trace_add("write",lambda *_:self._update_test_controls() if hasattr(self,"status_text") and not self.diag_updating else None)
         self.diag_post_chk=ttk.Checkbutton(self.diag_panel,text="Tránh cột L45/R45 (tắt hoàn toàn L0/R0)",variable=self.diag_post_en,command=lambda:self._update_test_controls() if hasattr(self,"status_text") and not self.diag_updating else None)
         self.diag_post_chk.grid(row=4,column=0,columnspan=4,sticky="w",pady=(2,2))
-        self.diag_apply=ttk.Button(self.diag_panel,text="Apply Diag Straight",command=self.apply_diag);self.diag_apply.grid(row=5,column=0,columnspan=4)
-        ttk.Label(self.diag_panel,textvariable=self.diag_note,wraplength=350).grid(row=6,column=0,columnspan=4)
+        self.diag_extra_widgets=[]
+        for i,(label,var) in enumerate(zip(("M0–M3","Offset mm (+R)","Chain 0/1/2"),self.diag_extra)):
+            w=ttk.Label(self.diag_panel,text=label);w.grid(row=5,column=i);self.diag_extra_widgets.append(w)
+            e=ttk.Entry(self.diag_panel,textvariable=var,width=8);e.grid(row=6,column=i);self.diag_extra_widgets.append(e)
+            self.diag_entries.append(e)
+            var.trace_add("write",lambda *_:self._update_test_controls() if hasattr(self,"status_text") and not self.diag_updating else None)
+        for w in self.diag_extra_widgets:w.grid_remove()
+        self.diag_apply=ttk.Button(self.diag_panel,text="Apply Diag Straight",command=self.apply_diag);self.diag_apply.grid(row=7,column=0,columnspan=4)
+        ttk.Label(self.diag_panel,textvariable=self.diag_note,wraplength=350).grid(row=8,column=0,columnspan=4)
+
         self.cal_hub_panel=ttk.LabelFrame(right,text="Mode 1 — Calibration (motor locked)",padding=5)
         self.cal_hub_choice=tk.StringVar(value="IR WALL/OPEN")
         self.cal_hub_status=tk.StringVar(value="Select calibration item")
@@ -1067,10 +1077,14 @@ class Dashboard:
             lo=(1,357,0,0,0,50,0); hi=(20,8000,200,30,3500,3800,20)
             if any(not a<=x<=b for x,a,b in zip(v,lo,hi)):return None
             if any(v[i]!=int(v[i]) for i in (0,1,4,5)):return None
-            return (
-                int(v[0]), int(v[1]), round(v[2]*100), round(v[3]*100),
-                int(v[4]), 1 if self.diag_post_en.get() else 0, int(v[5]), round(v[6]*100),
-            )
+            base=(int(v[0]),int(v[1]),round(v[2]*100),round(v[3]*100),
+                  int(v[4]),1 if self.diag_post_en.get() else 0,int(v[5]),round(v[6]*100))
+            if self.diag_schema>=5:
+                m,offset,chain=(float(x.get()) for x in self.diag_extra)
+                if not (m in (0,1,2,3) and chain in (0,1,2) and -10<=offset<=10 and 1000<=v[1]<=4000):return None
+                if chain and (offset!=0 or v[1]<3300):return None
+                return base+(int(m),round(offset*100)+1000,int(chain))
+            return base
         except (ValueError,OverflowError):return None
     def apply_diag(self):
         v=self.diag_values()
@@ -1868,13 +1882,24 @@ class Dashboard:
                 d=dict(x.split("=",1) for x in line.split(",")[2:])
                 v=(int(d["hcells"]),int(d["speed_pps"]),int(d["hkp100"]),int(d["gkd100"]),
                    int(d["cap"]),int(d["post_en"]),int(d["post_th"]),int(d["pkp100"]))
+                self.diag_schema=int(d.get("schema",0))
+                if self.diag_schema>=5:
+                    v+= (int(d["variant"]),int(d["offset100"])+1000,int(d["chain"]))
                 self.diag_ack=v;self.diag_pending=False;self.diag_updating=True
                 disp=(str(v[0]),str(v[1]),f"{v[2]/100:.2f}",f"{v[3]/100:.2f}",str(v[4]),str(v[6]),f"{v[7]/100:.2f}")
                 for var,val in zip(self.diag_vars,disp):var.set(val)
                 self.diag_post_en.set(v[5]==1)
+                if self.diag_schema>=5:
+                    for var,val in zip(self.diag_extra,(str(v[8]),f"{(v[9]-1000)/100:.2f}",str(v[10]))):var.set(val)
+                    for w in self.diag_extra_widgets:w.grid()
+                    self.diag_post_chk.configure(text="IR 6 mắt (B2), legacy Post Th/Kp không dùng")
+                else:
+                    for w in self.diag_extra_widgets:w.grid_remove()
+                    self.diag_post_chk.configure(text="Tránh cột L45/R45 (tắt hoàn toàn L0/R0)")
                 self.diag_updating=False
                 mm=round(v[0]*180*0.70710678)
-                post_txt=f"L45/R45 ON (th={v[6]})" if v[5] else "MPU+ENC thuần (L0/R0 OFF)"
+                post_txt=("IR 6 mắt" if v[5] else "MPU+ENC") if self.diag_schema>=5 else (f"L45/R45 ON (th={v[6]})" if v[5] else "MPU+ENC thuần")
+                if self.diag_schema>=5:post_txt+=f" | M{v[8]} | offset {(v[9]-1000)/100:+.1f} mm | chain {v[10]}"
                 self.diag_note.set(f"{v[0]} half-cells (~{mm} mm) | {post_txt} — nhấn Start")
                 self._update_test_controls()
             except (ValueError,KeyError):
