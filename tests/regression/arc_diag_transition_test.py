@@ -2,10 +2,12 @@
 import json,sys,tempfile
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]/"tools"))
-from arc_diag_transition import BASE,GRID,frame,preflight,score,select_next,write_report
+from arc_diag_transition import BASE,GRID,frame,preflight,score,select_next,write_report,DIRECT_EXIT10,direct_next
 assert len(GRID)==8 and frame(BASE)==b"jT352570;"
 assert all(preflight(p)["nominal_remaining_mm"]>=4.0 for p in GRID)
-for p in ((35,45,90),(35,25,100),(30,25,70)):
+assert frame(DIRECT_EXIT10)==b"jT3525100;"
+assert abs(preflight(DIRECT_EXIT10)["nominal_remaining_mm"]-4.1)<1e-9
+for p in ((35,45,90),(35,35,100),(35,25,110),(30,25,70)):
     try:frame(p)
     except ValueError:pass
     else:raise AssertionError("unsafe envelope")
@@ -32,6 +34,12 @@ with tempfile.TemporaryDirectory() as tmp:
         b.with_suffix(".arc_transition.csv").write_text("window,index\n0,0\n")
         b.write_text("ms,enc_l,enc_r,yaw_cd\n100,0,0,0\n150,100,100,0\n200,200,200,0\n250,300,300,0\n300,400,400,0\n350,500,500,0\n400,600,600,0\n450,700,700,0\n500,800,800,0\n")
         return b
+    assert direct_next([])["params"]==DIRECT_EXIT10
+    d=[score(run(DIRECT_EXIT10)) for _ in range(3)]
+    assert all(q["eligible"] for q in d),d
+    assert direct_next(d)["state"]=="direct_complete"
+    assert direct_next([score(run(DIRECT_EXIT10,reason="ARC_EXIT_POSE"))])["state"]=="blocked"
+    assert direct_next([d[0],score(run(DIRECT_EXIT10,route_crc=999))])["state"]=="blocked"
     assert select_next([])["params"]==BASE
     fail=score(run(reason="ARC_EXIT_POSE"))
     assert fail["motion_fault"] and fail["evidence_valid"] and not fail["eligible"],fail
