@@ -16,7 +16,8 @@ int main(void){
         for(unsigned i=3;i<200;i++)o=step(&s,method,i,a,i*.2f);
         assert(o.steer_pps<=550.001f);
         assert(method?o.speed_scale<1:o.speed_scale==1);
-        o=DB_Step(&s,method,200,a,40,89,0);assert(o.steer_pps==0 && o.speed_scale==1);
+        o=DB_Step(&s,method,200,a,40,89,0);
+        assert(method?(o.steer_pps>0 && o.priority && o.speed_scale<1 && o.entry_blocked):(o.steer_pps==0 && o.speed_scale==1 && !o.entry_blocked));
     }
     DB_Reset(&s);a[0]=0;a[1]=1500;
     step(&s,1,1,a,0);o=step(&s,1,2,a,1);assert(o.steer_pps<0);
@@ -44,6 +45,26 @@ int main(void){
     a[2]=20;step(&s,3,4,a,20);
     o=step(&s,3,5,a,21);assert(o.event_mask==1&&o.edge_s[0]==20&&o.peak[0]==1000&&o.peak_s[0]==10);
     o=step(&s,3,5,a,21);assert(o.event_mask==0);
+    /* Late right-front cue must remain active across the old 90 mm cutoff. */
+    DB_Reset(&s);for(unsigned k=0;k<6;k++)a[k]=0;a[5]=1120;
+    o=DB_Step(&s,2,1,a,980,39,0);assert(!o.priority);
+    o=DB_Step(&s,2,2,a,981,38,0);
+    assert(o.priority && o.entry_blocked && o.steer_pps<0 && o.speed_scale<1);
+    assert(DB_CombineSteer(&o,302,1000)<0);
+    for(unsigned i=3;i<100;i++)o=DB_Step(&s,2,i,a,990,28,0);
+    assert(o.steer_pps==-650 && DB_CombineSteer(&o,900,1000)==-325);
+    o=DB_Step(&s,2,100,a,1018,0,0);assert(o.entry_blocked);
+    /* Strong cue suppresses countersteering even at yaw departure limit. */
+    for(unsigned i=101;i<180;i++)o=DB_Step(&s,2,i,a,1018,0,-9);
+    assert(o.steer_pps==0 && o.entry_blocked && DB_CombineSteer(&o,400,1000)==0);
+    /* No stale opposite steering after switching sides. */
+    a[5]=0;a[4]=1200;
+    for(unsigned i=180;i<250;i++)o=DB_Step(&s,2,i,a,1018,0,0);
+    assert(o.steer_pps>0 && DB_CombineSteer(&o,-900,1000)>0);
+    a[4]=0;
+    for(unsigned i=250;i<330;i++)o=DB_Step(&s,2,i,a,1018,0,0);
+    assert(!o.priority && !o.entry_blocked && o.speed_scale==1 && o.steer_pps==0);
+    assert(DB_CombineSteer(&o,-200,1000)==-200);
     assert(DB_PostCorrection(0,1,4,0,0,0)==0);
     assert(DB_PostCorrection(1,0,4,0,0,0)==0);
     assert(DB_PostCorrection(1,1,9,0,0,0)==0);
