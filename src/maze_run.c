@@ -1390,9 +1390,13 @@ static void shadow_service(uint32_t now){
     if(shadow_disabled)return;
     if(shadow.job_stage){
         uint8_t stage=shadow.job_stage;
+        uint32_t guard=irq_lock();
         uint32_t irq0=Control_ShadowIrqUs(),t=micros();
+        irq_unlock(guard);
         uint8_t finished=DiagFusion_Work(&shadow,&DiagLut_Fomex);
+        guard=irq_lock();
         uint32_t us=micros()-t,irq=Control_ShadowIrqUs()-irq0;
+        irq_unlock(guard);
         uint32_t cpu=us>irq?us-irq:0U;
         if(us>shadow_max_us){shadow_max_us=us;shadow_peak_stage=stage;}
         if(cpu>shadow_cpu_us)shadow_cpu_us=cpu;
