@@ -66,13 +66,16 @@ def main():
             x=g.s100/100
             axs[0].plot(x,-g.cross100/100,label=label)
             axs[1].plot(x,g.yawerr100/100)
-            axs[2].plot(x,g.bias100/100)
+            if int(g.schema.iloc[0])>=3:
+                axs[2].plot(x,g.irpps,label=label)
+            else:
+                axs[2].plot(x,g.bias100/100,linestyle=":")
         axs[0].set_ylabel("Odometry left (+), mm")
         axs[1].set_ylabel("Heading error (deg)")
-        axs[2].set_ylabel("IR heading bias (deg)");axs[2].set_xlabel("Leg distance (mm)")
+        axs[2].set_ylabel("IR differential PPS (v3) / deg (v1–2)");axs[2].set_xlabel("Leg distance (mm)")
         axs[0].legend(fontsize=6,ncol=2);fig.tight_layout()
         fig.savefig(a.out/"tracking.png",dpi=150);plt.close(fig)
-    print("Schema 1 uses front IR; schema 2 uses L45/R45 then L0/R0. Never pool their results.")
+    print("Schema 1/2 use angular bias; schema 3 uses direct differential PPS, with front IR in B2/B3. Never pool their results.")
     print("B3 post_cal=0 is capture only, not a longitudinal correction trial.")
     print("Durations include failed attempts; compare speed and DONE separately. No measured collision count or ground truth inferred.")
 if __name__=="__main__":main()
