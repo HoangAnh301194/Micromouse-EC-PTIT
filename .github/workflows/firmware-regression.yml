@@ -104,6 +104,9 @@ jobs:
         run: |
           gcc -std=c11 -Wall -Wextra -Werror -Iinclude src/arc_diag_trace.c tests/regression/arc_diag_trace_test.c -o /tmp/arc_diag_trace_test
           /tmp/arc_diag_trace_test
+          gcc -std=c11 -Wall -Wextra -Werror -Iinclude src/arc_diag_trace.c src/arc_diag_wire.c tests/regression/arc_diag_wire_test.c -o /tmp/arc_diag_wire_test
+          /tmp/arc_diag_wire_test
+          python tests/regression/arc_diag_protocol_test.py
       - name: SPP log parser regression
         run: python tests/regression/spp_dual_log_test.py
       - name: Install PlatformIO
