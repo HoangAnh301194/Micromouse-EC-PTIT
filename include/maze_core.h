@@ -32,6 +32,9 @@ uint8_t Maze_IsOptimalConverged(MazeGrid *g);
 uint32_t Maze_StraightTimeMs(uint8_t cells,const MazeTiming *timing);
 /* Returns 1 only if a complete verified plan fits out_cap. On failure out_count=0. */
 uint8_t Maze_PlanCorridorDijkstra(const MazeGrid *g,const MazeTiming *timing,MazePlannerWorkspace *ws,MazeSegment *out,size_t out_cap,size_t *out_count,uint32_t *est_ms);
+/* A* port of main Maze_CalculateOptimalPath: verified edges, dynamic goal,
+ * heading-aware costs (forward 100, quarter turn 220). Output absolute directions. */
+uint8_t Maze_PlanAStar(const MazeGrid *g,uint8_t x,uint8_t y,uint8_t dir,uint8_t to_start,MazePlannerWorkspace *ws,uint8_t *out,size_t cap,size_t *count,uint32_t *cost);
 size_t Maze_ExportMap1(const MazeGrid *g,uint8_t *out,size_t cap);
 size_t Maze_SerializePersist(const MazeGrid *g,uint8_t *out,size_t cap);
 uint8_t Maze_DeserializePersist(MazeGrid *g,const uint8_t *in,size_t len);

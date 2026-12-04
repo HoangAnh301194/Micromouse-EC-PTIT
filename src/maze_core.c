@@ -352,3 +352,62 @@ uint8_t Maze_DeserializePersist(MazeGrid *g,const uint8_t *in,size_t len) {
     *g=tmp;
     return 1;
 }
+
+
+/* A* adapted from main: Maze_CalculateOptimalPath. The original state
+ * (x,y,heading) and forward/quarter-turn costs are retained. Fold turns
+ * into each forward edge; two 90 degree turns cost 440, cheaper than the
+ * original direct U-turn (450). Manhattan*100 is a consistent lower bound.
+ * No extra workspace or unverified edges. Called outside the control ISR. */
+static uint32_t astar_h(const MazeGrid *g,uint8_t x,uint8_t y,uint8_t back){
+    if(back)return 100u*((uint32_t)x+y);
+    unsigned a=x<g->gx1?(unsigned)(g->gx1-x):x>g->gx2?(unsigned)(x-g->gx2):0u;
+    unsigned b=y<g->gy1?(unsigned)(g->gy1-y):y>g->gy2?(unsigned)(y-g->gy2):0u;
+    return 100u*(a+b);
+}
+uint8_t Maze_PlanAStar(const MazeGrid *g,uint8_t x,uint8_t y,uint8_t dir,uint8_t to_start,
+                      MazePlannerWorkspace *ws,uint8_t *out,size_t cap,size_t *count,uint32_t *cost){
+    if(!count)return 0;
+    *count=0;
+    if(cost)*cost=0;
+    if(!g || !ws || !out || !valid(g,x,y) || dir>3u || g->size>16u)return 0;
+    uint16_t start=(uint16_t)(((unsigned)y*16u+x)*4u+dir);
+    uint16_t goal=UINT16_MAX;
+    for(unsigned i=0;i<MAZE_MAX_STATES;i++){
+        ws->dist[i]=UINT32_MAX;ws->prev[i]=UINT16_MAX;ws->used[i]=0;
+    }
+    ws->dist[start]=0;
+    for(unsigned iter=0;iter<MAZE_MAX_STATES;iter++){
+        uint16_t best=UINT16_MAX;
+        uint32_t f=UINT32_MAX;
+        for(uint16_t i=0;i<MAZE_MAX_STATES;i++){
+            if(ws->used[i] || ws->dist[i]==UINT32_MAX)continue;
+            uint32_t fi=ws->dist[i]+astar_h(g,(uint8_t)((i/4u)%16u),(uint8_t)(i/64u),to_start);
+            if(fi<f){f=fi;best=i;}
+        }
+        if(best==UINT16_MAX)break;
+        ws->used[best]=1;
+        uint8_t bx=(uint8_t)((best/4u)%16u),by=(uint8_t)(best/64u),bd=(uint8_t)(best%4u);
+        if(to_start?(!bx&&!by):Maze_InGoal(g,bx,by)){goal=best;break;}
+        for(uint8_t nd=0;nd<4u;nd++){
+            if(!Maze_CanMove(g,bx,by,nd,MAZE_FLOOD_VERIFIED))continue;
+            unsigned nx=(unsigned)((int)bx+dx[nd]),ny=(unsigned)((int)by+dy[nd]);
+            uint16_t next=(uint16_t)((ny*16u+nx)*4u+nd);
+            unsigned turn=(nd+4u-bd)%4u;
+            if(turn==3u)turn=1u;
+            uint32_t ng=ws->dist[best]+100u+220u*turn;
+            if(!ws->used[next] && ng<ws->dist[next]){
+                ws->dist[next]=ng;ws->prev[next]=best;
+            }
+        }
+    }
+    if(goal==UINT16_MAX)return 0;
+    size_t n=0;
+    for(uint16_t s=goal;s!=start;s=ws->prev[s]){
+        if(s>=MAZE_MAX_STATES || n>=cap || n>=MAZE_MAX_STATES || ws->prev[s]==UINT16_MAX)return 0;
+        ws->reverse[n++]=s;
+    }
+    for(size_t i=0;i<n;i++)out[i]=(uint8_t)(ws->reverse[n-1u-i]%4u);
+    *count=n;if(cost)*cost=ws->dist[goal];
+    return 1;
+}

@@ -167,7 +167,7 @@ static uint8_t selected_mode(const ModeMenu *m){
     return m && m->page==MODE_MENU_PAGE_MAIN && m->focus==m->selected &&
            m->selected>=1U && m->selected<=5U ? (uint8_t)(m->selected+1U):0U;
 }
-static uint8_t is_fast_mode(void){return mode==3U || mode==5U;}
+static uint8_t is_fast_mode(void){return mode==3U || mode==4U || mode==5U;}
 uint8_t MazeRun_Selected(const ModeMenu *m){return selected_mode(m)!=0U;}
 uint8_t MazeRun_Busy(void){return phase!=IDLE;}
 const char *MazeRun_StateText(void){
@@ -360,6 +360,22 @@ static uint8_t plan_fast_route(uint8_t use_diag){
     return 1U;
 }
 static uint8_t plan_fast(void){return plan_fast_route(0U);}
+/* Mode 4 reuses the verified-route runtime, not the diagonal cache. */
+static uint8_t plan_astar(void){
+    size_t n=0,back=0;uint32_t cost=0,back_cost=0;
+    fast_count=fast_goal_steps=0U;
+    memset(smooth_entry_step,0,sizeof smooth_entry_step);smooth_cache_count=0U;
+    if(!Maze_PlanAStar(&grid,0U,0U,0U,0U,&fast_workspace,fast_route,MAX_STEPS,&n,&cost) || !n)return 0U;
+    if(grid.end_mode){
+        uint8_t x=0U,y=0U,d=0U;
+        for(size_t i=0;i<n;i++){d=fast_route[i];x=(uint8_t)(x+dx[d]);y=(uint8_t)(y+dy[d]);}
+        if(!Maze_InGoal(&grid,x,y) ||
+           !Maze_PlanAStar(&grid,x,y,d,1U,&fast_workspace,fast_route+n,MAX_STEPS-n,&back,&back_cost) || !back)return 0U;
+    }
+    fast_goal_steps=(uint16_t)n;fast_count=(uint16_t)(n+back);
+    BT_Printf("MAZE,ASTAR_PLAN,out=%u,back=%u,cost=%lu,back_cost=%lu\r\n",(unsigned)n,(unsigned)back,(unsigned long)cost,(unsigned long)back_cost);
+    return 1U;
+}
 static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t resources,uint32_t now,uint8_t other_busy,const char *trigger){
     uint8_t sm=selected_mode(m);float a,g;IR_WallSnapshot s;
     if(!sm || phase!=IDLE || other_busy || !Motor_OutputsLocked() || Board_ButtonPressed() || Board_GetClockFault() || !Control_IsRunning()){reject("NOT_IDLE");return;}
@@ -370,11 +386,11 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
         else reject("FLASH_SAVE");
         values();queue_map("RESET");return;
     }
-    if(sm!=2U && sm!=3U && sm!=5U){reject("MODE_NOT_IMPLEMENTED");return;}
+    if(sm!=2U && sm!=3U && sm!=4U && sm!=5U){reject("MODE_NOT_IMPLEMENTED");return;}
     if(resources!=RES_ALL || !fresh_imu(mpu,&a,&g) || fabsf(g)>3.0f || !stopped()){reject("MPU_OR_NOT_STILL");return;}
     if(Control_GetWallIRSnapshot(&s)!=IR_WALL_VALID){reject("IR_NOT_READY");return;}
     const char *why=load_cal();if(why){reject(why);return;}
-    if((sm==3U && !plan_fast()) || (sm==5U && !plan_fast_route(1U))){reject("NO_VERIFIED_ROUTE");return;}
+    if((sm==3U && !plan_fast()) || (sm==4U && !plan_astar()) || (sm==5U && !plan_fast_route(1U))){reject("NO_VERIFIED_ROUTE");return;}
     LC_Config loaded_lc;
     LC_GetDefaultConfig(&loaded_lc);
     Flash_Status_t lc_st=Flash_LoadLCConfig(&loaded_lc);
@@ -386,7 +402,7 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
     arc_armed=arc_started_pending=arc_pose_pending=0U;arc_entry_lat_mm=0.0f;arc_blind_chain=0U;
     if(sm==2U)memset(grid.visited,0,sizeof grid.visited);
     fast_terminal_pps=fminf(MAZE_ARC_SPEED_MM_S,(float)fast_pps/TURN_ARC_COUNTS_PER_MM)*TURN_ARC_COUNTS_PER_MM;
-    uint8_t sm_fast=(sm==3U || sm==5U);
+    uint8_t sm_fast=(sm==3U || sm==4U || sm==5U);
     dw_cfg=DW_Default;dw_cfg.speed_pps=sm_fast?fast_pps:explore_pps;
     dw_cfg.cells=1U;dw_cfg.ki=500.0f;dw_cfg.kd=35.0f;dw_cfg.kg=2.5f;
     dw_cfg.cap=sm_fast?fminf(1800.0f,0.24f*(float)dw_cfg.speed_pps):fminf(1200.0f,0.24f*(float)dw_cfg.speed_pps);
