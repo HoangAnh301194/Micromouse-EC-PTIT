@@ -2,6 +2,10 @@
 #include <math.h>
 #include <string.h>
 #include <float.h>
+/* Optimize only this observer translation unit, without fast-math or ABI changes. */
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC optimize("O3")
+#endif
 /* log(1+ADC), Q12; no expensive logarithm per phase hypothesis. */
 static const uint16_t log_adc[4096] = {
     0,2839,4500,5678,6592,7339,7970,8517,9000,9431,9822,10178,10506,10810,11092,11357,
@@ -261,8 +265,8 @@ static const uint16_t log_adc[4096] = {
     34038,34039,34040,34041,34042,34043,34044,34045,34047,34048,34049,34050,34051,34052,34053,34054,
     34055,34056,34057,34058,34059,34060,34061,34062,34063,34064,34065,34066,34067,34068,34069,34070,
 };
-static float clip(float x,float lo,float hi){return fminf(hi,fmaxf(lo,x));}
-static float log1adc(float v){
+static inline float clip(float x,float lo,float hi){return x<lo?lo:(x>hi?hi:x);}
+static inline float log1adc(float v){
     v=clip(v,0,4095); unsigned j=(unsigned)v;
     float a=log_adc[j];
     if(j<4095) a+=(v-j)*((float)log_adc[j+1]-a);
@@ -277,7 +281,7 @@ static void phase_index(float phase,unsigned *j,float *t){
     float p=phase_wrap(phase)*(DIAG_PHASES/DIAG_PERIOD_MM);
     *j=(unsigned)p%DIAG_PHASES; *t=p-floorf(p);
 }
-static float cell(const uint16_t table[5][DIAG_PHASES][4],unsigned o,unsigned j,float t,unsigned c){
+static inline float cell(const uint16_t table[5][DIAG_PHASES][4],unsigned o,unsigned j,float t,unsigned c){
     float a=table[o][j][c],b=table[o][(j+1)%DIAG_PHASES][c];
     return a+t*(b-a);
 }
@@ -325,15 +329,16 @@ uint8_t DiagFusion_Work(DiagFusion *s,const DiagLut *lut){
         s->job_stage=2;return 0;
     }
     if(s->job_stage==2){
-        /* Two phase hypotheses per foreground slice. */
-        for(unsigned n=0;n<2 && s->job_i<DIAG_HYPOTHESES;n++){
-            unsigned i=s->job_i++,j;float t;
-            phase_index(distance_mm+i*(DIAG_PERIOD_MM/DIAG_HYPOTHESES),&j,&t);
+        /* Origins are exactly two LUT bins apart. One phase conversion per
+           slice; reuse the common fractional interpolation coordinate. */
+        unsigned j0;float t;phase_index(distance_mm,&j0,&t);
+        for(unsigned n=0;n<4 && s->job_i<DIAG_HYPOTHESES;n++){
+            unsigned i=s->job_i++,j=(j0+2U*i)&(DIAG_PHASES-1U);
             float v=FLT_MAX;
             for(unsigned o=0;o<5;o++){
                 float sum=0;
                 for(unsigned c=0;c<4;c++){
-                    float e=(s->job_y[c]-log1adc(cell(lut->median,o,j,t,c)))/0.15f;sum+=e*e;
+                    float e=(s->job_y[c]-log1adc(cell(lut->median,o,j,t,c)))*(1.0f/0.15f);sum+=e*e;
                 }
                 if(sum<v)v=sum;
             }
@@ -348,7 +353,7 @@ uint8_t DiagFusion_Work(DiagFusion *s,const DiagLut *lut){
         s->distances[s->head]=distance_mm;s->head=(s->head+1)%DIAG_HISTORY;s->count++;
         for(unsigned i=0;i<DIAG_HYPOTHESES;i++){
             unsigned d=i>b?i-b:b-i;if(d>DIAG_HYPOTHESES/2)d=DIAG_HYPOTHESES-d;
-            if(d*(DIAG_PERIOD_MM/DIAG_HYPOTHESES)>=10.0f)alt=fminf(alt,s->total[i]);
+            if(d>=3U && s->total[i]<alt)alt=s->total[i];
         }
         s->job_phase=phase_wrap(distance_mm+b*(DIAG_PERIOD_MM/DIAG_HYPOTHESES));
         s->job_margin=(alt-best)/s->count;
@@ -361,8 +366,9 @@ uint8_t DiagFusion_Work(DiagFusion *s,const DiagLut *lut){
         s->job_i=0;s->job_stage=4;return 0;
     }
     if(s->job_stage==4){
-        /* Two fine-offset candidates per slice. */
-        for(unsigned n=0;n<2 && s->job_i<41;n++){
+        /* Four fine-offset candidates per slice; sigma penalty uses the
+           existing Q12 log table (327..2458 ADC domain), not libm logf. */
+        for(unsigned n=0;n<4 && s->job_i<41;n++){
             unsigned i=s->job_i++,o=i/10;if(o>3)o=3;
             float f=(i-o*10)*0.1f,cs=0,rs=0;
             for(unsigned c=0;c<4;c++){
@@ -370,20 +376,20 @@ uint8_t DiagFusion_Work(DiagFusion *s,const DiagLut *lut){
                 float sp=s->job_spread[o][c]+f*(s->job_spread[o+1][c]-s->job_spread[o][c]);
                 float sig=clip(sp/(h+1),0.08f,0.60f);
                 float e=(s->job_y[c]-log1adc(h))/sig;
-                rs+=e*e;cs+=e*e+2.0f*logf(sig/0.08f);
+                rs+=e*e;cs+=e*e+2.0f*(log1adc(sig*4096.0f-1.0f)-5.7920375224f);
             }
-            s->job_cost[i]=cs*0.25f;s->job_residual[i]=sqrtf(rs*0.25f);
+            s->job_cost[i]=cs*0.25f;s->job_residual[i]=rs*0.25f;
         }
         if(s->job_i==41)s->job_stage=5;
         return 0;
     }
     float best=FLT_MAX,alt=FLT_MAX;unsigned bo=0;
     for(unsigned i=0;i<41;i++)if(s->job_cost[i]<best){best=s->job_cost[i];bo=i;}
-    for(unsigned i=0;i<41;i++)if(i+4<=bo||i>=bo+4)alt=fminf(alt,s->job_cost[i]);
+    for(unsigned i=0;i<41;i++)if((i+4<=bo||i>=bo+4)&&s->job_cost[i]<alt)alt=s->job_cost[i];
     s->job_stage=0;
     s->out.phase_mm=phase_wrap(s->job_phase+(s->started?s->last_s-distance_mm:0));
     s->out.phase_margin=s->job_margin;s->out.phase_ready=s->job_ready;
-    s->out.ir_mm=-10.0f+0.5f*bo;s->out.offset_margin=alt-best;s->out.residual=s->job_residual[bo];
+    s->out.ir_mm=-10.0f+0.5f*bo;s->out.offset_margin=alt-best;s->out.residual=sqrtf(s->job_residual[bo]);
     s->out.ir_valid=s->out.phase_ready&&s->out.offset_margin>=0.10f&&s->out.residual<=3.0f;
     if(!s->out.ir_valid)return 1;
     float pm=fmaxf(0,s->out.phase_margin),om=fmaxf(0,s->out.offset_margin),r=s->out.residual/1.5f;
