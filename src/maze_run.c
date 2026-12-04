@@ -1583,7 +1583,8 @@ static void shadow_service(uint32_t now){
 
 #ifdef DIAG_BENCH_METHOD
 static void db_telemetry(uint32_t now){
-    if(mode!=5U)return;
+    if(mode!=5U || (now-db_log<50U && phase!=FAILED && phase!=COMPLETE))return;
+    db_log=now;
     uint32_t p=irq_lock();
     DB_Event events[2]={db_event[0],db_event[1]};
     db_event[0].pending=db_event[1].pending=0;
@@ -1601,8 +1602,8 @@ static void db_telemetry(uint32_t now){
             (long)lroundf(e->peak_s*100),e->peak,(long)lroundf(e->width*100),(long)lroundf(e->error*100),
             (long)lroundf(e->applied*100),(long)lroundf(e->cum*100),(long)lroundf(e->lat*100));
     }
-    if(!active || now-db_log<50U)return;
-    db_log=now;float fx=sinf(hd*PATH_RAD),fy=cosf(hd*PATH_RAD);
+    if(!active)return;
+    float fx=sinf(hd*PATH_RAD),fy=cosf(hd*PATH_RAD);
     BT_Printf("MAZE,DB_SAMPLE,b=%u,ms=%lu,leg=%u,s100=%ld,cross100=%ld,yawerr100=%ld,rem100=%ld,fb100=%ld,sb100=%ld,bias100=%ld,corr100=%ld,fmask=%u,smask=%u,cum100=%ld,edrops=%lu\r\n",
         DIAG_BENCH_METHOD,(unsigned long)(now-started),leg,(long)lroundf(s*100),
         (long)lroundf((ey*fx-ex*fy)*100),(long)lroundf(DriveHeading_WrapDeg(h-hd)*100),
