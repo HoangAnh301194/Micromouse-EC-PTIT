@@ -146,6 +146,7 @@ static AD_Export diag_export;
 static uint8_t diag_level; /* Reset always OFF. */
 /* Experimental Mode 3 geometry grid, RAM only. Default remains bit-equivalent. */
 static uint8_t tune_entry10=35U,tune_chain10=25U,tune_exit10=70U;
+static uint32_t tune_applied_ms;
 static uint8_t tune_nondefault(void){return tune_entry10!=35U || tune_chain10!=25U || tune_exit10!=70U;}
 static volatile uint8_t diag_capture,diag_end_requested,diag_end_fault,diag_export_pending;
 static uint8_t diag_has_data,diag_export_started,diag_fault_seen;
@@ -435,7 +436,11 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
     uint8_t sm=selected_mode(m);IR_WallSnapshot s;
     if(!sm || phase!=IDLE || other_busy || !Motor_OutputsLocked() || Board_ButtonPressed() || Board_GetClockFault() || !Control_IsRunning()){reject("NOT_IDLE");return;}
     if(diag_export_pending){reject("ARC_EXPORT_PENDING");return;}
-    if(sm==3U && tune_nondefault() && (diag_level!=3U || fast_pps<4500U)){reject("ARC_TUNE_NEEDS_LEVEL3_SPEED");return;}
+    if(sm==3U && tune_nondefault()){
+        if(strcmp(trigger,"SPP")!=0){reject("ARC_TUNE_REQUIRES_SPP_START");return;}
+        if(now-tune_applied_ms>120000U){reject("ARC_TUNE_EXPIRED_REAPPLY");return;}
+        if(diag_level!=3U || fast_pps<4500U){reject("ARC_TUNE_NEEDS_LEVEL3_SPEED");return;}
+    }
     if(sm==6U){
         (void)Maze_Init(&grid,grid.size,grid.gx1,grid.gy1,grid.gx2,grid.gy2,grid.end_mode);
         px=py=dir=0U;
@@ -1303,7 +1308,7 @@ static void diag_command(uint8_t sm,uint8_t other_busy){
         if((v[0]!=35U || v[2]!=70U) && (diag_level!=3U || fast_pps<4500U)){
             reject("ARC_TUNE_NEEDS_LEVEL3_SPEED");return;
         }
-        tune_entry10=(uint8_t)v[0];tune_chain10=(uint8_t)v[1];tune_exit10=(uint8_t)v[2];
+        tune_entry10=(uint8_t)v[0];tune_chain10=(uint8_t)v[1];tune_exit10=(uint8_t)v[2];tune_applied_ms=millis();
         tune_report();return;
     }
     if(diag_frame_n==1U && diag_frame[0]>='0' && diag_frame[0]<='3'){
