@@ -27,7 +27,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from classic_spp_protocol import MazeState, numeric_fields, kv_fields
 from arc_diag_protocol import ArcFramer, ArcCollector, write_bundle
-from arc_diag_transition import BASE as TUNE_BASE, frame as tune_frame, params as tune_params, score as tune_score, select_next as tune_next, preflight as tune_preflight
+from arc_diag_transition import BASE as TUNE_BASE, frame as tune_frame, params as tune_params, score as tune_score, select_next as tune_next, preflight as tune_preflight, direct_next as tune_direct_next
 import json
 from classic_spp_handshake import SPPHandshake
 from classic_spp_ports import classify_port
@@ -767,6 +767,7 @@ class Dashboard:
         self.tune_target=None
         self.tune_paths=[]
         self.tune_reviews=[]
+        self.tune_direct=False
         self.tune_manifest=None
         self.tune_started=False
         self.tune_fault=None
@@ -805,6 +806,7 @@ class Dashboard:
         tune.pack(fill="x",pady=3)
         ttk.Label(tune,text="Arc Transition Tuning V3 (Mode 3):").pack(side="left",padx=3)
         ttk.Button(tune,text="New session",command=self._tune_new).pack(side="left",padx=3)
+        ttk.Button(tune,text="Exit 10 mm test",command=lambda:self._tune_new(direct=True)).pack(side="left",padx=3)
         ttk.Button(tune,text="Next / Apply",command=self._tune_next).pack(side="left",padx=3)
         ttk.Button(tune,text="Restore defaults",command=self._tune_restore).pack(side="left",padx=3)
         ttk.Label(self.maze_tab,textvariable=self.tune_status,wraplength=950).pack(anchor="w")
@@ -895,13 +897,13 @@ class Dashboard:
     def _tune_save(self,report=None):
         if self.tune_manifest is None:return
         data=dict(paths=[str(p) for p in self.tune_paths],target=self.tune_target,
-                  report=report,fault=self.tune_fault,version=3,config=self.tune_config,plan=self.tune_plan,reviews=self.tune_reviews)
+                  report=report,fault=self.tune_fault,version=3,config=self.tune_config,plan=self.tune_plan,reviews=self.tune_reviews,direct_exit10=self.tune_direct)
         self.tune_manifest.parent.mkdir(parents=True,exist_ok=True)
         tmp=self.tune_manifest.with_suffix(".tmp")
         tmp.write_text(json.dumps(data,indent=2),encoding="utf-8")
         tmp.replace(self.tune_manifest)
 
-    def _tune_new(self):
+    def _tune_new(self,direct=False):
         if not self._tune_idle():return
         if self.arc_level_ack!=3:
             self.tune_status.set("Apply Arc Diagnostic level 3 first.");return
@@ -910,8 +912,9 @@ class Dashboard:
         try:cfg=self._tune_config_now()
         except (ValueError,KeyError) as exc:
             self.tune_status.set(str(exc));return
-        if not messagebox.askyesno("New tuning session V3","Fixed high-speed route, speed and calibration. Existing safety guards remain. Every trial needs manual START; motion faults require physical review. Begin with baseline?"):
+        if not messagebox.askyesno("New tuning session V3",("Fixed Entry 3.5 / Chain 2.5 / Exit 10 mm, maximum 3 supervised trials. Stop on any fault or unsafe clearance." if direct else "Fixed high-speed route, speed and calibration. Existing safety guards remain. Every trial needs manual START; motion faults require physical review. Begin with baseline?")):
             return
+        self.tune_direct=direct
         self.tune_paths=[];self.tune_reviews=[]
         self.tune_config=cfg;self.tune_plan=None
         self.tune_manifest=self.dual_log.root/("arc_tuning_"+datetime.now().strftime("%Y%m%d_%H%M%S_%f")+".json")
@@ -934,7 +937,7 @@ class Dashboard:
             self.tune_status.set("Previous START has not produced a run record. Restore defaults and review.");return
         try:
             records=[tune_score(p) for p in self.tune_paths]
-            report=tune_next(records)
+            report=(tune_direct_next if self.tune_direct else tune_next)(records)
             report["records"]=records
             self._tune_save(report)
         except (OSError,ValueError) as exc:
@@ -943,6 +946,8 @@ class Dashboard:
         self.tune_ack=None;self.tune_ack_armed=False
         if report["state"]=="blocked":
             self.tune_status.set("PAUSED: "+report["reason"]+". Review before restoring defaults.");return
+        if report["state"]=="direct_complete":
+            self.tune_status.set("Exit 10 mm: three valid trials saved. Restore defaults and review evidence; no automatic ranking.");return
         if report["state"]=="no_feasible":
             self.tune_status.set("No feasible candidate. Restore defaults; inspect report. Do not expand envelope automatically.");return
         if report["state"]=="complete":
@@ -1020,7 +1025,7 @@ class Dashboard:
         if self.tune_manifest is not None and self.tune_paths and base==self.tune_paths[-1]:
             try:
                 records=[tune_score(p) for p in self.tune_paths]
-                report=tune_next(records);report["records"]=records
+                report=(tune_direct_next if self.tune_direct else tune_next)(records);report["records"]=records
                 self._tune_save(report)
                 self.tune_status.set("Trial saved: "+records[-1]["reason"]+" | "+str(report["state"])+" | Next / Apply after export ACK.")
             except (OSError,ValueError,KeyError) as exc:
