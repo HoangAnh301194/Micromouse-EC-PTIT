@@ -5,7 +5,61 @@
 static DB_Output step(DB_State *s,unsigned method,uint32_t scan,uint16_t *adc,float d){
     return DB_Step(s,method,scan,adc,d,200,0);
 }
+
+static void diag_test_front_and_speed(void)
+{
+    for(unsigned side=0;side<2;side++){
+        DB_State s; DB_Reset(&s);
+        DB_Recovery rec; DB_RecoveryReset(&rec);
+        DB_Output cue;
+        uint16_t adc[6]={0};
+        uint16_t *front=&adc[4+side];
+        unsigned mask=1U<<side;
+
+        *front=59;
+        DB_DiagTestStep(&s,&rec,&cue,2,2,1,adc,100,400,4,0,0);
+        DB_DiagTestStep(&s,&rec,&cue,2,2,2,adc,100,400,4,0,0);
+        assert(cue.front_mask==0);
+        *front=60;
+        DB_DiagTestStep(&s,&rec,&cue,2,2,3,adc,100,400,4,0,0);
+        DB_DiagTestStep(&s,&rec,&cue,2,2,3,adc,100,400,4,0,0);
+        assert(cue.front_mask==0);
+        DB_DiagTestStep(&s,&rec,&cue,2,2,4,adc,100,400,4,0,0);
+        assert(cue.front_mask==mask && cue.front_pps==0);
+
+        *front=90;
+        DB_RecoveryOutput a=DB_DiagTestStep(&s,&rec,&cue,2,2,5,adc,100,400,4,0,0);
+        assert(fabsf(cue.front_pps-(side? -105.0f:105.0f))<.01f);
+        assert(a.mode==DB_AVOIDANCE && a.speed_scale==.65f);
+        *front=49;
+        DB_DiagTestStep(&s,&rec,&cue,2,2,6,adc,100,400,4,0,0);
+        DB_DiagTestStep(&s,&rec,&cue,2,2,7,adc,100,400,4,0,0);
+        assert(cue.front_mask==mask);
+        *front=48;
+        DB_DiagTestStep(&s,&rec,&cue,2,2,8,adc,100,400,4,0,0);
+        assert(cue.front_mask==mask);
+        a=DB_DiagTestStep(&s,&rec,&cue,2,2,9,adc,100,400,4,0,0);
+        assert(cue.front_mask==0 && a.mode==DB_AVOIDANCE && a.speed_scale==.65f);
+        for(unsigned i=1;i<DB_RECOVERY_CLEAR_MS;i++){
+            a=DB_DiagTestStep(&s,&rec,&cue,2,2,9,adc,100,400,4,0,0);
+        }
+        assert(a.mode==DB_RECOVERY && a.speed_scale==1.0f && a.blocked);
+        assert(a.correction_deg==2.0f);
+
+        *front=90;
+        DB_DiagTestStep(&s,&rec,&cue,2,2,10,adc,100,400,4,0,0);
+        a=DB_DiagTestStep(&s,&rec,&cue,2,2,11,adc,100,400,4,0,0);
+        assert(a.mode==DB_AVOIDANCE && a.speed_scale==.65f);
+
+        DB_Reset(&s);
+        step(&s,2,1,adc,0);
+        cue=step(&s,2,2,adc,0);
+        assert(cue.front_mask==0 && cue.front_pps==0);
+    }
+}
+
 int main(void){
+    diag_test_front_and_speed();
     DB_State s;DB_Output o;
     uint16_t a[6]={1500,0,0,0,0,0};
     for(unsigned method=0;method<4;method++){

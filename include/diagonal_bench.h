@@ -22,6 +22,7 @@
 #define DB_PLANNER_MIN_MM_S 200.0f
 #define DB_FRONT_L_ON 100U
 #define DB_FRONT_R_ON 100U
+#define DB_DIAG_TEST_FRONT_ON 60U
 #define DB_STEER_MAX_PPS 650.0f
 #define DB_STEER_SLEW_PPS 12.0f
 #define DB_DIAG_L_ON 740U
@@ -90,4 +91,7 @@ float DB_CorridorSteerScale(float cross, float yaw_error, float steer_pps);
  * remaining/yaw safety and the motor controller remain caller-owned. */
 DB_Output DB_Step(DB_State *s,unsigned method,uint32_t scan,const uint16_t adc[6],
                   float distance,float remaining,float yaw_error);
+DB_RecoveryOutput DB_DiagTestStep(DB_State *s, DB_Recovery *r, DB_Output *out,
+    unsigned method, unsigned variant, uint32_t scan, const uint16_t adc[6],
+    float distance, float remaining, float cross, float yaw_error, float gz);
 #endif

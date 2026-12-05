@@ -306,7 +306,8 @@ void DIAG_Start(const ModeMenu *menu, uint8_t resources, uint32_t now)
               (unsigned)cfg.half_cells, (unsigned)cfg.speed_pps, (long)tgt, target_mm,
               (unsigned)cfg.post_en, (unsigned)cfg.post_th, (int)DIAG_MAX_PWM);
 #ifdef DIAG_BENCH_METHOD
-    BT_Printf("DIAG,REC_START,schema=%u,variant=%u,chain=%u,offset100=%ld,ir=%u\r\n",DB_SCHEMA,cfg.variant,cfg.chain,(long)lroundf(cfg.offset_mm*100),cfg.post_en);
+    BT_Printf("DIAG,REC_START,schema=%u,variant=%u,chain=%u,offset100=%ld,ir=%u,front_on=%u\r\n",
+              DB_SCHEMA,cfg.variant,cfg.chain,(long)lroundf(cfg.offset_mm*100),cfg.post_en,DB_DIAG_TEST_FRONT_ON);
     if(cfg.chain)BT_Printf("DIAG,CHAIN_PLAN,sd_x100=%ld,sd_y100=%ld,ds_x100=%ld,ds_y100=%ld,approach_mm=90,exit_mm=90\r\n",(long)lroundf(test_sd_x*100),(long)lroundf(test_sd_y*100),(long)lroundf(test_ds_x*100),(long)lroundf(test_ds_y*100));
 #endif
 }
@@ -361,8 +362,8 @@ static void diag_shared_tick(float yaw_deg,float gz_dps){
         if(fabsf(test_cross)>15 || fabsf(herr)>15){stop("STRAIGHT_TRACKING",1);return;}
         float end=cfg.chain&&test_stage!=4?246.4f:0;
         unsigned method=(test_stage==2&&cfg.post_en)?2U:0U;
-        test_out=DB_Step(&test_db,method,v.scan_count,a,test_s,test_rem,herr);
-        test_ro=DB_RecoveryStep(&test_rec,&test_out,method,cfg.variant,test_s,test_rem,test_cross,herr,gz_dps);
+        test_ro = DB_DiagTestStep(&test_db, &test_rec, &test_out, method, cfg.variant,
+                                 v.scan_count, a, test_s, test_rem, test_cross, herr, gz_dps);
         if(test_ro.timeout){stop("RECOVERY_TIMEOUT",1);return;}
         if(test_rem<=0){
             if(!end){

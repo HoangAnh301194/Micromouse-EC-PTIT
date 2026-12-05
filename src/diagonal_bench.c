@@ -3,7 +3,10 @@
 #include <string.h>
 
 static float clip(float x,float lo,float hi){return x<lo?lo:(x>hi?hi:x);}
-static const uint16_t on[6]={DB_DIAG_L_ON,DB_DIAG_R_ON,DB_SIDE_L_ON,DB_SIDE_R_ON,DB_FRONT_L_ON,DB_FRONT_R_ON};
+static const uint16_t default_on[6]={DB_DIAG_L_ON,DB_DIAG_R_ON,DB_SIDE_L_ON,DB_SIDE_R_ON,
+                                    DB_FRONT_L_ON,DB_FRONT_R_ON};
+static const uint16_t diag_test_on[6]={DB_DIAG_L_ON,DB_DIAG_R_ON,DB_SIDE_L_ON,DB_SIDE_R_ON,
+                                      DB_DIAG_TEST_FRONT_ON,DB_DIAG_TEST_FRONT_ON};
 static const uint16_t post_on[2]={DB_POST_L_ON,DB_POST_R_ON};
 static const uint16_t post_off[2]={DB_POST_L_OFF,DB_POST_R_OFF};
 static const float corridor_taper_mm = 3.0f;
@@ -14,34 +17,36 @@ static float projected_cross(float cross, float yaw_error)
     return cross + DB_RECOVERY_LOOKAHEAD_MM * 0.01745329252f * yaw_error;
 }
 void DB_Reset(DB_State *s){memset(s,0,sizeof *s);}
-static void hysteresis(DB_State *s,unsigned k,uint16_t a){
+static void hysteresis(DB_State *s,unsigned k,uint16_t a,uint16_t on){
     if(!s->active[k]){
         s->off_count[k]=0;
-        if(a>=on[k]){if(++s->on_count[k]>=2){s->active[k]=1;s->on_count[k]=0;}}
+        if(a>=on){if(++s->on_count[k]>=2){s->active[k]=1;s->on_count[k]=0;}}
         else s->on_count[k]=0;
     }else{
         s->on_count[k]=0;
-        if(a<=(uint32_t)on[k]*4U/5U){if(++s->off_count[k]>=2){s->active[k]=0;s->off_count[k]=0;}}
+        if(a<=(uint32_t)on*4U/5U){if(++s->off_count[k]>=2){s->active[k]=0;s->off_count[k]=0;}}
         else s->off_count[k]=0;
     }
 }
 /* One-sided proximity only. Both active => ambiguous; no differential ADC.
  * No integral memory. Independent thresholds account for sensor asymmetry. */
-static float pair_bias(const DB_State *s,const uint16_t a[6],unsigned k,float gain,float cap){
+static float pair_bias(const DB_State *s,const uint16_t a[6],const uint16_t on[6],
+                       unsigned k,float gain,float cap){
     if(s->active[k]==s->active[k+1])return 0;
     unsigned j=s->active[k]?k:k+1;
-    float e=clip(((float)a[j]-(float)on[j])/(float)on[j],0,2);
+    /* A lower test threshold starts steering earlier at the same PPS/ADC slope. */
+    float e=clip(((float)a[j]-(float)on[j])/(float)default_on[j],0,2);
     return (j==k?1.0f:-1.0f)*clip(gain*e,0,cap);
 }
-DB_Output DB_Step(DB_State *s,unsigned method,uint32_t scan,const uint16_t adc[6],
-                  float distance,float remaining,float yaw_error){
+static DB_Output step_with_thresholds(DB_State *s,unsigned method,uint32_t scan,const uint16_t adc[6],
+                                      float distance,float remaining,float yaw_error,const uint16_t on[6]){
     DB_Output o={0};o.speed_scale=1.0f;
     if(method>3 || !isfinite(distance)||!isfinite(remaining)||!isfinite(yaw_error)){
         DB_Reset(s);return o;
     }
     if(scan!=s->scan){
         s->scan=scan;
-        for(unsigned k=0;k<6;k++)hysteresis(s,k,adc[k]);
+        for(unsigned k=0;k<6;k++)hysteresis(s,k,adc[k],on[k]);
         if(method==3){
             for(unsigned j=0;j<2;j++){
                 uint16_t a=adc[j+2];
@@ -73,9 +78,9 @@ DB_Output DB_Step(DB_State *s,unsigned method,uint32_t scan,const uint16_t adc[6
     o.diag_mask=s->active[0]|(s->active[1]<<1);
     o.side_mask=s->active[2]|(s->active[3]<<1);
     o.front_mask=s->active[4]|(s->active[5]<<1);
-    o.diag_pps=method>=1?pair_bias(s,adc,0,450.0f,550.0f):0;
-    o.side_pps=method>=2?pair_bias(s,adc,2,350.0f,450.0f):0;
-    o.front_pps=method>=2?pair_bias(s,adc,4,350.0f,650.0f):0;
+    o.diag_pps=method>=1?pair_bias(s,adc,on,0,450.0f,550.0f):0;
+    o.side_pps=method>=2?pair_bias(s,adc,on,2,350.0f,450.0f):0;
+    o.front_pps=method>=2?pair_bias(s,adc,on,4,350.0f,650.0f):0;
     /* Strongest same-direction cue, never sum dissimilar ADC channels. */
     float pos=fmaxf(0,fmaxf(o.diag_pps,fmaxf(o.side_pps,o.front_pps)));
     float neg=fminf(0,fminf(o.diag_pps,fminf(o.side_pps,o.front_pps)));
@@ -97,6 +102,11 @@ DB_Output DB_Step(DB_State *s,unsigned method,uint32_t scan,const uint16_t adc[6
     }
     o.steer_pps=clip(s->steer_pps,-DB_STEER_MAX_PPS,DB_STEER_MAX_PPS);
     return o;
+}
+
+DB_Output DB_Step(DB_State *s,unsigned method,uint32_t scan,const uint16_t adc[6],
+                  float distance,float remaining,float yaw_error){
+    return step_with_thresholds(s,method,scan,adc,distance,remaining,yaw_error,default_on);
 }
 
 /* Preserve the protected side both during a live cue and while waiting
@@ -198,4 +208,15 @@ DB_RecoveryOutput DB_RecoveryStep(DB_Recovery *r,DB_Output *o,unsigned method,
     }
     a.correction_deg=clip(cross*gain,-DB_RECOVERY_MAX_DEG,DB_RECOVERY_MAX_DEG);
     return a;
+}
+
+DB_RecoveryOutput DB_DiagTestStep(DB_State *s, DB_Recovery *r, DB_Output *out,
+    unsigned method, unsigned variant, uint32_t scan, const uint16_t adc[6],
+    float distance, float remaining, float cross, float yaw_error, float gz)
+{
+    *out = step_with_thresholds(s, method, scan, adc, distance, remaining, yaw_error, diag_test_on);
+    DB_RecoveryOutput recovery = DB_RecoveryStep(r, out, method, variant, distance, remaining,
+                                                cross, yaw_error, gz);
+    if (recovery.mode == DB_RECOVERY) recovery.speed_scale = 1.0f;
+    return recovery;
 }

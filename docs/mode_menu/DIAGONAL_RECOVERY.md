@@ -24,8 +24,9 @@ ACK `DIAG,VALUES,...,schema=5,variant=2,chain=0,offset100=0`.
 
 - M0 = Schema 4 arbitration, baseline cross gain.
 - M1 = high cross gain 0.5 deg/mm.
-- M2 = stateful Recovery, 65% speed and 0.5 deg/mm during Recovery.
-- M3 = Recovery plus lateral-error speed scheduling and initial offset trigger.
+- M2 = stateful Recovery with 0.5 deg/mm during Recovery.
+- M3 = Recovery with an initial offset trigger. The shared Maze
+  controller also applies lateral-error speed scheduling.
 - IR checkbox selects B2 six-channel control when ON; OFF = no IR steering,
   front stop remains. Legacy Post Th/Kp have no effect in experimental builds.
 - Offset is RIGHT-positive, physical axle initial lateral offset relative
@@ -59,8 +60,9 @@ Recovery projects lateral error 75 mm ahead using the current heading
 error. This tapers the turn as the axle approaches the reference line
 and counters heading drift when it crosses. Return to Tracking requires
 100 ms with lateral and projected errors each within 3 mm, heading
-error within 1°, and gyro within 15°/s. Recovery begins after IR release,
-uses a 65% speed scale, and caps heading correction at 5°.
+error within 1°, and gyro within 15°/s. Recovery begins after IR release
+and caps heading correction at 5°. Mode 5 uses a 65% speed scale during
+Recovery. The current Mode 7 speed scheduling is described below.
 DIAG sidecars now include `rec_corr100`, the signed correction to the
 heading reference in hundredths of a degree.
 
@@ -154,6 +156,24 @@ The 3 to 6 mm band is a control parameter. Physical clearance and the
 effect of this change require validation on the robot. At 7000 PPS in
 the kinematic simulation, all 15 no-cue cases settled before and
 after the change. Both versions failed all 30 strong-pulse cases.
+
+## Mode 7 front threshold and Recovery speed at 7000 PPS
+
+With six-sensor IR enabled, standalone DIAG uses 60 ADC to assert
+L90/R90 and 48 ADC to release them, both after two new scans. Front IR
+steering still increases by 3.5 PPS per ADC above the new onset. The
+reported Flash Wall Open baseline was 32 ADC for each channel at
+calibration sequence 51. The existing Front Align stop guard remains
+the reference for `FRONT_NEAR`. `DIAG,REC_START` reports `front_on=60`.
+
+During Avoidance, confirmed hazards still use the 65% speed scale.
+During Recovery, standalone DIAG returns to 100% of the selected speed
+through the existing resume ramp and continues to correct heading.
+For a 7000 PPS selection this is a 7000 PPS target subject to the
+normal braking profile and per-wheel reference limits. Firmware logs
+`recovery=2,scale100=100` in this state. The latest stored 7000 PPS
+test logs had peak PWM 856‰ across all samples before this change.
+Actual motor headroom at the new Recovery target still needs a robot run.
 
 ## Hardware acceptance sequence (pending physical operator)
 
