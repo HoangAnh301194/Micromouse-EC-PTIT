@@ -26,6 +26,12 @@ Log `MAZE,SEG,kind=ARC` ghi điểm kích hoạt `start10` và loại mốc `edg
 
 **Acceptance:** workflow commit `761e7e1` native/regression/py_compile PASS; PlatformIO genericSTM32F411CE PASS (7,428 B RAM / 50,280 B Flash), mode_menu_96m PASS (15,876 B RAM / 109,096 B Flash). Chưa chạy firmware trên MCU/sa bàn; chưa đo WCET TIM11, khoảng phanh, sai số tư thế, độ tin cậy IR hay tốc độ thực tế. Các ngưỡng an toàn, LC clamp ±15 mm, giới hạn PWM và pivot cần hiệu chỉnh từ log vật lý. Chưa có chứng minh hội tụ Adachi cho mọi maze.
 
+### Sửa tường trong Maze viewer
+
+1. Chọn một mode Maze khi robot đang dừng và đợi **MAP PASS**. Bật **Sửa tường**, chọn **Thêm** hoặc **Xóa**, rồi bấm gần cạnh ô. Màu vàng là bản nháp thêm tường. Nét đứt xanh là bản nháp mở cạnh. Biên ngoài luôn là tường.
+2. Bấm **Lưu vào Flash** và xác nhận. STM32 áp dụng toàn bộ bản nháp trong một lần lưu, cập nhật cả hai ô dùng chung cạnh và đánh dấu cạnh đã xóa là lối mở xác minh. Nút **Bỏ bản nháp** xóa các thay đổi trên app.
+3. Đợi `MAZE,EDIT,status=OK` và bản đồ CRC hợp lệ gửi lại. Nếu bản đồ trên STM32 đã đổi, app yêu cầu chọn lại các cạnh trên bản đồ mới.
+
 ## Mode 3 · Run Faster với cua mềm
 
 Run Maze giới hạn ba cung cardinal trước khi dừng tại tâm ô. Sau ba cung, xe chọn luồng căn tường khi xác nhận có tường phía trước, rồi Pivot theo tuyến. Đoạn thẳng lăn liên tục qua ô vẫn tính trong cùng chuỗi cung. Log `CHAIN_ALIGN` ghi quyết định bỏ cung tiếp theo.

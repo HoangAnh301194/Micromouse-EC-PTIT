@@ -25,7 +25,7 @@ import time
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from classic_spp_protocol import LineFramer, MazeState, numeric_fields, kv_fields
+from classic_spp_protocol import LineFramer, MazeState, encode_wall_edits, numeric_fields, kv_fields
 from classic_spp_handshake import SPPHandshake
 from classic_spp_ports import classify_port
 from spp_dual_log import (DualSessionLog, classify_spp_line,
@@ -752,6 +752,12 @@ class Dashboard:
     def _maze_widgets(self):
         self.maze_armed = 0
         self.maze_running = False
+        self.wall_edit = tk.BooleanVar(value=False)
+        self.wall_add = tk.BooleanVar(value=True)
+        self.wall_draft = {}
+        self.wall_base_crc = None
+        self.wall_save_timer = None
+        self.wall_note = tk.StringVar()
         self.maze_size = tk.StringVar(value="16")
         self.maze_goal = [tk.StringVar(value=v) for v in ("7","7","8","8")]
         self.maze_end = tk.StringVar(value="1")
@@ -779,6 +785,15 @@ class Dashboard:
         ttk.Button(controls,text="Start / Confirm",command=self._maze_start).pack(side="left",padx=3)
         ttk.Button(controls,text="Stop (P)",command=lambda:self.reader.send_menu(b"P")).pack(side="left",padx=3)
         ttk.Label(self.maze_tab,textvariable=self.maze_note).pack(anchor="w")
+        walls = ttk.Frame(self.maze_tab)
+        walls.pack(fill="x", pady=4)
+        ttk.Checkbutton(walls, text="Sửa tường", variable=self.wall_edit,
+                        command=self._maze_toggle_wall_edit).pack(side="left", padx=4)
+        ttk.Radiobutton(walls, text="Thêm", variable=self.wall_add, value=True).pack(side="left")
+        ttk.Radiobutton(walls, text="Xóa", variable=self.wall_add, value=False).pack(side="left")
+        ttk.Button(walls, text="Bỏ bản nháp", command=self._maze_discard_walls).pack(side="left", padx=4)
+        ttk.Button(walls, text="Lưu vào Flash", command=self._maze_save_walls).pack(side="left")
+        ttk.Label(self.maze_tab, textvariable=self.wall_note, wraplength=710).pack(anchor="w")
         row = ttk.Frame(self.maze_tab)
         row.pack(fill="x")
         ttk.Label(row, textvariable=self.map_status).pack(side="left")
@@ -795,6 +810,71 @@ class Dashboard:
             return
         self.maze_armed=0
         self.quick_select_mode(target)
+
+    def _maze_toggle_wall_edit(self):
+        if self.wall_edit.get():
+            self.wall_note.set("Chọn Thêm hoặc Xóa, rồi bấm gần cạnh ô để sửa bản nháp.")
+        else:
+            self.wall_note.set(f"{len(self.wall_draft)} cạnh chờ lưu." if self.wall_draft else "")
+        self._mark_maze()
+
+    def _maze_discard_walls(self):
+        if self.wall_save_timer is not None:
+            return
+        self.wall_draft.clear()
+        self.wall_base_crc = None
+        self._maze_toggle_wall_edit()
+
+    def _maze_wall_click(self, x, y, rel_x, rel_y):
+        if self.wall_save_timer is not None:
+            return
+        if not self.menu_ready or self.maze_running or self.maze.map_crc is None or self.maze.pending_map:
+            self.wall_note.set("Chọn một mode Maze trên STM32 đang dừng và chờ nhận đủ bản đồ.")
+            return
+        distance, x, y, d = min(((rel_y,x,y,0), (1-rel_x,x,y,1),
+                                 (1-rel_y,x,y-1,0), (rel_x,x-1,y,1)))
+        if distance > 0.28:
+            self.wall_note.set("Bấm gần cạnh ô cần sửa.")
+            return
+        if x < 0 or y < 0 or (d == 0 and y == self.maze.n - 1) or (d == 1 and x == self.maze.n - 1):
+            self.wall_note.set("Biên ngoài mê cung là tường cố định.")
+            return
+        self.wall_base_crc = self.maze.map_crc
+        self.wall_draft[x, y, d] = self.wall_add.get()
+        self.wall_note.set(f"{len(self.wall_draft)} cạnh chờ lưu. Vàng: thêm tường. Xanh nét đứt: mở cạnh.")
+        self._mark_maze()
+
+    def _maze_save_walls(self):
+        if self.wall_save_timer is not None:
+            return
+        if not self.wall_draft:
+            self.wall_note.set("Chưa có cạnh nào trong bản nháp.")
+            return
+        if not self._maze_wall_save_ready():
+            self.wall_note.set("Chọn mode Maze trên STM32 đang dừng và chờ đồng bộ bản đồ trước khi lưu.")
+            return
+        n, crc, draft = self.maze.n, self.wall_base_crc, dict(self.wall_draft)
+        if not messagebox.askyesno("Xác nhận ghi Flash", f"Lưu {len(draft)} cạnh vào Flash STM32?\n"
+                                   "Cạnh đã xóa sẽ được đánh dấu là lối đi mở.", parent=self.root):
+            return
+        if not self._maze_wall_save_ready() or crc != self.wall_base_crc or draft != self.wall_draft:
+            self.wall_note.set("Bản đồ hoặc trạng thái robot đã thay đổi. Kiểm tra lại trước khi lưu.")
+            return
+        if self.reader._enqueue(encode_wall_edits(n, crc, draft)):
+            self.wall_note.set("Đã gửi bản nháp, đang chờ STM32 xác nhận ghi Flash…")
+            self.wall_save_timer = self.root.after(8000, self._maze_wall_save_timeout)
+        else:
+            self.wall_note.set("Chưa gửi được bản nháp qua SPP. Hãy thử lại.")
+
+    def _maze_wall_save_ready(self):
+        return (self.menu_ready and not self.maze_running and self.maze.pending_map is None
+                and self.maze.map_crc is not None and self.maze.map_crc == self.wall_base_crc)
+
+    def _maze_wall_save_timeout(self):
+        self.wall_save_timer = None
+        self.maze.map_crc = None
+        self.wall_note.set("Chưa nhận xác nhận lưu. Đang yêu cầu STM32 gửi lại bản đồ.")
+        self.reader._enqueue(b"?")
 
     def _maze_center(self):
         try:
@@ -819,6 +899,11 @@ class Dashboard:
             x=int((event.x-(w-side)/2)//step)
             y=n-1-int((event.y-(h-side)/2)//step)
             if not 0<=x<n or not 0<=y<n:return
+            if self.wall_edit.get():
+                rel_x=(event.x-(w-side)/2)/step-x
+                rel_y=(event.y-(h-side)/2)/step-(n-y-1)
+                self._maze_wall_click(x,y,rel_x,rel_y)
+                return
             if extend:
                 a,b=int(self.maze_goal[0].get()),int(self.maze_goal[1].get())
                 goal=(min(a,x),min(b,y),max(a,x),max(b,y))
@@ -829,6 +914,9 @@ class Dashboard:
         except ValueError:pass
 
     def _maze_apply_config(self):
+        if self.wall_draft:
+            self.maze_note.set("Lưu hoặc bỏ bản nháp tường trước khi áp dụng cấu hình.")
+            return
         if self.maze_running or not self.menu_ready or self.maze_armed not in (2,3,4,5,6):
             self.maze_note.set("Select a Maze mode and stop before Apply.")
             return
@@ -845,6 +933,9 @@ class Dashboard:
             self.maze_note.set("Waiting for firmware configuration acknowledgement.")
 
     def _maze_start(self):
+        if self.wall_draft:
+            self.maze_note.set("Lưu hoặc bỏ bản nháp tường trước khi chạy.")
+            return
         if not self.menu_ready or self.maze_running or self.maze_armed not in (2,3,4,5,6):
             self.maze_note.set("Select an available Maze mode first.")
             return
@@ -1342,6 +1433,17 @@ class Dashboard:
         self.select_btn.configure(state=state)
         if not ready:
             self._cancel_quick_nav()
+            if self.wall_save_timer is not None:
+                self.root.after_cancel(self.wall_save_timer)
+                self.wall_save_timer = None
+                self.wall_note.set("SPP ngắt trước khi nhận xác nhận ghi Flash. Kết nối lại để đọc bản đồ.")
+            elif self.wall_draft:
+                self.wall_note.set("SPP đã ngắt. Bản nháp đã được bỏ.")
+            self.wall_draft.clear()
+            self.wall_base_crc = None
+            self.maze.map_crc = None
+            self.maze.pending_map = None
+            self._mark_maze()
             self.sensor_mask = dict.fromkeys(self.sensor_mask, False)
             self.sensor_live.clear()
             self.wheel_preview = False
@@ -1704,6 +1806,21 @@ class Dashboard:
             self.maze_note.set(line)
         elif line.startswith(("MAZE,GOAL_REACHED,","MAZE,FLASH,")):
             self.maze_note.set(line)
+        elif line.startswith("MAZE,EDIT,") and self.wall_save_timer is not None:
+            self.root.after_cancel(self.wall_save_timer)
+            self.wall_save_timer = None
+            fields = kv_fields(line)
+            if fields.get("status") == "OK":
+                self.wall_draft.clear()
+                self.wall_base_crc = self.maze.map_crc = None
+                self.wall_note.set("STM32 đã xác nhận lưu Flash. Đang nhận lại bản đồ…")
+                self._mark_maze()
+            else:
+                reason = fields.get("reason", "UNKNOWN")
+                self.wall_note.set(f"STM32 từ chối lưu ({reason}).")
+                if reason == "STALE_MAP":
+                    self.maze.map_crc = None
+                    self.reader._enqueue(b"?")
         if line.startswith("Menu snapshot: ") and self.quick_target and self._quick_nav_expect_snap:
             try:
                 parts = [p.strip() for p in line[len("Menu snapshot: "):].split("|")]
@@ -2418,6 +2535,13 @@ class Dashboard:
                     self._update_test_controls()
         self._append(line, ts, category, host_time=host_time)
         changed = self.maze.apply(line)
+        if changed and changed.startswith("MAP PASS"):
+            if self.wall_draft and self.maze.map_crc != self.wall_base_crc:
+                self.wall_draft.clear()
+                self.wall_base_crc = None
+                self.wall_note.set("Bản đồ STM32 đã đổi. Chọn lại các cạnh cần sửa.")
+            elif self.wall_note.get().startswith("STM32 đã xác nhận lưu Flash"):
+                self.wall_note.set("Đã lưu vào Flash và nhận lại bản đồ từ STM32.")
         if line.startswith("MAZE,VALUES,") and self.maze.config and changed and not changed.startswith("MAZE config ignored"):
             cfg=self.maze.config
             self.maze_size.set(str(cfg["size"]))
@@ -2875,6 +2999,9 @@ class Dashboard:
         self.plot_dirty = True
 
     def reset_map(self):
+        if self.wall_draft:
+            self.wall_note.set("Lưu hoặc bỏ bản nháp tường trước khi đặt lại hiển thị.")
+            return
         self.maze = MazeState()
         self.map_status.set(self.maze.status)
         self.maze_dirty = True
@@ -2915,6 +3042,17 @@ class Dashboard:
                     c.create_line(left, top + step, left + step, top + step, **line)
                 if w & 8:
                     c.create_line(left, top, left, top + step, **line)
+        if self.wall_base_crc == m.map_crc:
+            for (x, y, d), wall in self.wall_draft.items():
+                left = sx + x * step
+                top = sy + (m.n - y - 1) * step
+                edge = (left, top, left + step, top) if d == 0 else (
+                    left + step, top, left + step, top + step)
+                if wall:
+                    c.create_line(*edge, fill="#ffc86a", width=max(3, int(step / 7)))
+                else:
+                    c.create_line(*edge, fill="#2b3542", width=max(3, int(step / 7)))
+                    c.create_line(*edge, fill="#51d0be", width=2, dash=(4,2))
         x, y = sx + (m.x + 0.5) * step, sy + (m.n - m.y - 0.5) * step
         r = max(4, step * 0.27)
         c.create_oval(x - r, y - r, x + r, y + r,

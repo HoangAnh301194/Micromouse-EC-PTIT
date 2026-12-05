@@ -203,6 +203,15 @@ static int32_t lc_cum100;
 static IR_WallSnapshot ir;
 static uint8_t frame_active,frame_bad,frame_n;
 static uint32_t frame_start,frame[8];
+/* Three edits per character: 0 unchanged, 1 open, 2 wall. Only internal N/E
+ * edges are sent, in y/x order. Header and trailer are decimal CRC32 values. */
+#define WALL_EDIT_CRC_LEN 10U
+#define WALL_EDIT_MAX (2U * WALL_EDIT_CRC_LEN + (2U * MAZE_MAX_SIZE * (MAZE_MAX_SIZE - 1U) + 2U) / 3U)
+static const char wall_edit_digits[]="0123456789#$%&()*+,-./:<=>@";
+static char wall_edit_frame[WALL_EDIT_MAX];
+static uint16_t wall_edit_len;
+static uint8_t wall_edit_active;
+static uint32_t wall_edit_start;
 static uint8_t map_blob[MAZE_MAP1_MAX],map_tx,map_row;
 static uint32_t map_crc,map_ms;
 static const char *map_source;
@@ -265,9 +274,9 @@ void MazeRun_Init(void){
         if(Maze_DeserializePersist(&grid,b,n)){flash_ok=1U;explore_pps=exp;fast_pps=fast;}
     }
 }
-static Flash_Status_t save_map(uint8_t resources){
+static Flash_Status_t save_map(const MazeGrid *map,uint8_t resources){
     uint8_t b[MAP_RECORD_MAX];
-    size_t n=Maze_SerializePersist(&grid,b,sizeof b);
+    size_t n=Maze_SerializePersist(map,b,sizeof b);
     Flash_Status_t st=FLASH_ERR_FORMAT;
     if(n && Motor_OutputsLocked() && Control_IsRunning()){
         b[4]=2U; /* v2 runtime extension: v1 payload followed by two LE PPS values. */
@@ -553,7 +562,7 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
     if(sm==6U){
         (void)Maze_Init(&grid,grid.size,grid.gx1,grid.gy1,grid.gx2,grid.gy2,grid.end_mode);
         px=py=dir=0U;
-        if(save_map(resources)==FLASH_OK)BT_SendString("MAZE,RESET,OK\r\n");
+        if(save_map(&grid,resources)==FLASH_OK)BT_SendString("MAZE,RESET,OK\r\n");
         else reject("FLASH_SAVE");
         values();queue_map("RESET");return;
     }
@@ -2179,7 +2188,7 @@ void MazeRun_Service(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t resources,u
             if(!stopped()){if(now-phase_ms>1000U)fail("NOT_SETTLED");return;}
             if(mode==2U){
                 (void)Maze_IsOptimalConverged(&grid);if(grid.explore_runs<UINT16_MAX)grid.explore_runs++;
-                if(phase==COMPLETE && save_map(resources)!=FLASH_OK)why="FLASH_SAVE";
+                if(phase==COMPLETE && save_map(&grid,resources)!=FLASH_OK)why="FLASH_SAVE";
             }
             if(phase==FAILED)why=failure;
         }
@@ -2207,10 +2216,91 @@ static void apply_frame(uint8_t resources,uint8_t other_busy){
     if(n!=grid.size){(void)Maze_Init(&grid,(uint8_t)n,(uint8_t)a,(uint8_t)b,(uint8_t)c,(uint8_t)d,(uint8_t)e);px=py=dir=0U;}
     else{(void)Maze_SetGoal(&grid,(uint8_t)a,(uint8_t)b,(uint8_t)c,(uint8_t)d);grid.end_mode=(uint8_t)e;(void)Maze_IsOptimalConverged(&grid);}
     explore_pps=(uint16_t)frame[6];fast_pps=(uint16_t)frame[7];
-    if(save_map(resources)!=FLASH_OK)reject("FLASH_SAVE");
+    if(save_map(&grid,resources)!=FLASH_OK)reject("FLASH_SAVE");
     values();queue_map("CONFIG");
 }
+
+static uint8_t read_edit_crc(const char *p,uint32_t *crc){
+    uint32_t value=0U;
+    for(uint8_t i=0U;i<WALL_EDIT_CRC_LEN;i++){
+        if(p[i]<'0' || p[i]>'9')return 0U;
+        uint32_t digit=(uint32_t)(p[i]-'0');
+        if(value>(UINT32_MAX-digit)/10U)return 0U;
+        value=value*10U+digit;
+    }
+    *crc=value;
+    return 1U;
+}
+
+static const char *apply_wall_edit(const ModeMenu *m,uint8_t resources,uint8_t other_busy){
+    if(!MazeRun_Selected(m) || local_state!=LOCAL_OFF)return "SELECT_MAZE_MODE";
+    if(other_busy || phase!=IDLE || !Motor_OutputsLocked() || !Control_IsRunning())return "BUSY";
+
+    unsigned edges=2U*grid.size*(grid.size-1U);
+    unsigned body_len=WALL_EDIT_CRC_LEN+(edges+2U)/3U;
+    uint32_t base_crc,frame_crc;
+    if(wall_edit_len!=body_len+WALL_EDIT_CRC_LEN ||
+       !read_edit_crc(wall_edit_frame,&base_crc) ||
+       !read_edit_crc(wall_edit_frame+body_len,&frame_crc) ||
+       Flash_DataCrc32(wall_edit_frame,body_len)!=frame_crc)return "FRAME";
+
+    uint8_t current[MAZE_MAP1_MAX];
+    size_t bytes=Maze_ExportMap1(&grid,current,sizeof current);
+    if(!bytes || Flash_DataCrc32(current,(uint32_t)bytes)!=base_crc)return "STALE_MAP";
+
+    MazeGrid candidate=grid;
+    unsigned index=0U,packed=0U,edited=0U;
+    for(uint8_t y=0U;y<grid.size;y++){
+        for(uint8_t x=0U;x<grid.size;x++){
+            for(uint8_t d=0U;d<2U;d++){
+                if(x+dx[d]>=grid.size || y+dy[d]>=grid.size)continue;
+                if(index%3U==0U){
+                    char digit=wall_edit_frame[WALL_EDIT_CRC_LEN+index/3U];
+                    const char *symbol=strchr(wall_edit_digits,digit);
+                    if(!symbol || !digit)return "FRAME";
+                    packed=(unsigned)(symbol-wall_edit_digits);
+                }
+                uint8_t edit=(uint8_t)(packed%3U);
+                packed/=3U;
+                index++;
+                if(edit){
+                    (void)Maze_SetEdge(&candidate,x,y,d,edit==2U);
+                    edited++;
+                }
+            }
+        }
+    }
+    if(packed || !edited)return "FRAME";
+    (void)Maze_IsOptimalConverged(&candidate);
+    if(save_map(&candidate,resources)!=FLASH_OK)return "FLASH_SAVE";
+    grid=candidate;
+    return NULL;
+}
+
 uint8_t MazeRun_Consume(char c,const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t resources,uint32_t now,uint8_t other_busy){
+    if(c=='w' && !frame_active){
+        wall_edit_active=1U;wall_edit_len=0U;wall_edit_start=now;
+        return 1U;
+    }
+    if(wall_edit_active){
+        if(c=='P' || c=='N' || c=='K' || c=='?' || c=='G'){
+            wall_edit_active=0U;
+            if(c=='G')return 1U;
+        }else if(c==';'){
+            wall_edit_active=0U;
+            const char *error=now-wall_edit_start>=1000U?"FRAME":apply_wall_edit(m,resources,other_busy);
+            if(error)BT_Printf("MAZE,EDIT,status=FAIL,reason=%s\r\n",error);
+            else{
+                BT_SendString("MAZE,EDIT,status=OK\r\n");
+                values();queue_map("MAZE");
+            }
+            return 1U;
+        }else{
+            if(wall_edit_len<sizeof wall_edit_frame)wall_edit_frame[wall_edit_len++]=c;
+            else wall_edit_len=sizeof wall_edit_frame+1U;
+            return 1U;
+        }
+    }
     if(local_state==LOCAL_SELECT || local_state==LOCAL_WAIT_HAND){
         if(c=='P'){local_select(now);return 1U;}
         if(c=='G' || c=='z'){reject("LOCAL_CONTROL");return 1U;}

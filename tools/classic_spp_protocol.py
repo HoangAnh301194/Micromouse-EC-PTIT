@@ -10,6 +10,7 @@ import zlib
 
 
 WALL_N, WALL_E, WALL_S, WALL_W = 1, 2, 4, 8
+WALL_EDIT_DIGITS = "0123456789#$%&()*+,-./:<=>@"
 NUMERIC = re.compile(r"([A-Za-z_][A-Za-z_0-9]*)=(-?(?:\d+(?:\.\d*)?|\.\d+))(?=,|\s|$)")
 
 
@@ -25,6 +26,28 @@ def kv_fields(line: str) -> dict[str, str]:
 def numeric_fields(line: str) -> dict[str, float]:
     """Extract only explicitly named numeric values; never guess units."""
     return {key: float(value) for key, value in NUMERIC.findall(line)}
+
+
+def encode_wall_edits(n: int, map_crc: int, edits: dict[tuple[int, int, int], bool]) -> bytes:
+    """Encode three ternary edge states per character, internal N/E edges only."""
+    digits = [f"{map_crc:010d}"]
+    packed, place = 0, 1
+    for y in range(n):
+        for x in range(n):
+            for d in (0, 1):
+                if (d == 0 and y == n - 1) or (d == 1 and x == n - 1):
+                    continue
+                wall = edits.get((x, y, d))
+                if wall is not None:
+                    packed += place * (2 if wall else 1)
+                place *= 3
+                if place == 27:
+                    digits.append(WALL_EDIT_DIGITS[packed])
+                    packed, place = 0, 1
+    if place != 1:
+        digits.append(WALL_EDIT_DIGITS[packed])
+    body = "".join(digits).encode("ascii")
+    return b"w" + body + f"{zlib.crc32(body):010d};".encode("ascii")
 
 
 class LineFramer:
@@ -65,6 +88,7 @@ class MazeState:
     source: str = "WAITING"
     status: str = "Waiting for map"
     complete: bool = False
+    map_crc: int | None = None
     pending_map: dict | None = None
     mz_chunks: dict[int, str] = field(default_factory=dict)
     goal_rect: tuple[int, int, int, int] | None = None
@@ -195,6 +219,7 @@ class MazeState:
                 else:
                     self.goal_rect=self._center_goal(n)
                 self.source, self.complete = p["src"], True
+                self.map_crc = p["crc"]
                 self.status = "MAP PASS %dx%d CRC=%08X %s" % (
                     n, n, p["crc"], p["src"])
                 self.pending_map = None
@@ -214,6 +239,7 @@ class MazeState:
                 self._neighbors(x, y, w)
                 self.visited.add((x, y))
                 self.source, self.complete = "CELL", True
+                self.map_crc = None
                 self.status = "CELL (%d,%d) %s" % (x, y, "NESW"[d])
                 return self.status
             except (ValueError, IndexError):
@@ -233,6 +259,7 @@ class MazeState:
                 self.visited = {(x, y) for y in range(16) for x in range(16)
                                 if self.walls[y][x] != 0}
                 self.source, self.complete = "MAZE", True
+                self.map_crc = None
                 self.status = "MAZE 16x16"
                 return self.status
             except (ValueError, IndexError, TypeError):
@@ -243,6 +270,7 @@ class MazeState:
             payload = line[4:].strip()
             if idx == 0:
                 self.mz_chunks.clear()
+                self.map_crc = None
                 try:
                     pos, walls = payload.split(":", 1)
                     xyz = [int(x) for x in pos.split(",")]
