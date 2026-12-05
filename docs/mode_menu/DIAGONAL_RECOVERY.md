@@ -30,6 +30,11 @@ ACK `DIAG,VALUES,...,schema=5,variant=2,chain=0,offset100=0`.
   front stop remains. Legacy Post Th/Kp have no effect in experimental builds.
 - Offset is RIGHT-positive, physical axle initial lateral offset relative
   to marked reference. Offset is a user measurement, not a sensor estimate.
+- Mode 7 DIAG accepts 1000–8000 PPS. Firmware advertises this limit as
+  `speed_max=8000` in `DIAG,VALUES`. The dashboard uses 4000 PPS for
+  older Schema 5 firmware that omits the field. 8000 PPS is the wheel
+  reference limit. Steering desaturation can lower the average requested
+  speed. Maze Mode 5 benchmark has its own 4000 PPS limit.
 - Chain=0: independent straight, initial offset +/-10 mm allowed.
 - Chain=1: right SD45 and right DS45, chain=2: mirrored left.
 - Chain requires centered start and speed >= preset 246.4 mm/s (~3300 PPS).
@@ -66,6 +71,17 @@ benchmark still had 0/90 settled for M2. Its fixed-input Schema 4 replay
 flagged 37 timeout samples for M2, up from 7, because replay retains
 the old trajectory while enforcing the stricter settling rule. Physical
 acceptance of the new handoff is pending.
+
+In the eight Mode 7 runs at 08:17–08:19 on the new firmware, four
+reported `DONE`, two `END_NOT_SETTLED` and two `STRAIGHT_TRACKING`.
+Seven Recovery → Tracking transitions had sampled absolute yaw error
+at most 0.87°. The 08:18:01 run corrected yaw from −1.79° to −0.27°
+between entry into Recovery and return to Tracking (250 ms). At 4000
+PPS in the 08:19:27 run, gyro Z reached −84.71°/s during Recovery
+with zero IR steering. The wheel differential still measured +314 PPS
+while the reference had switched to −676 PPS. That run ended in
+`STRAIGHT_TRACKING`. The logs establish neither a cause for the yaw
+spike nor a qualification above 4000 PPS.
 
 ## Hardware acceptance sequence (pending physical operator)
 

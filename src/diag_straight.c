@@ -21,7 +21,7 @@
 #include <math.h>
 
 #define DIAG_HALF_CELL_SCALE 0.70710678f
-#define DIAG_WHEEL_LIMIT_PPS 8000.0f
+#define DIAG_WHEEL_LIMIT_PPS 8000U
 #define DIAG_WHEEL_MIN_PPS   200.0f
 #define DIAG_MAX_PWM         1000
 #define DIAG_BRAKE_TICKS     100U
@@ -105,14 +105,14 @@ static float clamp_f(float v, float lo, float hi)
 static uint8_t cfg_valid(const Diag_Config *c)
 {
     return c && c->half_cells >= 1U && c->half_cells <= 20U &&
-           c->speed_pps >= 357U && c->speed_pps <= 8000U &&
+           c->speed_pps >= 357U && c->speed_pps <= DIAG_WHEEL_LIMIT_PPS &&
            isfinite(c->heading_kp) && c->heading_kp >= 0.0f && c->heading_kp <= 200.0f &&
            isfinite(c->gyro_kd) && c->gyro_kd >= 0.0f && c->gyro_kd <= 30.0f &&
            isfinite(c->cap_pps) && c->cap_pps >= 0.0f && c->cap_pps <= 3500.0f &&
            c->post_en <= 1U && c->post_th >= 50U && c->post_th <= 3800U &&
            isfinite(c->post_kp) && c->post_kp >= 0.0f && c->post_kp <= 20.0f
 #ifdef DIAG_BENCH_METHOD
-           && c->speed_pps >= 1000U && c->speed_pps <= DB_MAX_PPS && c->variant<=3U && c->chain<=2U
+           && c->speed_pps >= 1000U && c->variant<=3U && c->chain<=2U
            && isfinite(c->offset_mm) && fabsf(c->offset_mm)<=10.0f
            && (!c->chain || (c->offset_mm==0.0f && (float)c->speed_pps>=246.4f*TURN_ARC_COUNTS_PER_MM))
 #endif
@@ -130,10 +130,10 @@ uint8_t DIAG_Busy(void) { return phase != 0U; }
 void DIAG_Report(void)
 {
 #ifdef DIAG_BENCH_METHOD
-    BT_Printf("DIAG,VALUES,hcells=%u,speed_pps=%u,hkp100=%u,gkd100=%u,cap=%u,post_en=%u,post_th=%u,pkp100=%u,busy=%u,schema=%u,variant=%u,chain=%u,offset100=%ld\r\n",
+    BT_Printf("DIAG,VALUES,hcells=%u,speed_pps=%u,hkp100=%u,gkd100=%u,cap=%u,post_en=%u,post_th=%u,pkp100=%u,busy=%u,schema=%u,variant=%u,chain=%u,offset100=%ld,speed_max=%u\r\n",
         cfg.half_cells,cfg.speed_pps,(unsigned)lroundf(cfg.heading_kp*100),(unsigned)lroundf(cfg.gyro_kd*100),
         (unsigned)lroundf(cfg.cap_pps),cfg.post_en,cfg.post_th,(unsigned)lroundf(cfg.post_kp*100),phase,
-        DB_SCHEMA,cfg.variant,cfg.chain,(long)lroundf(cfg.offset_mm*100));
+        DB_SCHEMA,cfg.variant,cfg.chain,(long)lroundf(cfg.offset_mm*100),DIAG_WHEEL_LIMIT_PPS);
 #else
     BT_Printf("DIAG,VALUES,hcells=%u,speed_pps=%u,hkp100=%u,gkd100=%u,cap=%u,post_en=%u,post_th=%u,pkp100=%u,busy=%u\r\n",
         cfg.half_cells,cfg.speed_pps,(unsigned)lroundf(cfg.heading_kp*100),(unsigned)lroundf(cfg.gyro_kd*100),

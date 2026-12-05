@@ -678,6 +678,7 @@ class Dashboard:
 
         self.diag_panel=ttk.LabelFrame(right,text="Diagonal Straight / SD45–DIAG–DS45 (RAM)",padding=5)
         self.diag_schema=0
+        self.diag_speed_max=4000
         self.diag_extra=[tk.StringVar(value=v) for v in ("2","0","0")]
         self.diag_vars=[tk.StringVar(value=v) for v in ("2","5500","45.00","5.00","2500","350","1.50")]
         self.diag_post_en=tk.BooleanVar(value=False)
@@ -1081,7 +1082,7 @@ class Dashboard:
                   int(v[4]),1 if self.diag_post_en.get() else 0,int(v[5]),round(v[6]*100))
             if self.diag_schema>=5:
                 m,offset,chain=(float(x.get()) for x in self.diag_extra)
-                if not (m in (0,1,2,3) and chain in (0,1,2) and -10<=offset<=10 and 1000<=v[1]<=4000):return None
+                if not (m in (0,1,2,3) and chain in (0,1,2) and -10<=offset<=10 and 1000<=v[1]<=self.diag_speed_max):return None
                 if chain and (offset!=0 or v[1]<3300):return None
                 return base+(int(m),round(offset*100)+1000,int(chain))
             return base
@@ -1883,6 +1884,7 @@ class Dashboard:
                 v=(int(d["hcells"]),int(d["speed_pps"]),int(d["hkp100"]),int(d["gkd100"]),
                    int(d["cap"]),int(d["post_en"]),int(d["post_th"]),int(d["pkp100"]))
                 self.diag_schema=int(d.get("schema",0))
+                self.diag_speed_max=int(d.get("speed_max",4000))
                 if self.diag_schema>=5:
                     v+= (int(d["variant"]),int(d["offset100"])+1000,int(d["chain"]))
                 self.diag_ack=v;self.diag_pending=False;self.diag_updating=True
