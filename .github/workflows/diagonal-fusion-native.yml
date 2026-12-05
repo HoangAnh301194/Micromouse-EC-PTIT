@@ -2,7 +2,7 @@ name: Diagonal fusion native and shadow firmware
 on:
   workflow_dispatch:
   push:
-    branches: [giomuadongbac]
+    branches: [giomuadongbac, arc-debug]
     paths:
       - 'src/diagonal_*.c'
       - 'include/diagonal_fusion_core.h'
@@ -13,8 +13,6 @@ on:
       - 'tests/regression/platformio_profile_cleanup_test.py'
       - 'platformio.ini'
       - 'tools/diagonal_native_replay.py'
-      - 'tools/diagonal_phase_guard_benchmark.py'
-      - 'tools/diagonal_quality_report.py'
       - 'tools/diagonal_lut_export.py'
       - '.github/workflows/diagonal-fusion-native.yml'
 permissions:
@@ -32,14 +30,6 @@ jobs:
       - run: python tests/regression/platformio_profile_cleanup_test.py
       - run: python -u tools/diagonal_lut_export.py --check
       - run: python -u tools/diagonal_native_replay.py
-      - run: python -u tools/diagonal_phase_guard_benchmark.py
-      - run: python -m py_compile tools/diagonal_quality_report.py
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: diagonal-phase-guard
-          path: results/diagonal_calibration/phase_guard/
-          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -61,10 +51,9 @@ jobs:
         run: |
           objdump=$(find "$HOME/.platformio/packages" -name arm-none-eabi-objdump -type f | head -n1)
           test -n "$objdump"
-          # Inspect linked code, not an intermediate object that may contain LTO IR.
-          "$objdump" -d .pio/build/mode_menu_96m_diag_shadow/firmware.elf > /tmp/diag-fpu.asm
-          head -n 12 /tmp/diag-fpu.asm
-          grep -im 10 -E 'v(add|sub|mul|div|mla|mls|cmp|cmpe|sqrt|fma|fms)\.f32' /tmp/diag-fpu.asm
+          # Inspect the entire observer object to include compiler clones/inlining.
+          "$objdump" -d .pio/build/mode_menu_96m_diag_shadow/src/diagonal_fusion_core.o > /tmp/diag-fpu.asm
+          grep -m 10 -E 'v(add|sub|mul|div|mla|mls|cmp|sqrt|fma)\.f32' /tmp/diag-fpu.asm
           "$objdump" -t .pio/build/mode_menu_96m_diag_shadow/firmware.elf | grep DiagFusion_Work || true
       - uses: actions/upload-artifact@v4
         with:

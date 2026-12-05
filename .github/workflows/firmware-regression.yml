@@ -1,8 +1,8 @@
 name: Production firmware and regression tests
 on:
   push:
-    branches: [giomuadongbac]
-    paths: ["src/**", "include/**", "ld/**", "platformio.ini", "platformio_legacy.ini", "tests/**", "tools/flash_map_pipeline.py", "tools/oled_mpu_pipeline.py", "tools/encoder_qualification_pipeline.py", "tools/system_integration_gate.py", "tools/turn_pid_pipeline.py", "tools/test_turn_pid_pipeline.py", "tools/ir_filter_pipeline.py", "tools/test_ir_filter_pipeline.py", "tools/ir_full_qualification.py", "tools/maze_readiness_suite.py", "tools/wall_pid_ble_report.py", "tools/wall_pid_6ir_report.py", "tools/maze_sensor_capture_report.py", "tools/ir_calibration_lab.py", "tools/maze_wall_observer.py", "tools/maze_pose_fusion_lab.py", "tools/maze_sensor_suite.py", ".github/workflows/firmware-regression.yml"]
+    branches: [giomuadongbac, arc-debug]
+    paths: ["src/**", "include/**", "ld/**", "platformio.ini", "platformio_legacy.ini", "tests/**", "tools/flash_map_pipeline.py", "tools/oled_mpu_pipeline.py", "tools/encoder_qualification_pipeline.py", "tools/system_integration_gate.py", "tools/turn_pid_pipeline.py", "tools/test_turn_pid_pipeline.py", "tools/ir_filter_pipeline.py", "tools/test_ir_filter_pipeline.py", "tools/ir_full_qualification.py", "tools/maze_readiness_suite.py", "tools/wall_pid_ble_report.py", "tools/wall_pid_6ir_report.py", "tools/maze_sensor_capture_report.py", "tools/ir_calibration_lab.py", "tools/maze_wall_observer.py", "tools/maze_pose_fusion_lab.py", "tools/maze_sensor_suite.py", "tools/arc_diag*.py", "tools/spp_dual_log.py", "tools/classic_spp_dashboard.py", ".github/workflows/firmware-regression.yml"]
   pull_request:
     branches: [giomuadongbac]
   workflow_dispatch:
@@ -91,3 +91,38 @@ jobs:
         run: python tools/oled_mpu_pipeline.py --self-test
       - name: Native synthetic 90/180 turn trace parser/metric tests
         run: python tools/test_turn_pid_pipeline.py
+
+  arc-diagnostic:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Arc trace native regression
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror -Iinclude src/arc_diag_trace.c tests/regression/arc_diag_trace_test.c -o /tmp/arc_diag_trace_test
+          /tmp/arc_diag_trace_test
+          gcc -std=c11 -Wall -Wextra -Werror -Iinclude src/arc_diag_trace.c src/arc_diag_wire.c tests/regression/arc_diag_wire_test.c -o /tmp/arc_diag_wire_test
+          /tmp/arc_diag_wire_test
+          python tests/regression/arc_diag_protocol_test.py
+          python tests/regression/arc_diag_analysis_test.py
+          gcc -std=c11 -Wall -Wextra -Werror -Iinclude tests/regression/arc_diag_tune_test.c -o /tmp/arc_diag_tune_test
+          /tmp/arc_diag_tune_test
+          python tests/regression/arc_diag_tuning_test.py
+          python tests/regression/arc_diag_transition_test.py
+          python tools/arc_diag_transition.py logs/spp_runs/maze_runs/20261205_042619_134000_COM5.csv
+          python -m py_compile tools/arc_diag_transition.py
+          python tools/arc_diag_tuning.py logs/spp_runs/maze_runs/20261205_033748_708000_COM5.csv
+          python tools/arc_diag_tuning.py --identify logs/spp_runs/maze_runs/20261205_031138_833000_COM5.csv logs/spp_runs/maze_runs/20261205_031210_026000_COM5.csv logs/spp_runs/maze_runs/20261205_031246_760000_COM5.csv logs/spp_runs/maze_runs/20261205_033748_708000_COM5.csv
+          python -m py_compile tools/arc_diag_tuning.py
+          python -m py_compile tools/classic_spp_dashboard.py tools/arc_diag_analysis.py tools/arc_diag_protocol.py
+      - name: SPP log parser regression
+        run: python tests/regression/spp_dual_log_test.py
+      - name: Install PlatformIO
+        if: success() || failure()
+        run: python -m pip install --disable-pip-version-check platformio
+      - name: Independent firmware build
+        if: success() || failure()
+        run: python -m platformio run -e mode_menu_96m -e genericSTM32F411CE

@@ -45,11 +45,17 @@ typedef struct {
     uint16_t max_pwm;
 } TurnArc_Config;
 
+typedef enum {
+    TURN_ARC_EXIT_NONE=0, TURN_ARC_EXIT_YAW_GZ=1, TURN_ARC_EXIT_DISTANCE=2,
+    TURN_ARC_EXIT_TIMEOUT=3, TURN_ARC_EXIT_INVALID=4
+} TurnArc_ExitReason;
+
 typedef struct {
     uint8_t phase;
     uint8_t initialized;
     uint8_t done;
     uint8_t timed_out;
+    uint8_t exit_reason; /* Diagnostic only; does not enter the control law. */
     float target_angle_deg;
     float prev_yaw_deg;
     float rel_yaw_deg;

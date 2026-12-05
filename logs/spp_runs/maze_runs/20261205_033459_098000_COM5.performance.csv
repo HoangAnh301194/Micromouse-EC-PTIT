@@ -1,0 +1,2 @@
+level,ticks,maze_tick_sum_us,maze_tick_max_us,interval_gt1500,interval_outside_50us,tx_peak,tx_drop,rx_ore,rx_overflow,tx_bytes
+0,10246,1697488,309,0,0,768,0,0,0,73646
