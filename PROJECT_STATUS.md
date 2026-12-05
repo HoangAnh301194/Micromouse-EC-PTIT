@@ -4,6 +4,13 @@
 
 **Nguyên tắc:** trạng thái *đã bàn giao* chỉ áp dụng trong phạm vi đã kiểm tra; CI PASS không thay thế phép đo trên MCU và encoder có xung không chứng minh đã đo được điện áp/dòng điện. Khi có kết quả mới, cập nhật hồ sơ này và giữ nguyên các log gốc.
 
+## Mode 7 DIAG — tích hợp Schema 5 vào firmware mặc định (05/12/2026)
+
+- `mode_menu_96m` bật `DIAG_TEST_RECOVERY=1` riêng cho Mode 7 DIAG; không bật `DIAG_BENCH_METHOD` hoặc sửa `src/maze_run.c`. Các profile benchmark vẫn giữ nguyên chức năng.
+- Dùng Cortex-M4F softfp và khởi tạo FPU như benchmark; đây là thay đổi cấp build toàn firmware, cần kiểm tra timing thực tế.
+- Giữ nguyên controller 60/48 ADC, Recovery scale 100%, Avoidance 65%, ramp 0.5 mm/s/tick, SD45/DS45 chain, safety/Flash và log Schema 5. Khôi phục module DIAG, test và workflow benchmark bị thiếu tại head fdc82ac; không khôi phục log hoặc file ngoài phạm vi.
+- 09:16–09:18: 2/9 DONE, 5/9 tới đích; chưa nghiệm thu chạy maze tốc độ cao. Không áp dụng đề xuất tuning tiếp theo.
+
 ## Standalone Run Maze bằng PA0 / encoder / L90 (05/12/2026)
 
 - Boot vẫn nạp map MZP1 và calibration từ Flash, motor khóa. Khi main menu chưa có lựa chọn, nhấn/thả PA0 (debounce 30 ms) vào Run Slow. Xoay một bánh bất kỳ: mỗi ±300 xung chọn mode vòng tròn Run Slow → Run Faster → A* Run → Speedrun; giữ số xung dư, lấy bánh có độ dịch chuyển tuyệt đối lớn hơn. LED báo cụm tương ứng 1/2/3/4 nháy mỗi 1000 ms, mỗi nháy sáng 50 ms, hai lần bắt đầu cách 100 ms.

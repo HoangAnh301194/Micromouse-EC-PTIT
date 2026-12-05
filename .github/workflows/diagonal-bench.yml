@@ -1,0 +1,58 @@
+name: Diagonal B0-B3 benchmark
+on:
+  workflow_dispatch:
+  push:
+    branches: [giomuadongbac]
+    paths:
+      - 'src/diagonal_bench.c'
+      - 'src/diag_straight.c'
+      - 'tools/classic_spp_dashboard.py'
+      - 'tools/spp_dual_log.py'
+      - 'tests/regression/spp_dual_log_test.py'
+      - 'tools/diagonal_recovery_bench.py'
+      - 'tests/regression/diagonal_recovery_sim.c'
+      - 'include/diagonal_bench.h'
+      - 'src/maze_run.c'
+      - 'src/main.c'
+      - 'platformio.ini'
+      - 'tests/regression/diagonal_bench_test.c'
+      - 'tools/diagonal_bench_report.py'
+      - 'tools/diagonal_transition_replay.py'
+      - 'tests/regression/platformio_profile_cleanup_test.py'
+      - '.github/workflows/diagonal-bench.yml'
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: gcc -std=c11 -Wall -Wextra -Werror -O2 -Iinclude src/diagonal_bench.c tests/regression/diagonal_bench_test.c -lm -o /tmp/db_test && /tmp/db_test
+      - run: python tests/regression/platformio_profile_cleanup_test.py
+      - run: python -m py_compile tools/diagonal_bench_report.py tools/diagonal_transition_replay.py
+      - run: python tools/diagonal_transition_replay.py
+      - run: python -m py_compile tools/diagonal_recovery_bench.py tools/classic_spp_dashboard.py tools/spp_dual_log.py
+      - run: sudo apt-get update -qq && sudo apt-get install -y python3-tk
+      - run: /usr/bin/python3 tests/regression/spp_dual_log_test.py
+      - run: python tools/diagonal_recovery_bench.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: diagonal-recovery-bench
+          path: results/diagonal_recovery_bench/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: diagonal-transition-replay
+          path: results/diagonal_transition_replay/
+  firmware:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        env: [mode_menu_96m,mode_menu_96m_diag_shadow,mode_menu_96m_diag_b0,mode_menu_96m_diag_b1,mode_menu_96m_diag_b2,mode_menu_96m_diag_b3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install platformio
+      - run: pio run -e ${{ matrix.env }}

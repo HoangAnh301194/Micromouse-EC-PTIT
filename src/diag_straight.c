@@ -1,10 +1,14 @@
 #if defined(MODE_MENU_ONLY)
+/* Standalone Mode 7 is independent of experimental Maze Mode 5 steering. */
+#if defined(DIAG_BENCH_METHOD) && !defined(DIAG_TEST_RECOVERY)
+#define DIAG_TEST_RECOVERY 1
+#endif
 #include "diag_straight.h"
 #include "drive_base.h"
 #include "double_wall.h"
 #include "front_align.h"
 #include "turn_arc.h"
-#ifdef DIAG_BENCH_METHOD
+#ifdef DIAG_TEST_RECOVERY
 #include "turn_arc_core.h"
 #include "diagonal_bench.h"
 #include "flash_storage.h"
@@ -35,14 +39,14 @@ typedef struct {
     uint8_t post_en;
     uint16_t post_th;
     float post_kp;
-#ifdef DIAG_BENCH_METHOD
+#ifdef DIAG_TEST_RECOVERY
     uint8_t variant,chain;
     float offset_mm;
 #endif
 } Diag_Config;
 
 static Diag_Config cfg = {
-#ifdef DIAG_BENCH_METHOD
+#ifdef DIAG_TEST_RECOVERY
     4U, 2000U,
 #else
     2U,      /* 2 half-cells = 1 full diagonal cell (~254.6 mm) */
@@ -51,14 +55,14 @@ static Diag_Config cfg = {
     45.0f,   /* heading_kp (PPS/deg) */
     5.0f,    /* gyro_kd (PPS/(deg/s)) */
     2500.0f, /* cap_pps */
-#ifdef DIAG_BENCH_METHOD
+#ifdef DIAG_TEST_RECOVERY
     1U,
 #else
     0U,      /* post_en: 0 = pure MPU+Encoder, 1 = + L45/R45 post avoidance */
 #endif
     350U,    /* post_th (ADC) */
     1.50f    /* post_kp (PPS/ADC); legacy only in benchmark builds */
-#ifdef DIAG_BENCH_METHOD
+#ifdef DIAG_TEST_RECOVERY
     ,2U,0U,0.0f
 #endif
 };
@@ -75,7 +79,7 @@ static uint16_t stall_l, stall_r;
 static float start_yaw, last_yaw_err, last_steer_h, last_steer_p, last_steer_u;
 static float last_ref_l, last_ref_r;
 static uint16_t last_l45, last_r45;
-#ifdef DIAG_BENCH_METHOD
+#ifdef DIAG_TEST_RECOVERY
 static DB_State test_db;
 static DB_Recovery test_rec;
 static DB_Output test_out;
@@ -105,7 +109,7 @@ static float clamp_f(float v, float lo, float hi)
     return (v < lo) ? lo : ((v > hi) ? hi : v);
 }
 
-#ifdef DIAG_BENCH_METHOD
+#ifdef DIAG_TEST_RECOVERY
 static float diag_ramp_speed(float base, float target, float speed_scale, uint8_t *resume_ramp)
 {
     if (speed_scale < 1.0f) *resume_ramp = 1U;
@@ -126,7 +130,7 @@ static uint8_t cfg_valid(const Diag_Config *c)
            isfinite(c->cap_pps) && c->cap_pps >= 0.0f && c->cap_pps <= 3500.0f &&
            c->post_en <= 1U && c->post_th >= 50U && c->post_th <= 3800U &&
            isfinite(c->post_kp) && c->post_kp >= 0.0f && c->post_kp <= 20.0f
-#ifdef DIAG_BENCH_METHOD
+#ifdef DIAG_TEST_RECOVERY
            && c->speed_pps >= 1000U && c->variant<=3U && c->chain<=2U
            && isfinite(c->offset_mm) && fabsf(c->offset_mm)<=10.0f
            && (!c->chain || (c->offset_mm==0.0f && (float)c->speed_pps>=246.4f*TURN_ARC_COUNTS_PER_MM))
@@ -144,7 +148,7 @@ uint8_t DIAG_Busy(void) { return phase != 0U; }
 
 void DIAG_Report(void)
 {
-#ifdef DIAG_BENCH_METHOD
+#ifdef DIAG_TEST_RECOVERY
     BT_Printf("DIAG,VALUES,hcells=%u,speed_pps=%u,hkp100=%u,gkd100=%u,cap=%u,post_en=%u,post_th=%u,pkp100=%u,busy=%u,schema=%u,variant=%u,chain=%u,offset100=%ld,speed_max=%u\r\n",
         cfg.half_cells,cfg.speed_pps,(unsigned)lroundf(cfg.heading_kp*100),(unsigned)lroundf(cfg.gyro_kd*100),
         (unsigned)lroundf(cfg.cap_pps),cfg.post_en,cfg.post_th,(unsigned)lroundf(cfg.post_kp*100),phase,
@@ -194,7 +198,7 @@ uint8_t DIAG_SuppressKey(void)
     return 1U;
 }
 
-#ifdef DIAG_BENCH_METHOD
+#ifdef DIAG_TEST_RECOVERY
 /* Same ideal ARC integration as maze_path.c, outside the control IRQ.
  * Local coordinates +x right, +y forward. No map clearance is available
  * in this test: run in a clear fixture first; never assume a maze fit. */
@@ -242,7 +246,7 @@ void DIAG_Start(const ModeMenu *menu, uint8_t resources, uint32_t now)
     }
 
     if (cfg.post_en
-#ifdef DIAG_BENCH_METHOD
+#ifdef DIAG_TEST_RECOVERY
         || 1
 #endif
     ) {
@@ -253,7 +257,7 @@ void DIAG_Start(const ModeMenu *menu, uint8_t resources, uint32_t now)
         }
     }
 
-#ifdef DIAG_BENCH_METHOD
+#ifdef DIAG_TEST_RECOVERY
     if(Flash_LoadFrontCenter(&test_fa)!=FLASH_OK || test_fa.l90<100 || test_fa.r90<100 || test_fa.l90>3800 || test_fa.r90>3800){
         BT_SendString("DIAG,REJECT,reason=NEED_FA_CALIB\r\n");return;
     }
@@ -291,7 +295,7 @@ void DIAG_Start(const ModeMenu *menu, uint8_t resources, uint32_t now)
     started = lease = last_log = now;
     ticks = 0U;
     timeout = 4000U + (uint32_t)(2L * tgt * 1000L) / (uint32_t)cfg.speed_pps;
-    #ifdef DIAG_BENCH_METHOD
+    #ifdef DIAG_TEST_RECOVERY
     DB_Reset(&test_db);DB_RecoveryReset(&test_rec);test_out=(DB_Output){0};test_ro=(DB_RecoveryOutput){0};
     test_stage=cfg.chain?0:2;test_near=test_resume_ramp=0U;test_scan=test_drops=0;test_prev_sum=0;
     test_x=cfg.offset_mm;test_y=test_s=test_prev_h=test_cross=test_rem=test_base=test_arc_s=0;
@@ -305,14 +309,14 @@ void DIAG_Start(const ModeMenu *menu, uint8_t resources, uint32_t now)
     BT_Printf("DIAG,START,hcells=%u,speed_pps=%u,target_counts=%ld,target_mm=%u,post_en=%u,post_th=%u,pwm_max=%d\r\n",
               (unsigned)cfg.half_cells, (unsigned)cfg.speed_pps, (long)tgt, target_mm,
               (unsigned)cfg.post_en, (unsigned)cfg.post_th, (int)DIAG_MAX_PWM);
-#ifdef DIAG_BENCH_METHOD
+#ifdef DIAG_TEST_RECOVERY
     BT_Printf("DIAG,REC_START,schema=%u,variant=%u,chain=%u,offset100=%ld,ir=%u,front_on=%u\r\n",
               DB_SCHEMA,cfg.variant,cfg.chain,(long)lroundf(cfg.offset_mm*100),cfg.post_en,DB_DIAG_TEST_FRONT_ON);
     if(cfg.chain)BT_Printf("DIAG,CHAIN_PLAN,sd_x100=%ld,sd_y100=%ld,ds_x100=%ld,ds_y100=%ld,approach_mm=90,exit_mm=90\r\n",(long)lroundf(test_sd_x*100),(long)lroundf(test_sd_y*100),(long)lroundf(test_ds_x*100),(long)lroundf(test_ds_y*100));
 #endif
 }
 
-#ifdef DIAG_BENCH_METHOD
+#ifdef DIAG_TEST_RECOVERY
 static void diag_shared_tick(float yaw_deg,float gz_dps){
     IR_WallSnapshot v;
     if(Control_GetWallIRSnapshot(&v)!=IR_WALL_VALID){stop("IR_STALE",1);return;}
@@ -427,7 +431,7 @@ void DIAG_Tick(void)
     if (dl < -30 || dr < -30) { stop("ENCODER", 0U); return; }
     if (stall_l >= ONEBOX_STALL_TICKS || stall_r >= ONEBOX_STALL_TICKS) { stop("STALL", 0U); return; }
 
-    #ifdef DIAG_BENCH_METHOD
+    #ifdef DIAG_TEST_RECOVERY
     diag_shared_tick(yaw_deg,gz_dps);
     return;
 #endif
@@ -473,7 +477,7 @@ void DIAG_Service(uint32_t now, MPU6050_Handle_t *mpu)
     diag_mpu = mpu;
 
     if (phase == 2U && (uint32_t)(now - last_log) >=
-#ifdef DIAG_BENCH_METHOD
+#ifdef DIAG_TEST_RECOVERY
         50U
 #else
         20U
@@ -489,7 +493,7 @@ void DIAG_Service(uint32_t now, MPU6050_Handle_t *mpu)
         err = last_yaw_err; sh = last_steer_h; sp = last_steer_p; su = last_steer_u;
         rl = last_ref_l; rr = last_ref_r;
         l45 = last_l45; r45 = last_r45;
-#ifdef DIAG_BENCH_METHOD
+#ifdef DIAG_TEST_RECOVERY
         uint8_t stage=test_stage; DB_Output o=test_out; DB_RecoveryOutput rec=test_ro;
         uint8_t resume_ramp=test_resume_ramp && rec.speed_scale>=1.0f;
         float corridor_scale=test_corridor_scale;
@@ -503,7 +507,7 @@ void DIAG_Service(uint32_t now, MPU6050_Handle_t *mpu)
         float yaw_deg = 0.0f, gz_dps = 0.0f;
         uint8_t valid = DriveBase_ReadIMU(mpu, &yaw_deg, &gz_dps);
         float rel_yaw = valid ? DriveHeading_WrapDeg(yaw_deg - start_yaw) : err;
-#ifdef DIAG_BENCH_METHOD
+#ifdef DIAG_TEST_RECOVERY
         char line[420];
         int n=snprintf(line,sizeof line,"DIAG_REC,ms=%lu,stage=%u,s100=%ld,x100=%ld,y100=%ld,cross100=%ld,rem100=%ld,err_cd=%ld,gz_cd=%ld,l45=%u,r45=%u,l0=%u,r0=%u,l90=%u,r90=%u,irpps=%ld,headingpps=%ld,steerpps=%ld,ref_l=%ld,ref_r=%ld,sp_l=%ld,sp_r=%ld,pwm_l=%d,pwm_r=%d,recovery=%u,scale100=%ld,priority=%u,conflict=%u,rec_corr100=%ld,hold_dir=%d,resume_ramp=%u,corridor100=%ld\r\n",
           (unsigned long)(now-started),stage,(long)lroundf(s_mm*100),(long)lroundf(px*100),(long)lroundf(py*100),(long)lroundf(cross*100),(long)lroundf(rem_mm*100),(long)lroundf(err*100),(long)lroundf(gz_dps*100),a[0],a[1],a[2],a[3],a[4],a[5],(long)lroundf(o.steer_pps),(long)lroundf(sh),(long)lroundf(su),(long)lroundf(rl),(long)lroundf(rr),(long)Encoder_GetLeftSpeedPPS(),(long)Encoder_GetRightSpeedPPS(),pwm_l,pwm_r,rec.mode,(long)lroundf(rec.speed_scale*100),o.priority,o.conflict,(long)lroundf(rec.correction_deg*100),o.hold_dir,resume_ramp,(long)lroundf(corridor_scale*100));
@@ -537,7 +541,7 @@ void DIAG_Service(uint32_t now, MPU6050_Handle_t *mpu)
         if (DriveBase_ReadIMU(mpu, &yaw_deg, &gz_dps)) {
             err = DriveHeading_WrapDeg(yaw_deg - start_yaw);
         }
-#ifdef DIAG_BENCH_METHOD
+#ifdef DIAG_TEST_RECOVERY
         BT_Printf("DIAG,REC_RESULT,stage=%u,s100=%ld,cross100=%ld,rem100=%ld,drops=%lu\r\n",test_stage,(long)lroundf(test_s*100),(long)lroundf(test_cross*100),(long)lroundf(test_rem*100),(unsigned long)test_drops);
 #endif
         BT_Printf("DIAG,RESULT,reason=%s,ms=%lu,hcells=%u,err_cd=%ld,dl=%ld,dr=%ld,target=%ld,locked=%u\r\n",
@@ -568,13 +572,13 @@ uint8_t DIAG_Consume(char c, const ModeMenu *m, uint32_t now)
     if (c == ';') {
         active = 0U;
         if (!bad && (count == 48U
-#ifdef DIAG_BENCH_METHOD
+#ifdef DIAG_TEST_RECOVERY
             || count == 66U
 #endif
             ) && selected(m) && !phase && !result_pending && Motor_OutputsLocked()) {
             Diag_Config next=cfg;
             if(values[0]>255U||values[1]>65535U||values[5]>1U||values[6]>65535U){BT_SendString("DIAG,REJECT,reason=CONFIG_RANGE\r\n");return 1U;}
-#ifdef DIAG_BENCH_METHOD
+#ifdef DIAG_TEST_RECOVERY
             if(count==48U){next.chain=0U;next.offset_mm=0.0f;next.variant=2U;}
             if(count==66U){
                 if(values[8]>3U||values[9]>2000U||values[10]>2U){BT_SendString("DIAG,REJECT,reason=CONFIG_RANGE\r\n");return 1U;}
@@ -597,7 +601,7 @@ uint8_t DIAG_Consume(char c, const ModeMenu *m, uint32_t now)
         }
         BT_SendString("DIAG,REJECT,reason=CONFIG\r\n");
     } else if (c >= '0' && c <= '9' && count <
-#ifdef DIAG_BENCH_METHOD
+#ifdef DIAG_TEST_RECOVERY
         66U
 #else
         48U

@@ -86,11 +86,17 @@ def test_cleanup():
     assert "-DMODE_MENU_ONLY=1" in unified
     assert "-DOLED_SHARED_I2C=1" in unified
     assert "-DDIAG_FUSION_SHADOW=1" not in unified
-    assert effective_flags(active, "mode_menu_96m_diag_shadow") == unified + ("-DDIAG_FUSION_SHADOW=1", "-mfpu=fpv4-sp-d16", "-mfloat-abi=softfp")
-    assert "-mfloat-abi=softfp" not in unified
+    assert "-DDIAG_TEST_RECOVERY=1" in unified
+    assert "-mfpu=fpv4-sp-d16" in unified
+    assert "-mfloat-abi=softfp" in unified
+    assert "-DDIAG_TEST_RECOVERY=1" not in main
+    assert effective_flags(active, "mode_menu_96m_diag_shadow") == unified + ("-DDIAG_FUSION_SHADOW=1",)
     for i in range(4):
-        assert effective_flags(active, f"mode_menu_96m_diag_b{i}") == unified + (f"-DDIAG_BENCH_METHOD={i}", "-mfpu=fpv4-sp-d16", "-mfloat-abi=softfp")
+        assert effective_flags(active, f"mode_menu_96m_diag_b{i}") == unified + (f"-DDIAG_BENCH_METHOD={i}",)
     assert not any(f.startswith("-DDIAG_BENCH_METHOD") for f in unified)
+    assert "DIAG_TEST_RECOVERY" not in (ROOT/"src/maze_run.c").read_text(encoding="utf-8")
+    diag = (ROOT/"src/diag_straight.c").read_text(encoding="utf-8")
+    assert "#ifdef DIAG_TEST_RECOVERY" in diag and "DB_DiagTestStep(" in diag
     assert "-DIR_FILTER_DIAG=1" in effective_flags(legacy, "ir_burst_diag_96m")
     assert "-DIR_BURST_DIAG=1" in effective_flags(legacy, "ir_burst_diag_96m")
     spp_rate = effective_flags(legacy, "classic_spp_rate_diag_96m")
