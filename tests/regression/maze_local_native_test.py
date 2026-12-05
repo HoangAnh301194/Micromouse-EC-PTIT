@@ -1,0 +1,194 @@
+"""Native regression of the actual standalone maze menu and map revision code."""
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+from maze_arc_native_test import CMSIS_STUB
+
+ROOT = Path(__file__).resolve().parents[2]
+
+HARNESS = r"""
+#include <assert.h>
+#include <limits.h>
+#include "maze_run.c"
+
+static uint8_t key, led, locked, cal_valid;
+static int32_t count_l, count_r;
+static uint16_t open_l90 = 50U;
+
+uint8_t Board_ButtonPressed(void) { return key; }
+void Board_StatusLed(uint8_t on) { led=on; }
+void Motor_LockOutputs(void) { locked=1U; }
+uint8_t Motor_OutputsLocked(void) { return locked; }
+int32_t Encoder_GetLeftCount(void) { return count_l; }
+int32_t Encoder_GetRightCount(void) { return count_r; }
+void BT_Printf(const char *fmt, ...) { (void)fmt; }
+void BT_SendString(const char *s) { (void)s; }
+
+Flash_Status_t Flash_LoadIRCalibChecked(IR_Simple_Calib_t *out) {
+    if(!cal_valid)return FLASH_ERR_NOT_FOUND;
+    memset(out,0,sizeof *out);
+    out->has_open_calib=1U;
+    out->open_l90=open_l90;
+    out->wall_on_l0=out->wall_on_r0=400U;
+    out->wall_off_l0=out->wall_off_r0=100U;
+    out->center_l0=out->center_r0=550U;
+    return FLASH_OK;
+}
+Flash_Status_t Flash_LoadFrontCenter(Flash_FACenter *out) {
+    memset(out,0,sizeof *out);
+    out->l90=out->r90=500U;
+    out->wall_on_l90=out->wall_on_r90=350U;
+    out->wall_off_l90=out->wall_off_r90=100U;
+    return FLASH_OK;
+}
+Flash_Status_t Flash_LoadDWCenter(Flash_DWCenter *out) {
+    (void)out; return FLASH_ERR_NOT_FOUND;
+}
+
+static void click(ModeMenu *m,uint32_t t) {
+    key=1U;
+    assert(MazeRun_LocalPoll(m,t));
+    assert(MazeRun_LocalPoll(m,t+MODE_MENU_DEBOUNCE_MS));
+    key=0U;
+    assert(MazeRun_LocalPoll(m,t+80U));
+    assert(MazeRun_LocalPoll(m,t+80U+MODE_MENU_DEBOUNCE_MS));
+}
+
+static void menu_test(void) {
+    ModeMenu m;
+    key=1U; locked=1U; local_state=LOCAL_OFF; phase=IDLE;
+    count_l=INT32_MAX-100; count_r=0;
+    ModeMenu_Init(&m,key,0U);
+    key=0U;
+    assert(MazeRun_LocalPoll(&m,1U));
+    assert(MazeRun_LocalPoll(&m,31U));
+    assert(local_state==LOCAL_OFF); /* Held at boot: release alone cannot enter. */
+    click(&m,100U);
+    assert(local_state==LOCAL_SELECT && m.selected==1U && locked && led);
+    assert(MazeRun_LocalPoll(&m,260U) && !led); /* 50 ms on, then off. */
+    count_l=INT32_MIN+198;
+    assert(MazeRun_LocalPoll(&m,270U) && m.selected==1U); /* +299 */
+    count_l=INT32_MIN+199;
+    assert(MazeRun_LocalPoll(&m,280U) && m.selected==2U && led); /* +300, across wrap */
+    assert(MazeRun_LocalPoll(&m,329U) && led);
+    assert(MazeRun_LocalPoll(&m,330U) && !led);
+    assert(MazeRun_LocalPoll(&m,380U) && led);
+    assert(MazeRun_LocalPoll(&m,430U) && !led);
+    assert(MazeRun_LocalPoll(&m,1280U) && led);
+    count_l=INT32_MAX-100;
+    assert(MazeRun_LocalPoll(&m,1290U) && m.selected==1U);
+    count_l-=300;
+    assert(MazeRun_LocalPoll(&m,1300U) && m.selected==4U);
+    count_l+=300;
+    assert(MazeRun_LocalPoll(&m,1310U) && m.selected==1U);
+    count_r=650;
+    assert(MazeRun_LocalPoll(&m,1320U) && m.selected==3U);
+    count_r=900;
+    assert(MazeRun_LocalPoll(&m,1330U) && m.selected==4U); /* retained 50-count remainder */
+    locked=0U;
+    assert(MazeRun_LocalPoll(&m,1340U) && locked);
+    cal_valid=0U;
+    click(&m,1400U);
+    assert(local_state==LOCAL_SELECT); /* Missing calibration cannot arm. */
+    cal_valid=1U; open_l90=4000U;
+    click(&m,1600U);
+    assert(local_state==LOCAL_SELECT); /* ADC threshold must be attainable. */
+    open_l90=50U;
+    click(&m,1800U);
+    assert(local_state==LOCAL_WAIT_HAND && local_hand_threshold==250U);
+    count_r+=600;
+    assert(MazeRun_LocalPoll(&m,1920U) && m.selected==4U); /* selection frozen */
+    assert(MazeRun_LocalExit(&m,1930U));
+    assert(local_state==LOCAL_OFF && m.selected==MODE_MENU_NO_SELECTION && !led);
+    assert(!MazeRun_LocalExit(&m,1940U));
+    m.focus=0U; /* SPP already owns the regular menu. */
+    assert(!MazeRun_LocalPoll(&m,1950U));
+    puts("PASS PA0 debounce, encoder wrap/remainder, LED pattern, calibration, motor lock, SPP exit");
+}
+
+static void hand_test(void) {
+    IR_WallSnapshot s={0};
+    local_reset_hand();
+    local_hand_threshold=250U;
+    s.scan_count=1U; s.ema10_adc[IR_WALL_L90]=251U;
+    assert(!local_hand_detect(&s,0U)); /* Already covered at confirm cannot start. */
+    s.scan_count++; s.ema10_adc[IR_WALL_L90]=250U;
+    assert(!local_hand_detect(&s,10U) && local_hand_ready);
+    s.scan_count++; s.ema10_adc[IR_WALL_L90]=251U;
+    assert(!local_hand_detect(&s,20U));
+    assert(!local_hand_detect(&s,100U)); /* Same scan cannot qualify. */
+    s.scan_count++; s.ema10_adc[IR_WALL_L90]=249U;
+    assert(!local_hand_detect(&s,101U));
+    s.scan_count++; s.ema10_adc[IR_WALL_L90]=350U;
+    assert(!local_hand_detect(&s,110U));
+    s.scan_count++;
+    assert(!local_hand_detect(&s,120U));
+    s.scan_count++;
+    assert(!local_hand_detect(&s,139U)); /* Strict 30 ms debounce. */
+    s.scan_count++;
+    assert(local_hand_detect(&s,140U));
+    local_reset_hand();
+    assert(!local_hand_ready && !local_hand_timing && !local_hand_samples);
+    assert(LOCAL_COUNTDOWN_SEC==2U);
+    puts("PASS L90 clear-before-trigger, strict threshold, fresh samples and debounce");
+}
+
+static void map_test(void) {
+    uint8_t blob[MAZE_PERSIST_MAX];
+    MazeGrid restored;
+    assert(Maze_Init(&grid,3U,2U,0U,2U,0U,1U));
+    assert(!map_has_observations());
+    for(uint8_t y=0;y<grid.size;y++)for(uint8_t x=0;x<grid.size;x++){
+        if(y+1U<grid.size)assert(Maze_SetEdge(&grid,x,y,0U,0U));
+        if(x+1U<grid.size)assert(Maze_SetEdge(&grid,x,y,1U,0U));
+    }
+    assert(map_has_observations());
+    phase=IDLE; mode=2U; dir=0U; returning=seen_goal=0U; steps=0U;
+    grid.solved_flag=1U;
+    assert(update_and_flood(0U,0U,5U,1U)); /* North open -> wall, east stays open. */
+    assert((grid.walls[0][0]&WALL_N) && (grid.walls[1][0]&WALL_S));
+    assert(!grid.solved_flag && next_dir==1U && grid.visited[0][0]);
+    assert(put_wall_at(0U,0U,0U,0U,0U)); /* Moving lookahead cannot overwrite known edge. */
+    assert(grid.walls[0][0]&WALL_N);
+    assert(update_and_flood(0U,0U,3U,1U)); /* North wall -> open, east becomes wall. */
+    assert(!(grid.walls[0][0]&WALL_N) && !(grid.walls[1][0]&WALL_S));
+    assert((grid.walls[0][0]&WALL_E) && (grid.walls[0][1]&WALL_W));
+    assert(next_dir==0U && Maze_CanMove(&grid,0U,0U,next_dir,MAZE_FLOOD_VERIFIED));
+    assert(put_wall_at(0U,0U,3U,0U,1U) && (grid.walls[0][0]&WALL_W));
+    size_t n=Maze_SerializePersist(&grid,blob,sizeof blob);
+    assert(n && Maze_DeserializePersist(&restored,blob,n));
+    assert(restored.walls[0][0]==grid.walls[0][0] && restored.walls[0][1]==grid.walls[0][1]);
+    puts("PASS map revision both directions, symmetric edges, flood replan, boundary and persistence payload");
+}
+
+int main(void) {
+    menu_test();
+    hand_test();
+    map_test();
+    return 0;
+}
+"""
+
+
+def main():
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        (work / "stm32f4xx.h").write_text(CMSIS_STUB)
+        source = work / "local_maze.c"
+        source.write_text(HARNESS)
+        binary = work / "local_maze"
+        subprocess.run([
+            os.environ.get("CC", "gcc"), "-std=c99", "-O2", "-Wall", "-Wextra",
+            "-Wno-sign-compare", "-ffunction-sections", "-fdata-sections",
+            "-DMODE_MENU_ONLY",
+            "-I", str(work), "-I", str(ROOT / "include"), "-I", str(ROOT / "src"),
+            str(source), str(ROOT / "src" / "mode_menu.c"),
+            str(ROOT / "src" / "maze_core.c"), "-Wl,--gc-sections", "-lm", "-o", str(binary),
+        ], check=True)
+        subprocess.run([str(binary)], check=True)
+
+
+if __name__ == "__main__":
+    main()
