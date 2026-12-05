@@ -81,6 +81,8 @@ static float last_ref_l, last_ref_r;
 static uint16_t last_l45, last_r45;
 #ifdef DIAG_TEST_RECOVERY
 static DB_State test_db;
+static DiagCalProfile test_profile;
+static uint8_t test_profile_ok;
 static DB_Recovery test_rec;
 static DB_Output test_out;
 static DB_RecoveryOutput test_ro;
@@ -244,6 +246,9 @@ void DIAG_Start(const ModeMenu *menu, uint8_t resources, uint32_t now)
     }
 
 #ifdef DIAG_TEST_RECOVERY
+    test_profile_ok=Flash_LoadDiagProfile(&test_profile)==FLASH_OK;
+    if(cfg.post_en && !test_profile_ok){BT_SendString("DIAG,REJECT,reason=NEED_DIAG_CALIB\r\n");return;}
+    if(test_profile_ok)for(unsigned k=0;k<6;k++)BT_Printf("DIAG,PROFILE_CH,k=%u,on=%u,off=%u\r\n",k,test_profile.open[k]+test_profile.span[k],test_profile.open[k]+test_profile.span[k]*4U/5U);
     if(Flash_LoadFrontCenter(&test_fa)!=FLASH_OK || test_fa.l90<100 || test_fa.r90<100 || test_fa.l90>3800 || test_fa.r90>3800){
         BT_SendString("DIAG,REJECT,reason=NEED_FA_CALIB\r\n");return;
     }
@@ -352,7 +357,7 @@ static void diag_shared_tick(float yaw_deg,float gz_dps){
         if(fabsf(test_cross)>15 || fabsf(herr)>15){stop("STRAIGHT_TRACKING",1);return;}
         float end=cfg.chain&&test_stage!=4?246.4f:0;
         unsigned method=(test_stage==2&&cfg.post_en)?2U:0U;
-        test_ro = DB_DiagTestStep(&test_db, &test_rec, &test_out, method, cfg.variant,
+        test_ro = DB_DiagProfileStep(&test_db, &test_rec, &test_out, test_profile_ok?&test_profile:0, method, cfg.variant,
                                  v.scan_count, a, test_s, test_rem, test_cross, herr, gz_dps);
         if(test_ro.timeout){stop("RECOVERY_TIMEOUT",1);return;}
         if(test_rem<=0){
