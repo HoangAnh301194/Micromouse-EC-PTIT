@@ -125,6 +125,16 @@ int main(void){
     cue=(DB_Output){.speed_scale=.65f,.conflict=1};
     ro=DB_RecoveryStep(&rec,&cue,2,2,310,390,0,0,0);
     assert(ro.mode==DB_AVOIDANCE && cue.hold_dir==0);
+    /* Both walls may produce a valid cue from the line center. Keep useful
+       initial avoidance and taper only commands which increase departure. */
+    assert(DB_CorridorSteerScale(0,0,300)==1);
+    assert(DB_CorridorSteerScale(0,0,-300)==1);
+    assert(DB_CorridorSteerScale(4.5f,0,300)==.5f);
+    assert(DB_CorridorSteerScale(-4.5f,0,-300)==.5f);
+    assert(DB_CorridorSteerScale(3.24f,3.44f,331)==0);
+    assert(DB_CorridorSteerScale(-3.24f,-3.44f,-331)==0);
+    assert(DB_CorridorSteerScale(-10,-4,300)==1);
+    assert(DB_CorridorSteerScale(10,4,-300)==1);
     puts("DIAGONAL_BENCH_PASS: modes, signs, fresh scan hysteresis, cap, edge, correction gates");
     return 0;
 }

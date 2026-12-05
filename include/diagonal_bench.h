@@ -84,6 +84,8 @@ DB_RecoveryOutput DB_RecoveryStep(DB_Recovery *r,DB_Output *o,unsigned method,
     unsigned variant,float distance,float remaining,float cross,float yaw_error,float gz);
 void DB_Reset(DB_State *s);
 float DB_CombineSteer(const DB_Output *o,float heading_pps,float cap_pps);
+/* Scale steering that would increase lateral departure in the standalone test. */
+float DB_CorridorSteerScale(float cross, float yaw_error, float steer_pps);
 /* ADC: L45,R45,L0,R0,L90,R90. Fresh scan advances hysteresis only once.
  * remaining/yaw safety and the motor controller remain caller-owned. */
 DB_Output DB_Step(DB_State *s,unsigned method,uint32_t scan,const uint16_t adc[6],

@@ -6,6 +6,13 @@ static float clip(float x,float lo,float hi){return x<lo?lo:(x>hi?hi:x);}
 static const uint16_t on[6]={DB_DIAG_L_ON,DB_DIAG_R_ON,DB_SIDE_L_ON,DB_SIDE_R_ON,DB_FRONT_L_ON,DB_FRONT_R_ON};
 static const uint16_t post_on[2]={DB_POST_L_ON,DB_POST_R_ON};
 static const uint16_t post_off[2]={DB_POST_L_OFF,DB_POST_R_OFF};
+static const float corridor_taper_mm = 3.0f;
+static const float corridor_limit_mm = 6.0f;
+
+static float projected_cross(float cross, float yaw_error)
+{
+    return cross + DB_RECOVERY_LOOKAHEAD_MM * 0.01745329252f * yaw_error;
+}
 void DB_Reset(DB_State *s){memset(s,0,sizeof *s);}
 static void hysteresis(DB_State *s,unsigned k,uint16_t a){
     if(!s->active[k]){
@@ -104,6 +111,18 @@ float DB_CombineSteer(const DB_Output *o,float heading_pps,float cap_pps){
     return clip(steer,-cap_pps,cap_pps);
 }
 
+float DB_CorridorSteerScale(float cross, float yaw_error, float steer_pps)
+{
+    if (steer_pps == 0.0f) return 1.0f;
+    /* Keep room to return before the axle follows its current heading
+       into the opposite side. Never attenuate steering toward the center. */
+    float dir = steer_pps > 0.0f ? 1.0f : -1.0f;
+    if (dir * cross < 0.0f) return 1.0f;
+    float outward = fmaxf(dir * cross, dir * projected_cross(cross, yaw_error));
+    return clip((corridor_limit_mm - outward) / (corridor_limit_mm - corridor_taper_mm),
+                0.0f, 1.0f);
+}
+
 float DB_PostCorrection(unsigned calibrated,unsigned unique_isolated,
                         float error,float cumulative,float cross,float heading_error){
     if(!calibrated || !unique_isolated || !isfinite(error)||!isfinite(cumulative)||
@@ -156,7 +175,7 @@ DB_RecoveryOutput DB_RecoveryStep(DB_Recovery *r,DB_Output *o,unsigned method,
                 gain=DB_RECOVERY_GAIN;
                 /* Straight tracking guards keep the angle small. Project the
                    lateral drift before the axle crosses the reference line. */
-                float projected=cross+DB_RECOVERY_LOOKAHEAD_MM*0.01745329252f*yaw_error;
+                float projected=projected_cross(cross,yaw_error);
                 if(fabsf(cross)<=3 && fabsf(projected)<=3 &&
                    fabsf(yaw_error)<=DB_RECOVERY_SETTLE_YAW_DEG && fabsf(gz)<=15){
                     if(r->settle_ticks<DB_RECOVERY_SETTLE_MS)r->settle_ticks++;

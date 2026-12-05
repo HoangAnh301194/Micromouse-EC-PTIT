@@ -130,6 +130,31 @@ braking, the rate is 2000 mm/s². `resume_ramp=1` marks the slower return
 in `DIAG_REC`. This addresses the speed rebound. Validation must also
 check impacts that occur during Avoidance or Recovery before acceleration.
 
+## Limit departure from the DIAG reference line
+
+All eight 08:45–08:46 runs on 05/12/2026 used 7000 PPS, M2, and
+`offset100=0`. None reported `DONE`. In 08:45:59 R45 reached 1065 ADC
+when the axle was estimated just 1.37 mm left of the reference line.
+The controller applied −315 PPS of steering, away from the right cue
+and farther from the line. In the mirrored 08:45:30 case at 1.150 s,
+the axle was 3.24 mm right of the line and pointed 3.44° right.
+Avoidance was still commanding +331 PPS. These commands explain why
+starting centered alone does not keep the robot on the line once a
+wall or post produces a unilateral cue. The odometry does not measure
+the distance to either wall.
+
+For standalone DIAG M2/M3 with IR enabled, a command farther from the
+reference line fades as the estimated outward position goes from
+3 to 6 mm. The estimate uses the farther of the current axle position
+and its projection 75 mm ahead along its current heading. Commands
+toward the center keep their authority. At the recorded 08:45:30
+sample, the projection is about 7.74 mm and the +331 PPS command
+would be zeroed. `corridor100` records the applied scale in percent.
+The 3 to 6 mm band is a control parameter. Physical clearance and the
+effect of this change require validation on the robot. At 7000 PPS in
+the kinematic simulation, all 15 no-cue cases settled before and
+after the change. Both versions failed all 30 strong-pulse cases.
+
 ## Hardware acceptance sequence (pending physical operator)
 
 1. First test in obstacle-free space, wheels safely clear for sign check
