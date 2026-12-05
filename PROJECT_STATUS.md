@@ -1,8 +1,18 @@
 # PROJECT_STATUS — Micromouse STM32F411CEU6
 
-**Ngày cập nhật:** 03/12/2026 (UTC+7). **Nhánh làm việc:** `giomuadongbac` (nền log gốc `5241d3a` / firmware `c552fcb`). Đây là hồ sơ ngữ cảnh dự án để agent/chat mới tiếp tục mà không cần đọc toàn bộ lịch sử.
+**Ngày cập nhật:** 05/12/2026 (UTC+7). **Nhánh làm việc:** `giomuadongbac` (nền log gốc `5241d3a` / firmware `c552fcb`). Đây là hồ sơ ngữ cảnh dự án để agent/chat mới tiếp tục mà không cần đọc toàn bộ lịch sử.
 
 **Nguyên tắc:** trạng thái *đã bàn giao* chỉ áp dụng trong phạm vi đã kiểm tra; CI PASS không thay thế phép đo trên MCU và encoder có xung không chứng minh đã đo được điện áp/dòng điện. Khi có kết quả mới, cập nhật hồ sơ này và giữ nguyên các log gốc.
+
+## Standalone Run Maze bằng PA0 / encoder / L90 (05/12/2026)
+
+- Boot vẫn nạp map MZP1 và calibration từ Flash, motor khóa. Khi main menu chưa có lựa chọn, nhấn/thả PA0 (debounce 30 ms) vào Run Slow. Xoay một bánh bất kỳ: mỗi ±300 xung chọn mode vòng tròn Run Slow → Run Faster → A* Run → Speedrun; giữ số xung dư, lấy bánh có độ dịch chuyển tuyệt đối lớn hơn. LED báo cụm tương ứng 1/2/3/4 nháy mỗi 1000 ms, mỗi nháy sáng 50 ms, hai lần bắt đầu cách 100 ms.
+- Nhấn/thả PA0 lần hai khóa lựa chọn, đọc calibration hợp lệ. L90 phải có mẫu clear trước, sau đó vượt `open_l90 + 200` trên ít nhất 3 scan mới trong tối thiểu 30 ms. Countdown 2 s; LED tăng nhịp mỗi 500 ms (half-period 250/125/83/50 ms). Rút tay trước khi hết countdown. Các guard MPU/IR, motor lock, tốc độ bánh và PA0 Stop giữ nguyên. Nhấn PA0 khi chờ tay để quay lại chọn mode. Sau DONE/STOP trở về chọn mode, không tự chạy lại.
+- App SPP vẫn dùng N/K để tiếp quản menu, G chạy với countdown cũ 3 s. Không dựa vào suy đoán trạng thái kết nối Bluetooth; PA0 ở menu boot trống ưu tiên luồng local, N/K chuyển lại menu SPP. G/z bị từ chối trong lúc local đang chọn/chờ; P hủy chờ hoặc dừng lượt chạy.
+- Run Slow giữ map cũ, reset visited của lượt chạy. Nếu map đã có cạnh nội bộ được quan sát, bật `slow_recheck`: dừng tại tâm từng ô đi qua, tắt cua nối / lookahead nối ô trong lần tái khám phá. Chỉ 5 scan ổn định ở tâm ô cho phép ghi đè cạnh đã biết (cả Wall→Open và Open→Wall), `Maze_SetEdge` đồng bộ hai cell và xóa solved flag, Flood-Fill tính lại đường. Biên ngoài luôn là tường. Map cập nhật lưu Flash khi COMPLETE; không tự xóa sector, giữ bản đã lưu nếu chưa hoàn thành. Chế độ nhanh vẫn yêu cầu đường đi đã xác minh. Phạm vi tái quan sát theo tuyến và end_mode hiện tại, không phải quét cưỡng bức mọi ô đã biết.
+- Log: `MAZE,LOCAL_SELECT`, `MAZE,LOCAL_WAIT_HAND`, `MAZE,LOCAL_HAND`, `MAZE,COUNTDOWN,trigger=PA0_L90`, `MAZE,RECHECK`, `MAZE,WALL_UPDATE`, `MAZE,FLASH`, `MAZE,RESULT`.
+- Code bắt đầu từ `eca648d`, hoàn thiện `d311de3` / `41faf8e`; native regression `tests/regression/maze_local_native_test.py` và workflow `.github/workflows/maze-local.yml`. [CI 47466510199](https://github.com/HoangAnh301194/Micromouse-EC-PTIT/actions/runs/47466510199): native và build `mode_menu_96m` PASS. [CI 47466625800](https://github.com/HoangAnh301194/Micromouse-EC-PTIT/actions/runs/47466625800): native mở rộng PASS (PA0, wrap/remainder, LED, L90, countdown 2 s, stationarity, cập nhật map hai chiều, serialize, solver). Các bài hồi quy legacy TurnArcApproach, FrontAlign và FPU instruction check có lỗi riêng; không xác nhận toàn bộ CI xanh.
+- Chưa nạp firmware mới lên xe, chưa nghiệm thu phần cứng: kê bánh kiểm tra menu/LED và PA0 Stop; sau đó đặt đúng ô xuất phát, hướng bắc, mặt trước không có tường, dùng map/calibration đã lưu, thử Run Slow tốc độ thấp trước khi chạy nhanh. Kiểm tra thay đổi một cạnh trên sa bàn và reset để xác nhận map Flash mới.
 
 ## Solve Maze — Chẩn đoán quyết định tại tick, ổn định vào cua & làm mượt chuyển chế độ lái (03/12/2026 — `giomuadongbac`)
 
