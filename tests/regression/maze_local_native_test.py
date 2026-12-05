@@ -102,20 +102,33 @@ static void menu_test(void) {
     assert(MazeRun_LocalPoll(&m,1340U) && locked);
     cal_valid=0U;
     click(&m,1400U);
-    assert(local_state==LOCAL_SELECT); /* Missing calibration cannot arm. */
+    assert(local_state==LOCAL_SELECT && !strcmp(MazeRun_StateText(),"NEED_IR_CALIB"));
+    assert(MazeRun_LocalPoll(&m,1600U-10U) && !led); /* Error distinct from mode pulses. */
     cal_valid=1U; open_l90=4000U;
     click(&m,1600U);
-    assert(local_state==LOCAL_SELECT); /* ADC threshold must be attainable. */
+    assert(local_state==LOCAL_SELECT && !strcmp(MazeRun_StateText(),"L90_OPEN_RANGE"));
     open_l90=50U;
-    click(&m,1800U);
+    key=1U;
+    assert(MazeRun_LocalPoll(&m,1800U));
+    assert(MazeRun_LocalPoll(&m,1830U));
     assert(local_state==LOCAL_WAIT_HAND && local_hand_threshold==250U);
+    assert(!strcmp(MazeRun_StateText(),"CONFIRMED: L90") && led && !m.armed);
+    /* Holding cannot undo confirmation; releasing must only rearm the key. */
+    assert(MazeRun_LocalPoll(&m,2300U) && local_state==LOCAL_WAIT_HAND && led);
+    key=0U;
+    assert(MazeRun_LocalPoll(&m,2310U));
+    assert(MazeRun_LocalPoll(&m,2340U) && local_state==LOCAL_WAIT_HAND && m.armed && led);
     count_r+=600;
-    assert(MazeRun_LocalPoll(&m,1920U) && m.selected==4U); /* selection frozen */
-    assert(MazeRun_LocalExit(&m,1930U));
+    assert(MazeRun_LocalPoll(&m,2400U) && m.selected==4U && led); /* selection frozen */
+    click(&m,2500U);
+    assert(local_state==LOCAL_SELECT && m.selected==4U); /* deliberate second press cancels */
+    click(&m,2700U);
+    assert(local_state==LOCAL_WAIT_HAND && led);
+    assert(MazeRun_LocalExit(&m,2900U));
     assert(local_state==LOCAL_OFF && m.selected==MODE_MENU_NO_SELECTION && !led);
-    assert(!MazeRun_LocalExit(&m,1940U));
+    assert(!MazeRun_LocalExit(&m,2910U));
     m.focus=0U; /* SPP already owns the regular menu. */
-    assert(!MazeRun_LocalPoll(&m,1950U));
+    assert(!MazeRun_LocalPoll(&m,2920U));
     puts("PASS PA0 debounce, encoder wrap/remainder, LED pattern, calibration, motor lock, SPP exit");
 }
 
