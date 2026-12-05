@@ -39,8 +39,8 @@ static inline uint16_t DGC_Normalize(const DiagCalProfile *p,unsigned k,uint16_t
 static inline uint8_t DGC_Fit(DiagCalProfile *p,uint16_t mask){
     p->version=DGC_VERSION;p->sweep_mask=mask;
     for(unsigned k=0;k<6;k++){
-        uint32_t f=p->reference[2][k]>p->open[k]?p->reference[2][k]-p->open[k]:0U;
-        uint32_t r=p->reference[7][k]>p->open[k]?p->reference[7][k]-p->open[k]:0U;
+        uint32_t f=p->reference[2][k]>p->open[k]?(uint32_t)p->reference[2][k]-p->open[k]:0U;
+        uint32_t r=p->reference[7][k]>p->open[k]?(uint32_t)p->reference[7][k]-p->open[k]:0U;
         uint32_t lo=f<r?f:r,hi=f>r?f:r;
         if(k<4 && (lo<40U || hi>2U*lo))return 0U;
         if(k>=4 && (lo<24U || hi>2U*lo))return 0U;
