@@ -227,7 +227,41 @@ static void map_test(void) {
     puts("PASS map revision both directions, symmetric edges, flood replan, boundary and persistence payload");
 }
 
+static void information_frontier_test(void) {
+    assert(Maze_Init(&grid,3U,2U,2U,2U,2U,2U));
+    /* All edges are observed except one, including the centre's four
+       edges. Centre remains physically unvisited. */
+    for(uint8_t y=0;y<grid.size;y++)for(uint8_t x=0;x<grid.size;x++){
+        if(y+1U<grid.size && !(x==2U && y==1U))
+            assert(Maze_SetEdge(&grid,x,y,0U,0U));
+        if(x+1U<grid.size)assert(Maze_SetEdge(&grid,x,y,1U,0U));
+    }
+    assert(grid.known[1][1]==15U && !grid.visited[1][1]);
+    grid.visited[1][2]=1U; /* Visiting an incomplete cell is not enough. */
+    for(uint8_t m=0U;m<2U;m++){
+        assert(Maze_FloodFillFrontier(&grid,(MazeFloodMode)m));
+        assert(grid.flood[1][2]==0U && grid.flood[2][2]==0U);
+        assert(grid.flood[1][1]==1U && grid.flood[0][0]==3U);
+        assert(Maze_NextExploreDir(&grid,1U,1U,1U,1U)==1U);
+    }
+    /* A single reciprocal observation resolves both incomplete cells. */
+    assert(Maze_SetEdge(&grid,2U,1U,0U,1U));
+    assert(grid.known[1][2]==15U && grid.known[2][2]==15U);
+    assert(Maze_FloodFillFrontier(&grid,MAZE_FLOOD_OPTIMISTIC));
+    for(uint8_t y=0;y<grid.size;y++)for(uint8_t x=0;x<grid.size;x++)
+        assert(grid.flood[y][x]==MAZE_INF);
+    assert(!grid.visited[1][1] && !grid.visited[2][2]);
+    /* Run Slow end_mode=2 returns once information is complete,
+       rather than making a detour to mark every cell visited. */
+    mode=2U; phase=IDLE; dir=0U; seen_goal=returning=full_map_done=0U; steps=5U;
+    assert(update_and_flood(2U,2U,0U,1U));
+    assert(seen_goal && returning && full_map_done && next_dir==3U);
+    assert(!grid.visited[1][1]);
+    puts("PASS information frontier skips unvisited complete cells, keeps incomplete visited cells, returns on completion");
+}
+
 int main(void) {
+    information_frontier_test();
     menu_test();
     hand_test();
     countdown_test();
