@@ -1,0 +1,20 @@
+name: Diagonal environment calibration
+on:
+  push:
+    branches: [giomuadongbac-diag-calib]
+  workflow_dispatch:
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: gcc -std=c99 -O2 -Wall -Wextra -Werror -Iinclude tests/regression/diag_cal_profile_test.c src/diagonal_bench.c -lm -o /tmp/diag_cal_test && /tmp/diag_cal_test
+  firmware:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install platformio
+      - run: pio run -e mode_menu_96m -e genericSTM32F411CE
