@@ -104,7 +104,9 @@ uint8_t Maze_FloodFillFrontier(MazeGrid *g,MazeFloodMode m) {
     if(!g||!goalok(g->size,g->gx1,g->gy1,g->gx2,g->gy2)||m>MAZE_FLOOD_VERIFIED)return 0;
     for(y=0;y<16;y++)for(x=0;x<16;x++)g->flood[y][x]=MAZE_INF;
     for(y=0;y<g->size;y++)for(x=0;x<g->size;x++) {
-        if(!g->visited[y][x]||g->known[y][x]!=15u) {
+        /* Reciprocal edge observations may complete a cell without entering it.
+         * visited is physical traversal history, not a map-information target. */
+        if((g->known[y][x]&15u)!=15u) {
             uint8_t open_edge=0;
             for(d=0;d<4;d++)if(Maze_CanMove(g,x,y,d,m)) {
                 open_edge=1;
@@ -142,7 +144,7 @@ uint8_t Maze_NextExploreDir(const MazeGrid *g,uint8_t x,uint8_t y,uint8_t dir,ui
     if(!valid(g,x,y)||dir>3||g->flood[y][x]==0)return best;
     /* Never traverse an unobserved edge; optimistic flood only ranks candidates. */for(d=0;d<4;d++)if(Maze_CanMove(g,x,y,d,MAZE_FLOOD_VERIFIED)) {
         uint8_t nx=(uint8_t)(x+dx[d]),ny=(uint8_t)(y+dy[d]),diff=(uint8_t)((d-dir)&3u);
-        uint8_t rank=(uint8_t)((frontier&&(!g->visited[ny][nx]||g->known[ny][nx]!=15u)?0:4)+(diff==0?0:diff==2?2:1));
+        uint8_t rank=(uint8_t)((frontier&&((g->known[ny][nx]&15u)!=15u)?0:4)+(diff==0?0:diff==2?2:1));
         uint16_t f=g->flood[ny][nx];
         if(f!=MAZE_INF&&(f<min||(f==min&&rank<rankbest))) {
             min=f;
