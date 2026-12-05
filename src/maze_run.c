@@ -514,6 +514,7 @@ static uint8_t plan_astar(void){
     return 1U;
 }
 static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t resources,uint32_t now,uint8_t other_busy,const char *trigger,uint8_t seconds){
+    (void)now; /* Read millis again after calibration and route planning. */
     uint8_t sm=selected_mode(m);IR_WallSnapshot s;
     if(!sm || phase!=IDLE || other_busy || !Motor_OutputsLocked() || Board_ButtonPressed() || Board_GetClockFault() || !Control_IsRunning()){reject("NOT_IDLE");return;}
     if(sm==6U){
