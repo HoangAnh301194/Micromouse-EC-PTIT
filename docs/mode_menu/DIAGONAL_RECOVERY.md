@@ -247,7 +247,7 @@ reports `resume_ramp` and `corridor100`. Hardware acceptance is pending;
 2/9 DONE at 7000 PPS in Mode 7 is not a Speedrun qualification.
 
 Speedrun limits the sum of diagonal straight legs in each smooth path to
-four diagonal cell pitches (about 1018 mm). The sum includes both diagonal
+three diagonal cell pitches (about 764 mm). The sum includes both diagonal
 straights when a DD90 joins them. The planner applies the cap before checking
 clearance and can choose a shorter route prefix that ends at a cell center
 with a cardinal heading. [Native planner regression](../../tests/regression/maze_path_native_test.py)

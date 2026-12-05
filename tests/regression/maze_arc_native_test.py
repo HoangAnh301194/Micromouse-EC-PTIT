@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -61,6 +62,7 @@ void BT_Printf(const char *fmt, ...) { (void)fmt; }
 void BT_SendString(const char *s) { (void)s; }
 uint8_t BT_TrySendData(const uint8_t *data, uint16_t len) { (void)data; (void)len; return 1U; }
 const char *ModeMenu_Name(uint8_t index) { (void)index; return "TEST"; }
+void ModeMenu_Init(ModeMenu *menu,uint8_t pressed,uint32_t now) { (void)menu;(void)pressed;(void)now; }
 uint32_t Flash_DataCrc32(const void *data, uint32_t length) { (void)data; (void)length; return 0U; }
 Flash_Status_t Flash_SaveMapData(const void *data, uint16_t length) { (void)data; (void)length; return FLASH_OK; }
 Flash_Status_t Flash_LoadMapData(void *data, uint16_t cap, uint16_t *len) { (void)data; (void)cap; (void)len; return FLASH_ERR_NOT_FOUND; }
@@ -102,6 +104,7 @@ static void setup(uint8_t turn) {
     px = 2U; py = 1U; dir = 0U; steps = 0U;
     mode = 2U;
     seen_goal = returning = 0U;
+    arc_chain_count = 0U;
     arc_started_pending = arc_pose_pending = 0U;
     north_yaw = target_yaw = imu_yaw = 175.0f;
     imu_gz = 0.0f;
@@ -175,6 +178,7 @@ static void complete_turn(uint8_t turn, uint8_t run_mode) {
         }
     }
     assert(phase==STRAIGHT && arc_pose_pending && !locked);
+    assert(arc_chain_count==1U); /* A completed arc counts even with a landmark. */
     assert(straight_offset_counts>500 && straight_offset_counts<ONEBOX_TARGET_L/2L);
     assert(report_arc() && report_arc());
     assert(px==2U && py==2U && dir==turn && steps==before+1U);
@@ -482,7 +486,60 @@ static void verify_defer_speed_and_handoff(void) {
     assert(dir == 0U && phase == COMPLETE);
 }
 
-int main(void) {
+static void verify_motion_limits(void) {
+    for(uint8_t run_mode=3U;run_mode<=4U;run_mode++){
+        setup(1U);
+        set_fast_course(1U);
+        mode=run_mode;
+        assert(Maze_SetEdge(&grid,2U,2U,0U,0U));
+        assert(Maze_SetEdge(&grid,2U,2U,3U,0U)); /* No wall to align against. */
+        arc_chain_count=2U;
+        assert(prepare_straight() && arc_armed);
+
+        /* Two more straight cells before the fourth turn. The cap survives
+         * the intermediate center and selects the stopping speed envelope. */
+        arc_armed=0U;
+        arc_chain_count=3U;
+        assert(Maze_SetEdge(&grid,2U,3U,0U,1U));
+        assert(Maze_SetEdge(&grid,2U,3U,1U,0U));
+        assert(Maze_SetEdge(&grid,2U,3U,3U,0U));
+        assert(Maze_SetGoal(&grid,4U,4U,4U,4U));
+        fast_route[4U]=0U;fast_route[5U]=1U;
+        assert(prepare_straight() && fast_leg_cells==2U && !fast_end_turn && !arc_armed);
+        assert(arc_chain_count==3U);
+        steps=4U;py=2U;
+        arm_arc();
+        assert(!arc_armed && arc_chain_count==3U);
+
+        /* At the stopped center the verified turn uses the pivot fallback. */
+        steps=5U;py=3U;phase=OBSERVE;locked=1U;obs_mask=0U;
+        plan_cell(0U);
+        assert(phase==PIVOT && next_dir==1U && arc_chain_count==0U);
+    }
+
+    setup(1U);
+    ir_cal.wall_off_l0=160U;ir_cal.wall_on_l0=288U;
+    ir_cal.wall_off_r0=181U;ir_cal.wall_on_r0=330U;
+    ir_cal.open_l90=ir_cal.open_r90=0U;
+    fa_ref.wall_on_l90=544U;fa_ref.wall_on_r90=501U;
+    assert(side_wall_on(288U,160U)==263U && side_wall_on(330U,181U)==301U);
+    assert(classify_mid(200U,288U,160U)==0 && classify_mid(201U,288U,160U)==1);
+    assert(classify_mid(228U,330U,181U)==0 && classify_mid(229U,330U,181U)==1);
+    sensors.ema10_adc[IR_WALL_L90]=110U;sensors.ema10_adc[IR_WALL_R90]=105U;
+    assert(sense(&sensors)==4);
+    sensors.ema10_adc[IR_WALL_R90]=99U;
+    assert(sense(&sensors)==-1);
+    sensors.ema10_adc[IR_WALL_L90]=100U;
+    assert(sense(&sensors)==0);
+    puts("PASS hard three-arc cap, centered pivot, and weaker wall detection");
+}
+
+int main(int argc,char **argv) {
+    verify_motion_limits();
+    if(argc==2 && strcmp(argv[1],"--limits-only")==0){
+        complete_turn(1U,3U);
+        return 0;
+    }
     complete_turn(1U,2U);
     complete_turn(3U,2U);
     complete_turn(1U,3U);
@@ -557,7 +614,9 @@ def main():
             str(harness), *(str(ROOT / "src" / f"{name}.c") for name in sources),
             "-Wl,--gc-sections", "-Wl,--wrap=DriveWheel_StepSigned", "-Wl,--wrap=DriveWheel_StepForwardReserve", "-lm", "-o", str(binary),
         ], check=True)
-        subprocess.run([str(binary)], check=True)
+        subprocess.run([str(binary), *sys.argv[1:]], check=True)
+    if "--limits-only" in sys.argv[1:]:
+        return
     print("PASS all eight presets in automatic routes, both directions, map clearance and pivot fallback")
 
 

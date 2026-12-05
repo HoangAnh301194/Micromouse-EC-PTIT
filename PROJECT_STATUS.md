@@ -4,6 +4,12 @@
 
 **Nguyên tắc:** trạng thái *đã bàn giao* chỉ áp dụng trong phạm vi đã kiểm tra; CI PASS không thay thế phép đo trên MCU và encoder có xung không chứng minh đã đo được điện áp/dòng điện. Khi có kết quả mới, cập nhật hồ sơ này và giữ nguyên các log gốc.
 
+## Run Maze — giới hạn 3 cung và 3 ô chéo (05/12/2026)
+
+- Run Maze đếm mọi cung cua 90° đã hoàn thành, kể cả cung có mốc IR. Sau ba cung, luồng cardinal hãm về tâm ô trước khi rẽ tiếp và dùng Align/Pivot nếu phù hợp. Đoạn thẳng chạy liền qua nhiều ô vẫn giữ bộ đếm.
+- Ngưỡng nhận lại vách bên giảm 20% phần chênh giữa ngưỡng ON và OFF. Quan sát vách trước khi cập nhật map dùng sàn `OPEN + 100 ADC` thay cho `OPEN + 120 ADC`. Trường hợp hai mắt trước bất đồng vẫn chờ quan sát lại.
+- Speedrun giới hạn tổng quãng thẳng chéo còn 3 ô (~764 mm). Hồi quy tuyến bậc thang 16 cạnh ra ở cạnh thứ 8, sau đó đoạn còn lại tới đích. Mỗi đoạn chéo trong phép thử dài 749 mm. [Bài test planner](tests/regression/maze_path_native_test.py) · [Bài test giới hạn cung](tests/regression/maze_arc_native_test.py)
+
 ## Speedrun — giới hạn 4 ô chéo (05/12/2026)
 
 - Mode 5 giới hạn tổng quãng thẳng chéo trong một quỹ đạo nối cung ở `4 × 180 × √2 ≈ 1.018 mm`, kể cả hai đoạn nối qua `DD90`. Planner chọn điểm thoát hợp lệ về tâm ô theo hướng lưới. Các đoạn và cung vẫn qua kiểm tra khoảng hở.

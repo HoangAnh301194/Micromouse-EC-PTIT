@@ -28,6 +28,8 @@ Log `MAZE,SEG,kind=ARC` ghi điểm kích hoạt `start10` và loại mốc `edg
 
 ## Mode 3 · Run Faster với cua mềm
 
+Run Maze giới hạn ba cung cardinal trước khi dừng tại tâm ô. Sau ba cung, xe chọn luồng căn tường khi xác nhận có tường phía trước, rồi Pivot theo tuyến. Đoạn thẳng lăn liên tục qua ô vẫn tính trong cùng chuỗi cung. Log `CHAIN_ALIGN` ghi quyết định bỏ cung tiếp theo.
+
 Chọn **3. Run Faster** trong Maze viewer, chỉnh **Fast PPS** (2000–8000, mặc định 7000), nhấn **Apply** nếu đổi cấu hình, rồi đặt xe tại tâm ô (0,0) hướng Bắc và nhấn **Start / Confirm**. Firmware lập đường Dijkstra qua các cạnh mở đã xác minh. Nếu chưa có đường tới đích, firmware báo `NO_VERIFIED_ROUTE` và giữ motor khóa. Run Faster dừng ở đích. Tùy chọn quay về áp dụng cho Run Slow. Run Faster đọc map đã dò và giữ nguyên dữ liệu map trong Flash.
 
 Xe chạy liền qua các ô thẳng và giảm tốc trước ô cuối hành lang. Với ô rẽ đã biết đủ bốn cạnh và Fast PPS từ 3080 trở lên, firmware dùng `SS90F` ở 230 mm/s khi xác nhận được mốc L0/R0 và tốc độ vào cung. Nếu thiếu điều kiện trước khi vào cung, xe dừng ở tâm ô và pivot theo đường đã lập. Hai cua liền nhau có thể cần pivot ở cua thứ hai khi xe đã đi qua vị trí bắt mốc sau khi ra cung trước. Nếu phát hiện lỗi trong cung, firmware khóa motor.

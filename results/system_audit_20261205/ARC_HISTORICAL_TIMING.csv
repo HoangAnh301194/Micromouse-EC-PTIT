@@ -1,0 +1,12 @@
+﻿source,level,ticks,maze_tick_sum_us,maze_tick_max_us,interval_gt1500,interval_outside_50us,tx_peak,tx_drop,rx_ore,rx_overflow,tx_bytes
+logs/spp_runs/maze_runs/20261205_031138_833000_COM5.performance.csv,3,16424,2822077,346,0,0,1650,0,0,0,126188
+logs/spp_runs/maze_runs/20261205_031210_026000_COM5.performance.csv,3,15607,2719964,347,0,0,1668,0,0,0,120809
+logs/spp_runs/maze_runs/20261205_031246_760000_COM5.performance.csv,3,15147,2647064,355,0,0,1630,0,0,0,118875
+logs/spp_runs/maze_runs/20261205_033431_716000_COM5.performance.csv,0,17576,2487866,308,0,0,2189,0,0,0,126208
+logs/spp_runs/maze_runs/20261205_033459_098000_COM5.performance.csv,0,10246,1697488,309,0,0,768,0,0,0,73646
+logs/spp_runs/maze_runs/20261205_033522_664000_COM5.performance.csv,0,9885,1654054,306,0,0,781,0,0,0,70976
+logs/spp_runs/maze_runs/20261205_033549_612000_COM5.performance.csv,1,13703,2130688,307,0,0,1640,0,0,0,104862
+logs/spp_runs/maze_runs/20261205_033712_849000_COM5.performance.csv,2,13899,2439450,344,0,0,1544,0,0,0,106450
+logs/spp_runs/maze_runs/20261205_033748_708000_COM5.performance.csv,3,13919,2451935,356,0,0,1629,0,0,0,107540
+logs/spp_runs/maze_runs/20261205_042443_459000_COM5.performance.csv,3,16925,3097000,359,0,0,1601,0,0,0,129499
+logs/spp_runs/maze_runs/20261205_042619_134000_COM5.performance.csv,3,12203,2228306,347,0,0,1633,0,0,0,95833

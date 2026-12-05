@@ -46,7 +46,7 @@ static float check_path(const MazePath *path, uint8_t x, uint8_t y, const uint8_
             diagonal_mm += leg->length_mm;
         }
     }
-    assert(diagonal_mm > 0.0f && diagonal_mm <= 4.0f * ONEBOX_CELL_MM * sqrtf(2.0f));
+    assert(diagonal_mm > 0.0f && diagonal_mm <= 3.0f * ONEBOX_CELL_MM * sqrtf(2.0f));
     return diagonal_mm;
 }
 
@@ -69,7 +69,7 @@ int main(void)
         }
         assert(MazePath_Plan(&grid, x, y, route[0], route, sizeof route, speed, &plan));
         const float diagonal_mm = check_path(&plan, x, y, route);
-        assert(plan.cells >= 10U && plan.cells < sizeof route);
+        assert(plan.cells == 8U);
         printf("%s: %.2f mm, %u of %u edges\n", mirror ? "west" : "east",
                diagonal_mm, (unsigned)plan.cells, (unsigned)sizeof route);
 
@@ -81,13 +81,13 @@ int main(void)
         assert(used + plan.cells == sizeof route && plan.x == end_x && plan.y == end_y);
     }
 
-    /* The ten-edge 6x6 staircase fits just below the cap. */
+    /* The open 6x6 grid can keep the same goal using longer cardinal legs. */
     open_grid(&grid, 6U);
     for (uint8_t i = 0U; i < 10U; ++i) route[i] = i & 1U;
     assert(MazePath_Plan(&grid, 0U, 0U, route[0], route, 10U, speed, &plan));
     assert(plan.cells == 10U);
     const float diagonal_mm = check_path(&plan, 0U, 0U, route);
-    assert(diagonal_mm > 1000.0f);
+    assert(diagonal_mm > 700.0f);
     printf("6x6: %.2f mm, all 10 edges\n", diagonal_mm);
     return 0;
 }

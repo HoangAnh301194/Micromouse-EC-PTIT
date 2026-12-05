@@ -65,6 +65,7 @@
 #define MAZE_ARC_EXIT_MM 7.0f
 #define MAZE_ARC_ANGLE_KP 13.5f
 #define MAZE_ARC_GYRO_RATE_KP 0.55f
+#define MAX_CHAIN_ARCS 3U
 #define IR_WALL_CENTER_DIST_MM 42.0f
 #define PATH_ACCEL_MM_S2 2000.0f
 #define PATH_START_ACCEL_MM_S2 1800.0f
@@ -164,7 +165,8 @@ static TurnArc_Config arc_cfg;
 static TurnArc_State arc;
 static TAA_State arc_approach;
 static volatile uint8_t arc_armed, arc_started_pending, arc_pose_pending;
-static uint8_t arc_dir, arc_front_near, arc_blind_chain;
+static uint8_t arc_dir, arc_front_near;
+static volatile uint8_t arc_chain_count;
 static uint32_t arc_scan;
 static int32_t arc_origin_counts;
 static float arc_start_mm, arc_last_mm, arc_forward_mm, arc_outgoing_mm, arc_entry_lat_mm;
@@ -598,7 +600,7 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
     uint32_t p=irq_lock();
     run_mpu=mpu; mode=sm; returning=seen_goal=finish_after_turn=0U;px=py=dir=0U;steps=0U;
     endpoint_align_req=full_map_done=0U;side_align_dir=side_align_final=0xFFU;
-    arc_armed=arc_started_pending=arc_pose_pending=0U;arc_entry_lat_mm=0.0f;arc_blind_chain=0U;
+    arc_armed=arc_started_pending=arc_pose_pending=0U;arc_entry_lat_mm=0.0f;arc_chain_count=0U;
     if(sm==2U)memset(grid.visited,0,sizeof grid.visited);
     fast_terminal_pps=fminf(MAZE_ARC_SPEED_MM_S,(float)fast_pps/TURN_ARC_COUNTS_PER_MM)*TURN_ARC_COUNTS_PER_MM;
     uint8_t sm_fast=(sm==3U || sm==4U || sm==5U);
@@ -798,8 +800,7 @@ static void step_arc(int32_t l,int32_t r){
         }
         reset_leg(l,r,(int32_t)lroundf(eff_out_mm/MOTION_MM_PER_COUNT));
         arc_entry_lat_mm=0.0f;
-        if(arc_approach.event==LC_EDGE_NONE){if(arc_blind_chain<255U)arc_blind_chain++;}
-        else arc_blind_chain=0U;
+        if(arc_chain_count<MAX_CHAIN_ARCS)arc_chain_count++;
         target_yaw=grid_yaw(arc_dir);
         phase_ms=millis();
         arc_pose_pending=1U;
@@ -1042,6 +1043,11 @@ static void step_smooth_path(void){
     Motor_SetPairPermille(pl,pr);
 }
 
+/* Lower wall acquisition by one fifth of the calibrated hysteresis band. */
+static uint16_t side_wall_on(uint16_t on,uint16_t off){
+    return (uint16_t)(on-(on-off)/5U);
+}
+
 static uint8_t front_wall_visible(uint16_t fl,uint16_t fr){
     uint16_t f_lost_l=(ir_cal.open_l90<fa_ref.l90)?(uint16_t)(ir_cal.open_l90+(fa_ref.l90-ir_cal.open_l90)/6U):(uint16_t)(fa_ref.wall_off_l90/2U);
     uint16_t f_lost_r=(ir_cal.open_r90<fa_ref.r90)?(uint16_t)(ir_cal.open_r90+(fa_ref.r90-ir_cal.open_r90)/6U):(uint16_t)(fa_ref.wall_off_r90/2U);
@@ -1132,8 +1138,8 @@ void MazeRun_Tick(void){
         fail("FRONT_TOO_CLOSE");return;
     }
     if(arc_armed && try_start_arc(avg,e,fl,fr)){step_arc(l,r);return;}
-    side_l=DriveWall_PresenceStep(side_l,ir.ema10_adc[IR_WALL_L0],ir_cal.wall_on_l0,ir_cal.wall_off_l0,&deb_l,5U);
-    side_r=DriveWall_PresenceStep(side_r,ir.ema10_adc[IR_WALL_R0],ir_cal.wall_on_r0,ir_cal.wall_off_r0,&deb_r,5U);
+    side_l=DriveWall_PresenceStep(side_l,ir.ema10_adc[IR_WALL_L0],side_wall_on(ir_cal.wall_on_l0,ir_cal.wall_off_l0),ir_cal.wall_off_l0,&deb_l,5U);
+    side_r=DriveWall_PresenceStep(side_r,ir.ema10_adc[IR_WALL_R0],side_wall_on(ir_cal.wall_on_r0,ir_cal.wall_off_r0),ir_cal.wall_off_r0,&deb_r,5U);
     uint8_t mask=(uint8_t)(side_l|(side_r<<1));
     if(arc_armed && mask && fabsf(e)<6.0f && arc_approach.open_samples==0U &&
        (avg-arc_origin_counts)<(int32_t)lroundf(86.0f/MOTION_MM_PER_COUNT)){
@@ -1279,7 +1285,7 @@ void MazeRun_Tick(void){
     Motor_SetPairPermille(pl,pr);
 }
 static int classify_mid(uint16_t v,uint16_t on,uint16_t off){
-    uint16_t mid=(uint16_t)((uint32_t)off+((uint32_t)(on-off)*2U)/5U);
+    uint16_t mid=(uint16_t)(off+((uint32_t)(side_wall_on(on,off)-off)*2U)/5U);
     return v>=mid?1:0;
 }
 static int sense(const IR_WallSnapshot *s){
@@ -1291,8 +1297,8 @@ static int sense(const IR_WallSnapshot *s){
     uint16_t f_off_r=(ir_cal.open_r90<f_on_r)?ir_cal.open_r90:((fa_ref.wall_off_r90<f_on_r)?fa_ref.wall_off_r90:0U);
     uint16_t f_mid_l=(uint16_t)(f_off_l+((uint32_t)(f_on_l-f_off_l))/5U);
     uint16_t f_mid_r=(uint16_t)(f_off_r+((uint32_t)(f_on_r-f_off_r))/5U);
-    if(f_mid_l<(uint16_t)(f_off_l+120U))f_mid_l=(uint16_t)(f_off_l+120U);
-    if(f_mid_r<(uint16_t)(f_off_r+120U))f_mid_r=(uint16_t)(f_off_r+120U);
+    if(f_mid_l<(uint16_t)(f_off_l+100U))f_mid_l=(uint16_t)(f_off_l+100U);
+    if(f_mid_r<(uint16_t)(f_off_r+100U))f_mid_r=(uint16_t)(f_off_r+100U);
     int f1=s->ema10_adc[IR_WALL_L90]>=f_mid_l?1:0;
     int f2=s->ema10_adc[IR_WALL_R90]>=f_mid_r?1:0;
     if(f1!=f2)return -1;
@@ -1359,13 +1365,12 @@ static void arm_arc(void){
     }else heading=Maze_NextExploreDir(&grid,cx,cy,dir,returning);
     if(heading>3U){reason="NO_NEXT_DIR";goto done_arm;}
     if(mode==5U && smooth_entry_step[steps+1U]){
-        arc_blind_chain=0U;fast_end_turn=0U;reason="SMOOTH_ENTRY";goto done_arm;
+        fast_end_turn=0U;reason="SMOOTH_ENTRY";goto done_arm;
     }
     uint8_t diff=(uint8_t)((heading+4U-dir)&3U);
-    if(diff!=1U && diff!=3U){arc_blind_chain=0U;reason="NO_TURN";goto done_arm;}
-    if(arc_blind_chain>=5U &&
-       (grid.walls[cy][cx]&((1U<<dir)|(1U<<((dir+3U)&3U))|(1U<<((dir+1U)&3U))))!=0U){
-        arc_blind_chain=0U;reason="CHAIN_ALIGN";goto done_arm;
+    if(diff!=1U && diff!=3U){reason="NO_TURN";goto done_arm;}
+    if(arc_chain_count>=MAX_CHAIN_ARCS){
+        reason="CHAIN_ALIGN";goto done_arm;
     }
     TurnArc_Config cfg;
     TurnArc_GetPreset(is_fast_mode()?FAST_TURN_PRESET:TURN_ARC_SS90E,diff==3U?1:-1,&cfg);
@@ -1437,7 +1442,8 @@ static uint8_t prepare_straight(void){
         uint8_t next_h=(steps+cells<leg_limit)?fast_route[steps+cells]:dir;
         uint8_t diff=(uint8_t)((next_h+4U-dir)&3U);
         float fast_mm_s=(float)fast_pps/TURN_ARC_COUNTS_PER_MM;
-        uint8_t will_turn=(uint8_t)(steps+cells+1U<=MAX_STEPS && steps+cells<leg_limit &&
+        uint8_t will_turn=(uint8_t)(arc_chain_count<MAX_CHAIN_ARCS &&
+                                    steps+cells+1U<=MAX_STEPS && steps+cells<leg_limit &&
                                     (diff==1U || diff==3U) && grid.known[y][x]==15U &&
                                     !(!seen_goal && Maze_InGoal(&grid,x,y)) &&
                                     !(returning && x==0U && y==0U) &&
@@ -1494,7 +1500,7 @@ static uint8_t pick_side_align_wall(void){
     return 0xFFU;
 }
 static void dispatch_cell_action(uint8_t from_phase,uint8_t mask,uint32_t now){
-    arc_blind_chain=0U;
+    arc_chain_count=0U;
     if(endpoint_align_req || (mode==2U && next_dir==((dir+2U)&3U))){
         endpoint_align_req=0U;
         if((mask&4U) || next_dir!=dir){
@@ -1846,7 +1852,9 @@ static void telemetry(uint32_t now){
     char line[320];
     int n=snprintf(line,sizeof line,"MAZE_CSV,ms=%lu,mode=%u,st=%u,x=%u,y=%u,dir=%u,l0=%u,r0=%u,l90=%u,r90=%u,wl=%u,wr=%u,wf=%u,dl=%ld,dr=%ld,sp_l=%ld,sp_r=%ld,pwm_l=%d,pwm_r=%d,yaw_cd=%ld,gz_cd=%ld,target=%ld,l45=%u,r45=%u\r\n",
         (unsigned long)(now-started),mode,st,px,py,dir,v.ema10_adc[IR_WALL_L0],v.ema10_adc[IR_WALL_R0],v.ema10_adc[IR_WALL_L90],v.ema10_adc[IR_WALL_R90],
-        v.ema10_adc[IR_WALL_L0]>=ir_cal.wall_on_l0,v.ema10_adc[IR_WALL_R0]>=ir_cal.wall_on_r0,v.ema10_adc[IR_WALL_L90]>=fa_ref.wall_on_l90 && v.ema10_adc[IR_WALL_R90]>=fa_ref.wall_on_r90,
+        v.ema10_adc[IR_WALL_L0]>=side_wall_on(ir_cal.wall_on_l0,ir_cal.wall_off_l0),
+        v.ema10_adc[IR_WALL_R0]>=side_wall_on(ir_cal.wall_on_r0,ir_cal.wall_off_r0),
+        v.ema10_adc[IR_WALL_L90]>=fa_ref.wall_on_l90 && v.ema10_adc[IR_WALL_R90]>=fa_ref.wall_on_r90,
         (long)l,(long)r,(long)Encoder_GetLeftSpeedPPS(),(long)Encoder_GetRightSpeedPPS(),pl,pr,(long)lroundf(a*100.0f),(long)lroundf(g*100.0f),(long)t,
         v.ema10_adc[IR_WALL_L45],v.ema10_adc[IR_WALL_R45]);
     if(n<=0 || n>=(int)sizeof line || !BT_TrySendData((const uint8_t*)line,(uint16_t)n))log_drops++;

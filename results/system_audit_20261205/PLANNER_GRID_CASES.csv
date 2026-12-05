@@ -1,0 +1,7 @@
+﻿size,map_fixture,known_four_edges,mode2_frontier_exists,mode2_frontier_distance_origin,persist_length,mode2_return_from_goal_cells,mode3_out,mode3_cost_native_units,mode3_return,mode4_out,mode4_cost_native_units,mode4_return,mode5_out,mode5_cost_native_units,mode5_return,mode5_smooth_motions
+5,complete_open,25,1,65535,66,8,NNNNEEEE,5560,SSSSWWWW,NNNNEEEE,1020,SSSSWWWW,NNNNEEEE,,SSSSWWWW,
+5,partial_verified_staircase_only,0,1,0,66,8,NENENENE,12166,WSWSWSWS,NENENENE,2340,WSWSWSWS,NENENENE,,WSWSWSWS,STRAIGHT>SD45>DIAG>DS45>STRAIGHT
+5,partial_gap,0,1,0,66,0,,,,,,,,,,
+6,complete_open,36,1,65535,88,10,NNNNNEEEEE,6202,SSSSSWWWWW,NNNNNEEEEE,1220,SSSSSWWWWW,NNNNNEEEEE,,SSSSSWWWWW,
+6,partial_verified_staircase_only,0,1,0,88,10,NENENENENE,15020,WSWSWSWSWS,NENENENENE,2980,WSWSWSWSWS,NENENENENE,,WSWSWSWSWS,STRAIGHT>SD45>DIAG>DS45>STRAIGHT
+6,partial_gap,0,1,0,88,0,,,,,,,,,,
