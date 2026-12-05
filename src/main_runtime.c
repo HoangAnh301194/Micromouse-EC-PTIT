@@ -866,6 +866,8 @@ int Main_Runtime(void)
              * Motors remain locked regardless of Bluetooth traffic. */
             char command = BT_ReceiveChar();
             ModeMenuEvent remote = MODE_MENU_EVENT_NONE;
+            if ((command=='N' || command=='K') && MazeRun_LocalExit(&mode_menu,now))
+                ModeMenu_ApplyResources(&mode_menu,&mpu,mpu_status,&test_resource_mask);
             if (mode_menu.page==MODE_MENU_PAGE_CAL && (command=='G'||command=='P'||command=='R'||command=='C'||command=='O')) {
                 if(command=='P')CalHub_Abort(&ir_calibration);
                 else if(command=='O')(void)IRC_ConfirmOpen(&ir_calibration, now);
@@ -1101,6 +1103,8 @@ int Main_Runtime(void)
         }
 #if defined(MODE_MENU_ONLY)
         {
+            uint8_t local_maze=MazeRun_LocalPoll(&mode_menu,now);
+            if(local_maze)ModeMenu_ApplyResources(&mode_menu,&mpu,mpu_status,&test_resource_mask);
             uint8_t menu_key = Board_ButtonPressed();
             if (MazeRun_SuppressKey() || EncoderOneBox_SuppressMenuButton() || DW_SuppressKey() || FA_SuppressKey() || TA_SuppressKey() || DIAG_SuppressKey()) menu_key = 0U;
             uint8_t was_calibration = mode_menu.page == MODE_MENU_PAGE_CAL;
@@ -1108,7 +1112,7 @@ int Main_Runtime(void)
             uint8_t cal_old_focus=mode_menu.encoder_focus,cal_old_active=mode_menu.active_encoder_option;
             uint8_t was_maze=MazeRun_Selected(&mode_menu);
             uint8_t maze_selected_before=mode_menu.selected;
-            ModeMenuEvent event = ModeMenu_Poll(&mode_menu, menu_key, now);
+            ModeMenuEvent event = local_maze?MODE_MENU_EVENT_NONE:ModeMenu_Poll(&mode_menu, menu_key, now);
             if (was_maze && event==MODE_MENU_EVENT_FOCUS) {
                 mode_menu.focus=mode_menu.selected=maze_selected_before;
                 MazeRun_StartKey(&mode_menu,mpu_status==MPU6050_OK?&mpu:0,test_resource_mask,now,(DW_Busy() || FA_Busy() || TA_Busy() || DIAG_Busy() || EncoderOneBox_IsRunning() || IRC_IsMotionActive(&ir_calibration)));
