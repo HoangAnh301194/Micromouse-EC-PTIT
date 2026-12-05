@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include "flash_legacy_types.h"
 #include "longitudinal_cal_core.h"
+#include "diag_cal_profile.h"
 
 /* F411CEUx 512 KiB flash; Sectors 0..5 = app (linker 256 KiB),
  * 6 = calibration data, 7 = maze data. The first 1024 bytes of
@@ -63,6 +64,8 @@ Flash_Status_t Flash_IRSequence(uint32_t *sequence);
 /* LC record tied to the IR calibration revision, never silently reused after recalibration. */
 Flash_Status_t Flash_SaveLCConfig(const LC_Config *cfg);
 Flash_Status_t Flash_LoadLCConfig(LC_Config *cfg);
+Flash_Status_t Flash_SaveDiagProfile(const DiagCalProfile *profile);
+Flash_Status_t Flash_LoadDiagProfile(DiagCalProfile *profile);
 typedef struct {
     uint16_t l90, r90;
     uint16_t wall_on_l90, wall_off_l90;
