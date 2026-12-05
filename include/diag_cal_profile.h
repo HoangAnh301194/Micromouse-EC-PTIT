@@ -33,7 +33,8 @@ static inline uint16_t DGC_Normalize(const DiagCalProfile *p,unsigned k,uint16_t
     return (uint16_t)(a>4095U?4095U:a);
 }
 /* Centered sweep quantiles F/R must agree within factor two for side/diag.
- * Use 10% headroom above the larger centered P98; front minimum span 12 ADC.
+ * Use 10% headroom above the larger centered P98 for side/diag;
+ * front triggers at half the smaller F/R peak above open, minimum 12 ADC.
  * Experimental starting point, must be verified at low speed. */
 static inline uint8_t DGC_Fit(DiagCalProfile *p,uint16_t mask){
     p->version=DGC_VERSION;p->sweep_mask=mask;
@@ -42,8 +43,9 @@ static inline uint8_t DGC_Fit(DiagCalProfile *p,uint16_t mask){
         uint32_t r=p->reference[7][k]>p->open[k]?p->reference[7][k]-p->open[k]:0U;
         uint32_t lo=f<r?f:r,hi=f>r?f:r;
         if(k<4 && (lo<40U || hi>2U*lo))return 0U;
-        if(k>=4 && hi>2U*(lo+12U))return 0U;
-        uint32_t span=(hi*110U+99U)/100U;
+        if(k>=4 && (lo<24U || hi>2U*lo))return 0U;
+        /* Front cues must trigger early, below the measured post peak. */
+        uint32_t span=k<4?(hi*110U+99U)/100U:(lo+1U)/2U;
         if(span<12U)span=12U;
         if(span>4095U)return 0U;
         p->span[k]=(uint16_t)span;
