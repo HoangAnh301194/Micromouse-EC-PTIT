@@ -4,6 +4,11 @@
 
 **Nguyên tắc:** trạng thái *đã bàn giao* chỉ áp dụng trong phạm vi đã kiểm tra; CI PASS không thay thế phép đo trên MCU và encoder có xung không chứng minh đã đo được điện áp/dòng điện. Khi có kết quả mới, cập nhật hồ sơ này và giữ nguyên các log gốc.
 
+## Run Maze — dùng chung DIAG Schema 5 (05/12/2026)
+
+- Firmware `mode_menu_96m`: dùng chung controller M2 cho mọi diagonal straight trong `step_smooth_path` (planner hiện chỉ kích hoạt ở Mode 5), ngưỡng 60/48 ADC, Recovery 100%, Avoidance 65%, ramp và corridor guard như Mode 7. B0–B3/shadow giữ logic Maze riêng. Không ép giới hạn benchmark 4000 PPS lên production.
+- Không đổi TurnArc, planner, map clearance, Flash hoặc guard dừng. Bổ sung log resume/corridor. Chưa nghiệm thu hardware; 2/9 DONE ở 7000 PPS trong Mode 7.
+
 ## Mode 7 DIAG — tích hợp Schema 5 vào firmware mặc định (05/12/2026)
 
 - `mode_menu_96m` bật `DIAG_TEST_RECOVERY=1` riêng cho Mode 7 DIAG; không bật `DIAG_BENCH_METHOD` hoặc sửa `src/maze_run.c`. Các profile benchmark vẫn giữ nguyên chức năng.

@@ -5,7 +5,9 @@
 Keep SD45 and DS45 presets and Mode 5 planning. The existing System Test >
 Motion Turn > DIAG option (9) uses the same Schema 5 test controller in
 `mode_menu_96m`, shadow, and B0-B3 builds. `DIAG_TEST_RECOVERY` enables
-only standalone Mode 7; `DIAG_BENCH_METHOD` remains opt-in for Maze Mode 5.
+standalone Mode 7 and the production Run Maze diagonal-straight controller.
+B0-B3 remain independent opt-in Maze benchmark methods; shadow remains
+non-controlling for Maze.
 Default uses the same Cortex-M4F softfp build flags as the benchmark.
 B2/B3 maze mode uses M2 experimentally; no hardware approval yet.
 
@@ -64,8 +66,9 @@ error. This tapers the turn as the axle approaches the reference line
 and counters heading drift when it crosses. Return to Tracking requires
 100 ms with lateral and projected errors each within 3 mm, heading
 error within 1°, and gyro within 15°/s. Recovery begins after IR release
-and caps heading correction at 5°. Mode 5 uses a 65% speed scale during
-Recovery. The current Mode 7 speed scheduling is described below.
+and caps heading correction at 5°. Production Mode 5 uses the same
+100% Recovery scale and 65% Avoidance scale as Mode 7; B0-B3 keep their
+original benchmark scheduling.
 DIAG sidecars now include `rec_corr100`, the signed correction to the
 heading reference in hundredths of a degree.
 
@@ -230,3 +233,15 @@ motor lag 20,40,80 ms is a sensitivity sweep, not an identified motor model.
   (distance assertion) and maze_arc_native_test.py (unused now parameter).
   These are outside the focused diagonal suite; not claimed resolved.
 - No changes to arc-debug, ARC presets, wheel gains or B3 calibration gate.
+
+## Production Run Maze integration
+
+The default profile uses M2 via `DB_DiagTestStep` on every odd-heading
+straight leg in `step_smooth_path`. Current planner enters smooth paths
+only in Mode 5. Mode 7 and production Maze share the 1 ms resume ramp,
+60/48 ADC front threshold, Recovery speed scale, projected cross-track
+correction, hold direction and corridor taper. TurnArc presets, map clearance,
+front stop, route planner, Flash formats and per-leg speed profile are retained.
+B0-B3 keep their original opt-in restrictions. `MAZE,DB_SAMPLE` additionally
+reports `resume_ramp` and `corridor100`. Hardware acceptance is pending;
+2/9 DONE at 7000 PPS in Mode 7 is not a Speedrun qualification.

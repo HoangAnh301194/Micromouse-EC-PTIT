@@ -1,5 +1,5 @@
 #if defined(MODE_MENU_ONLY)
-/* Standalone Mode 7 is independent of experimental Maze Mode 5 steering. */
+/* Standalone Mode 7 uses the shared Schema 5 diagonal controller. */
 #if defined(DIAG_BENCH_METHOD) && !defined(DIAG_TEST_RECOVERY)
 #define DIAG_TEST_RECOVERY 1
 #endif
@@ -97,8 +97,6 @@ static uint16_t test_adc[6];
 #define DT_RAD 0.01745329252f
 #define DT_APPROACH_MM 90.0f
 #define DT_EXIT_MM 90.0f
-#define DT_SPEED_STEP_MM_S 2.0f
-#define DT_RESUME_STEP_MM_S 0.5f
 #endif
 
 static uint32_t lock(void) { uint32_t x = __get_PRIMASK(); __disable_irq(); return x; }
@@ -108,18 +106,6 @@ static float clamp_f(float v, float lo, float hi)
 {
     return (v < lo) ? lo : ((v > hi) ? hi : v);
 }
-
-#ifdef DIAG_TEST_RECOVERY
-static float diag_ramp_speed(float base, float target, float speed_scale, uint8_t *resume_ramp)
-{
-    if (speed_scale < 1.0f) *resume_ramp = 1U;
-    uint8_t resuming = *resume_ramp && speed_scale >= 1.0f;
-    float rise = resuming ? DT_RESUME_STEP_MM_S : DT_SPEED_STEP_MM_S;
-    float next = base + clamp_f(target - base, -DT_SPEED_STEP_MM_S, rise);
-    if (resuming && next >= target) *resume_ramp = 0U;
-    return next;
-}
-#endif
 
 static uint8_t cfg_valid(const Diag_Config *c)
 {
@@ -384,7 +370,7 @@ static void diag_shared_tick(float yaw_deg,float gz_dps){
         float target=fmaxf(38,fminf((float)cfg.speed_pps/TURN_ARC_COUNTS_PER_MM,
             sqrtf(end*end+4000*fmaxf(0,test_rem-(end?20:0)))));
         target*=test_ro.speed_scale;
-        test_base=diag_ramp_speed(test_base,target,test_ro.speed_scale,&test_resume_ramp);
+        test_base=DB_DiagRampSpeed(test_base,target,test_ro.speed_scale,&test_resume_ramp);
         float base=test_base*TURN_ARC_COUNTS_PER_MM;
         float cap=fminf(cfg.cap_pps,0.4f*base);
         float corr=test_stage==2?test_ro.correction_deg:clamp_f(test_cross*0.4f,-5,5);

@@ -121,6 +121,15 @@ float DB_CombineSteer(const DB_Output *o,float heading_pps,float cap_pps){
     return clip(steer,-cap_pps,cap_pps);
 }
 
+float DB_DiagRampSpeed(float base,float target,float speed_scale,uint8_t *resume_ramp)
+{
+    if(speed_scale<1.0f)*resume_ramp=1U;
+    uint8_t resuming=*resume_ramp && speed_scale>=1.0f;
+    float next=base+clip(target-base,-2.0f,resuming?0.5f:2.0f);
+    if(resuming && next>=target)*resume_ramp=0U;
+    return next;
+}
+
 float DB_CorridorSteerScale(float cross, float yaw_error, float steer_pps)
 {
     if (steer_pps == 0.0f) return 1.0f;

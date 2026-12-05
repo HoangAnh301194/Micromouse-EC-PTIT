@@ -59,6 +59,11 @@ static void diag_test_front_and_speed(void)
 }
 
 int main(void){
+    uint8_t ramp=0;
+    assert(DB_DiagRampSpeed(0,100,1,&ramp)==2 && ramp==0);
+    assert(DB_DiagRampSpeed(100,50,.65f,&ramp)==98 && ramp==1);
+    assert(DB_DiagRampSpeed(50,100,1,&ramp)==50.5f && ramp==1);
+    assert(DB_DiagRampSpeed(99.75f,100,1,&ramp)==100 && ramp==0);
     diag_test_front_and_speed();
     DB_State s;DB_Output o;
     uint16_t a[6]={1500,0,0,0,0,0};

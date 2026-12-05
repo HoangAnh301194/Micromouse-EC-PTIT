@@ -94,7 +94,10 @@ def test_cleanup():
     for i in range(4):
         assert effective_flags(active, f"mode_menu_96m_diag_b{i}") == unified + (f"-DDIAG_BENCH_METHOD={i}",)
     assert not any(f.startswith("-DDIAG_BENCH_METHOD") for f in unified)
-    assert "DIAG_TEST_RECOVERY" not in (ROOT/"src/maze_run.c").read_text(encoding="utf-8")
+    maze = (ROOT/"src/maze_run.c").read_text(encoding="utf-8")
+    assert "MAZE_DIAG_SHARED" in maze and "DB_DiagTestStep(" in maze
+    assert "DB_DiagRampSpeed(" in maze and "DB_CorridorSteerScale(" in maze
+    assert "#ifdef DIAG_BENCH_METHOD\n    if(sm==5U && fast_pps>DB_MAX_PPS)" in maze
     diag = (ROOT/"src/diag_straight.c").read_text(encoding="utf-8")
     assert "#ifdef DIAG_TEST_RECOVERY" in diag and "DB_DiagTestStep(" in diag
     assert "-DIR_FILTER_DIAG=1" in effective_flags(legacy, "ir_burst_diag_96m")
