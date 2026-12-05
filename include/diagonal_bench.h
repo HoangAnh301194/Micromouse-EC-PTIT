@@ -60,6 +60,7 @@ typedef struct {
 } DB_State;
 typedef struct {
     uint8_t event_mask,diag_mask,side_mask,front_mask,conflict,priority,entry_blocked;
+    int8_t hold_dir; /* Direction away from the last unilateral cue, right positive. */
     uint16_t peak[2];
     float edge_s[2],peak_s[2],width[2];
     float steer_pps,diag_pps,side_pps,front_pps,speed_scale,cue_pps;
@@ -67,6 +68,7 @@ typedef struct {
 typedef enum {DB_TRACKING=0,DB_AVOIDANCE=1,DB_RECOVERY=2} DB_Mode;
 typedef struct {
     uint8_t mode;
+    int8_t hold_dir;
     uint16_t clear_ticks,settle_ticks,elapsed_ticks;
     float start_mm;
 } DB_Recovery;

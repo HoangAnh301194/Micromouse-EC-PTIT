@@ -83,10 +83,15 @@ int main(void){
     ro=DB_RecoveryStep(&rec,&cue,2,2,110,390,6,3,0);
     assert(cue.priority && DB_CombineSteer(&cue,-500,1000)>0);
     cue=(DB_Output){0};cue.speed_scale=1;
-    for(unsigned i=0;i<49;i++)ro=DB_RecoveryStep(&rec,&cue,2,2,120,380,7,4,0);
+    for(unsigned i=0;i<49;i++){
+        ro=DB_RecoveryStep(&rec,&cue,2,2,120,380,7,4,0);
+        assert(cue.hold_dir==1 && DB_CombineSteer(&cue,-441,1000)==0);
+        assert(DB_CombineSteer(&cue,100,1000)==100);
+    }
     assert(ro.mode==DB_AVOIDANCE && ro.speed_scale<=.65f);
     ro=DB_RecoveryStep(&rec,&cue,2,2,121,379,7,0,0);
     assert(ro.mode==DB_RECOVERY && ro.correction_deg==3.5f && ro.blocked);
+    assert(cue.hold_dir==0 && DB_CombineSteer(&cue,-441,1000)==-441);
     /* 06:35:20 crossed the center before Tracking resumed at +1.52 deg.
        Retain Recovery in that pose, then brake lateral drift in either direction. */
     for(unsigned i=0;i<100;i++)ro=DB_RecoveryStep(&rec,&cue,2,2,130,370,0.58f,1.52f,0);
@@ -107,6 +112,19 @@ int main(void){
     DB_RecoveryReset(&rec);
     ro=DB_RecoveryStep(&rec,&cue,2,3,0,509,-10,0,0);
     assert(ro.mode==DB_RECOVERY && ro.speed_scale<=.65f && ro.correction_deg==-5);
+    DB_RecoveryReset(&rec);
+    cue=(DB_Output){.speed_scale=.65f,.diag_mask=1,.priority=1,.cue_pps=500,.steer_pps=500};
+    ro=DB_RecoveryStep(&rec,&cue,2,2,300,400,0,0,0);
+    assert(ro.mode==DB_AVOIDANCE && cue.hold_dir==1);
+    cue=(DB_Output){.speed_scale=1.0f,.front_mask=2};
+    ro=DB_RecoveryStep(&rec,&cue,2,2,303,397,0,0,0);
+    assert(ro.mode==DB_AVOIDANCE && cue.hold_dir==-1 && DB_CombineSteer(&cue,400,1000)==0);
+    cue=(DB_Output){.speed_scale=1.0f};
+    ro=DB_RecoveryStep(&rec,&cue,2,2,306,394,0,0,0);
+    assert(cue.hold_dir==-1 && DB_CombineSteer(&cue,400,1000)==0);
+    cue=(DB_Output){.speed_scale=.65f,.conflict=1};
+    ro=DB_RecoveryStep(&rec,&cue,2,2,310,390,0,0,0);
+    assert(ro.mode==DB_AVOIDANCE && cue.hold_dir==0);
     puts("DIAGONAL_BENCH_PASS: modes, signs, fresh scan hysteresis, cap, edge, correction gates");
     return 0;
 }

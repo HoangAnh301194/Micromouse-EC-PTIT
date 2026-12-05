@@ -1647,13 +1647,13 @@ static void db_telemetry(uint32_t now){
     if(!active)return;
     float fx=sinf(hd*PATH_RAD),fy=cosf(hd*PATH_RAD);
     char line[480];
-    int n=snprintf(line,sizeof line,"MAZE,DB_SAMPLE,b=%u,ms=%lu,leg=%u,s100=%ld,cross100=%ld,yawerr100=%ld,rem100=%ld,diagpps=%ld,sidepps=%ld,frontpps=%ld,irpps=%ld,headingpps=%ld,steerpps=%ld,ref_l=%ld,ref_r=%ld,scale100=%ld,dmask=%u,smask=%u,fmask=%u,conflict=%u,cuepps=%ld,priority=%u,entry_blocked=%u,recovery=%u,rec_block=%u,rec_corr100=%ld,cum100=%ld,edrops=%lu\r\n",
+    int n=snprintf(line,sizeof line,"MAZE,DB_SAMPLE,b=%u,ms=%lu,leg=%u,s100=%ld,cross100=%ld,yawerr100=%ld,rem100=%ld,diagpps=%ld,sidepps=%ld,frontpps=%ld,irpps=%ld,headingpps=%ld,steerpps=%ld,ref_l=%ld,ref_r=%ld,scale100=%ld,dmask=%u,smask=%u,fmask=%u,conflict=%u,cuepps=%ld,priority=%u,entry_blocked=%u,recovery=%u,rec_block=%u,rec_corr100=%ld,cum100=%ld,edrops=%lu,hold_dir=%d\r\n",
         DIAG_BENCH_METHOD,(unsigned long)(now-started),leg,(long)lroundf(s*100),
         (long)lroundf((ey*fx-ex*fy)*100),(long)lroundf(DriveHeading_WrapDeg(h-hd)*100),
         (long)lroundf((ex*fx+ey*fy)*100),(long)lroundf(o.diag_pps),(long)lroundf(o.side_pps),
         (long)lroundf(o.front_pps),(long)lroundf(o.steer_pps),(long)lroundf(hs),(long)lroundf(steer),
         (long)lroundf(rl),(long)lroundf(rr),(long)lroundf(rec.speed_scale*100),
-        o.diag_mask,o.side_mask,o.front_mask,o.conflict,(long)lroundf(o.cue_pps),o.priority,o.entry_blocked,rec.mode,rec.blocked,(long)lroundf(rec.correction_deg*100),(long)lroundf(cum*100),(unsigned long)drops);
+        o.diag_mask,o.side_mask,o.front_mask,o.conflict,(long)lroundf(o.cue_pps),o.priority,o.entry_blocked,rec.mode,rec.blocked,(long)lroundf(rec.correction_deg*100),(long)lroundf(cum*100),(unsigned long)drops,o.hold_dir);
     if(n<=0 || n>=(int)sizeof line || !BT_TrySendData((const uint8_t*)line,(uint16_t)n))log_drops++;
 
 }

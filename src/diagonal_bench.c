@@ -92,15 +92,16 @@ DB_Output DB_Step(DB_State *s,unsigned method,uint32_t scan,const uint16_t adc[6
     return o;
 }
 
-/* Heading damping remains available, but a confirmed unilateral cue cannot
- * be reversed by heading recovery. If the yaw departure limiter suppresses
- * IR, do not steer toward the confirmed hazard. Caps are caller-owned. */
+/* Preserve the protected side both during a live cue and while waiting
+ * for the IR release to be confirmed. Caps are caller-owned. */
 float DB_CombineSteer(const DB_Output *o,float heading_pps,float cap_pps){
     if(!o || !isfinite(heading_pps)||!isfinite(cap_pps)||cap_pps<=0)return 0;
     float h=heading_pps,ir=o->steer_pps;
     if(o->priority && h*o->cue_pps<0)
         h=clip(h,-0.5f*fabsf(ir),0.5f*fabsf(ir));
-    return clip(h+ir,-cap_pps,cap_pps);
+    float steer=h+ir;
+    if(steer*o->hold_dir<0)return 0;
+    return clip(steer,-cap_pps,cap_pps);
 }
 
 float DB_PostCorrection(unsigned calibrated,unsigned unique_isolated,
@@ -119,14 +120,16 @@ DB_RecoveryOutput DB_RecoveryStep(DB_Recovery *r,DB_Output *o,unsigned method,
        !isfinite(yaw_error)||!isfinite(gz)||variant>3){
         a.blocked=a.timeout=1;return a;
     }
+    o->hold_dir=0;
     float gain=remaining>90?0.15f:0.4f;
     a.speed_scale=o->speed_scale;
     if(variant==1)gain=DB_RECOVERY_GAIN;
     if(variant>=2 && method){
         /* Wait for ALL enabled pairs to release before steering back toward a post.
            Hysteresis is updated by DB_Step only on genuinely new scans. */
-        uint8_t hazard=o->conflict || o->priority ||
-            (method>=1 && o->diag_mask) || (method>=2 && (o->side_mask||o->front_mask));
+        uint8_t active=o->diag_mask;
+        if(method>=2)active|=o->side_mask|o->front_mask;
+        uint8_t hazard=o->conflict || o->priority || active;
         if(r->mode==DB_TRACKING && (o->priority||o->conflict ||
              (variant==3 && fabsf(cross)>4))){
             r->start_mm=distance;r->elapsed_ticks=0;
@@ -136,11 +139,17 @@ DB_RecoveryOutput DB_RecoveryStep(DB_Recovery *r,DB_Output *o,unsigned method,
             if(r->elapsed_ticks<65535U)r->elapsed_ticks++;
             if(hazard){
                 r->mode=DB_AVOIDANCE;r->clear_ticks=r->settle_ticks=0;
-                /* Keep weak live cues from being reversed before release. */
-                if(!o->conflict && fabsf(o->cue_pps)>1)o->priority=1;
+                if(o->conflict)r->hold_dir=0;
+                else if(fabsf(o->cue_pps)>1){
+                    /* A fresh opposite cue replaces the remembered side. */
+                    r->hold_dir=o->cue_pps>0?1:-1;
+                    o->priority=1;
+                }else if(active)r->hold_dir=active==1?1:(active==2?-1:0);
             }else{
                 if(r->clear_ticks<DB_RECOVERY_CLEAR_MS)r->clear_ticks++;
-                if(r->clear_ticks>=DB_RECOVERY_CLEAR_MS)r->mode=DB_RECOVERY;
+                if(r->clear_ticks>=DB_RECOVERY_CLEAR_MS){
+                    r->mode=DB_RECOVERY;r->hold_dir=0;
+                }
             }
             a.speed_scale=fminf(a.speed_scale,DB_RECOVERY_SPEED_SCALE);
             if(r->mode==DB_RECOVERY){
@@ -166,6 +175,7 @@ DB_RecoveryOutput DB_RecoveryStep(DB_Recovery *r,DB_Output *o,unsigned method,
             a.speed_scale=fminf(a.speed_scale,clip(1.0f-0.04f*fabsf(cross),0.50f,0.65f));
         a.mode=r->mode;
         a.blocked=(uint8_t)(r->mode!=DB_TRACKING);
+        if(r->mode==DB_AVOIDANCE)o->hold_dir=r->hold_dir;
     }
     a.correction_deg=clip(cross*gain,-DB_RECOVERY_MAX_DEG,DB_RECOVERY_MAX_DEG);
     return a;

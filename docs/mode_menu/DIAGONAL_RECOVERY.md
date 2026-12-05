@@ -83,6 +83,33 @@ while the reference had switched to −676 PPS. That run ended in
 `STRAIGHT_TRACKING`. The logs establish neither a cause for the yaw
 spike nor a qualification above 4000 PPS.
 
+## Side protection while IR release is pending
+
+The seven 08:27–08:28 runs on 05/12/2026 used 7500 PPS, eight half-cells,
+M2 and zero configured offset. All seven finished with
+`RECOVERY_TIMEOUT` before 4.5 s, so they hit the 300 mm recovery-distance
+bound. The operator reported contact with the left wall. Absolute gyro Z
+peaks ranged from 140.74 to 220.21°/s. At 08:28:03 the gyro peak was
++201.34°/s while the encoder differential implied −123.3°/s using an
+84 mm wheelbase. A residual of this size is consistent with a disturbance
+such as contact or slip. Gyro and encoder samples alone cannot identify
+the side of contact or provide a collision count.
+
+At 08:28:50, L45 reached 1965 ADC before the first strong IR correction.
+At 1550 ms the controller was still in Avoidance but IR steering had
+fallen to 0 PPS and total steering was −395 PPS toward the left. The
+next sample recorded +160.38°/s gyro Z. The same return command appeared
+in 08:28:21 and 08:28:37 while the release timer was still pending.
+
+Avoidance now blocks commands toward the last unambiguous hazard side
+until the existing 50 ms IR release check completes. A fresh opposite
+cue takes over immediately, and conflicting cues clear the remembered
+side. This gate applies to M2 and M3. The signed `hold_dir` is in
+`DIAG_REC` and `MAZE,DB_SAMPLE`. A positive value protects the left
+side and a negative value protects the right side. The unit regression
+checks both signs, opposite-cue replacement and the exact release
+boundary. Robot validation of this change is pending.
+
 ## Hardware acceptance sequence (pending physical operator)
 
 1. First test in obstacle-free space, wheels safely clear for sign check
