@@ -16,6 +16,9 @@ HARNESS = r"""
 static uint8_t key, led, locked, cal_valid;
 static int32_t count_l, count_r;
 static uint16_t open_l90 = 50U;
+static float speed_l, speed_r, gyro;
+static MPU6050_Handle_t test_mpu;
+static IR_WallSnapshot snapshot;
 
 uint8_t Board_ButtonPressed(void) { return key; }
 void Board_StatusLed(uint8_t on) { led=on; }
@@ -23,6 +26,14 @@ void Motor_LockOutputs(void) { locked=1U; }
 uint8_t Motor_OutputsLocked(void) { return locked; }
 int32_t Encoder_GetLeftCount(void) { return count_l; }
 int32_t Encoder_GetRightCount(void) { return count_r; }
+float Encoder_GetLeftSpeedPPS(void) { return speed_l; }
+float Encoder_GetRightSpeedPPS(void) { return speed_r; }
+uint8_t DriveBase_ReadIMU(const MPU6050_Handle_t *m,float *a,float *g) {
+    assert(m==&test_mpu); *a=0.0f; *g=gyro; return 1U;
+}
+IR_WallStatus Control_GetWallIRSnapshot(IR_WallSnapshot *out) {
+    *out=snapshot; return IR_WALL_VALID;
+}
 void BT_Printf(const char *fmt, ...) { (void)fmt; }
 void BT_SendString(const char *s) { (void)s; }
 
@@ -135,6 +146,46 @@ static void hand_test(void) {
     puts("PASS L90 clear-before-trigger, strict threshold, fresh samples and debounce");
 }
 
+static void countdown_setup(void) {
+    local_state=LOCAL_RUN;
+    phase=COUNTDOWN;
+    phase_ms=1000U;
+    countdown_seconds=last_countdown=2U;
+    failure=0;
+    locked=1U;
+    mode=2U;
+    run_mpu=&test_mpu;
+    memset(&test_mpu,0,sizeof test_mpu);
+    test_mpu.calibrated=1U;
+    speed_l=speed_r=gyro=0.0f;
+    saved_l=saved_r=center_l=center_r=550U;
+    local_hand_threshold=250U;
+    memset(&snapshot,0,sizeof snapshot);
+    snapshot.scan_count=1U;
+    snapshot.ema10_adc[IR_WALL_L90]=500U;
+    snapshot.ema10_adc[IR_WALL_L0]=snapshot.ema10_adc[IR_WALL_R0]=550U;
+}
+static void countdown_test(void) {
+    countdown_setup();
+    countdown(1000U); assert(led && phase==COUNTDOWN && locked);
+    countdown(1250U); assert(!led);
+    countdown(1500U); assert(led);
+    countdown(1625U); assert(!led);
+    countdown(2000U); assert(led);
+    countdown(2083U); assert(!led);
+    countdown(2500U); assert(led);
+    countdown(2550U); assert(!led);
+    snapshot.ema10_adc[IR_WALL_L90]=250U;
+    countdown(2999U); assert(phase==COUNTDOWN && locked);
+    countdown(3000U); assert(phase==OBSERVE && locked);
+    countdown_setup();
+    countdown(3000U); assert(phase==FAILED && locked && !strcmp(failure,"HAND_NOT_CLEAR"));
+    countdown_setup();
+    speed_l=200.0f;
+    countdown(2000U); assert(phase==FAILED && locked && !strcmp(failure,"COUNTDOWN_NOT_STILL"));
+    puts("PASS actual 2-second countdown, accelerating LED, hand-clear and stationarity guards");
+}
+
 static void map_test(void) {
     uint8_t blob[MAZE_PERSIST_MAX];
     MazeGrid restored;
@@ -166,6 +217,7 @@ static void map_test(void) {
 int main(void) {
     menu_test();
     hand_test();
+    countdown_test();
     map_test();
     return 0;
 }
@@ -180,7 +232,7 @@ def main():
         source.write_text(HARNESS)
         binary = work / "local_maze"
         subprocess.run([
-            os.environ.get("CC", "gcc"), "-std=c99", "-O2", "-Wall", "-Wextra",
+            os.environ.get("CC", "gcc"), "-std=c99", "-O2", "-Wall", "-Wextra", "-Werror",
             "-Wno-sign-compare", "-ffunction-sections", "-fdata-sections",
             "-DMODE_MENU_ONLY",
             "-I", str(work), "-I", str(ROOT / "include"), "-I", str(ROOT / "src"),
