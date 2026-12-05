@@ -4,6 +4,11 @@
 
 **Nguyên tắc:** trạng thái *đã bàn giao* chỉ áp dụng trong phạm vi đã kiểm tra; CI PASS không thay thế phép đo trên MCU và encoder có xung không chứng minh đã đo được điện áp/dòng điện. Khi có kết quả mới, cập nhật hồ sơ này và giữ nguyên các log gốc.
 
+## Speedrun — giới hạn 4 ô chéo (05/12/2026)
+
+- Mode 5 giới hạn tổng quãng thẳng chéo trong một quỹ đạo nối cung ở `4 × 180 × √2 ≈ 1.018 mm`, kể cả hai đoạn nối qua `DD90`. Planner chọn điểm thoát hợp lệ về tâm ô theo hướng lưới. Các đoạn và cung vẫn qua kiểm tra khoảng hở.
+- Hồi quy kiểm tra hai hướng đối xứng. Tuyến bậc thang 16 cạnh tách tại tâm ô sau 10 cạnh và đoạn còn lại vẫn tới đích. Tuyến mẫu 6×6 có đoạn chéo 1.013 mm nên giữ được một quỹ đạo. Build `mode_menu_96m`, shadow và B0–B3 PASS. Nghiệm thu trên sa bàn còn chờ. [Hồi quy planner](tests/regression/maze_path_native_test.py) · [Luồng DIAG](docs/mode_menu/DIAGONAL_RECOVERY.md#production-run-maze-integration)
+
 ## Run Maze — dùng chung DIAG Schema 5 (05/12/2026)
 
 - Firmware `mode_menu_96m`: dùng chung controller M2 cho mọi diagonal straight trong `step_smooth_path` (planner hiện chỉ kích hoạt ở Mode 5), ngưỡng 60/48 ADC, Recovery 100%, Avoidance 65%, ramp và corridor guard như Mode 7. B0–B3/shadow giữ logic Maze riêng. Không ép giới hạn benchmark 4000 PPS lên production.

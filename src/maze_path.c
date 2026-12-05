@@ -6,6 +6,7 @@
 #define DEG_RAD 0.01745329252f
 #define WALL_HALF_MM 6.0f
 #define PLAN_MARGIN_MM 5.0f
+#define MAX_DIAGONAL_STRAIGHT_MM (4.0f * ONEBOX_CELL_MM * 1.41421356f)
 #define SAMPLE_MM 2.0f
 #define ARC_SAMPLES 184U
 #define MAX_ARCS 3U
@@ -108,8 +109,15 @@ typedef struct {
 } Search;
 
 static uint8_t trace(const Search *search,const Pattern *p,const float *straight,MazePath *plan){
-    float x=search->x,y=search->y;
     plan->count=0U;
+    /* A DD90 can join two diagonal straights before the next cardinal stop. */
+    float diagonal_mm=0.0f;
+    for(uint8_t i=0;i<=p->arcs;i++){
+        if(p->h[i]&1U)diagonal_mm+=straight[i];
+    }
+    if(diagonal_mm>MAX_DIAGONAL_STRAIGHT_MM)return 0U;
+
+    float x=search->x,y=search->y;
     for(uint8_t i=0;i<=p->arcs;i++){
         uint8_t h=p->h[i];
         float nx=x+straight[i]*vx[h],ny=y+straight[i]*vy[h];
