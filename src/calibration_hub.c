@@ -24,7 +24,11 @@ static LC_ManualData data;
 static uint16_t trace[2][LC_MANUAL_BINS];
 static uint8_t kind;
 static IR_Simple_Calib_t ir_ref;
-#define DIAG_SWEEP_MM 509.0f
+#define DIAG_SWEEP_MM ((float)DGC_SWEEP_MM)
+static DiagCalProfile diag_candidate;
+static uint16_t diag_mask,diag_bins[6][DGC_BINS];
+static uint8_t diag_covered[DGC_BINS];
+static uint8_t diag_saturated;
 static uint32_t diag_repeats[10],diag_samples,diag_drops;
 static float diag_last_x,diag_max_gap;
 static uint8_t diag_option(uint8_t opt){return opt>=MENU_CAL_DIAG_F_M10 && opt<=MENU_CAL_DIAG_R_P10;}
@@ -40,7 +44,7 @@ static void finish(const char *reason){
     active=MODE_MENU_NO_SELECTION;stage=0U;
 }
 uint8_t CalHub_Busy(void){return active!=MODE_MENU_NO_SELECTION;}
-const char *CalHub_StateText(void){return !CalHub_Busy()?"Hold / Start":stage==0?"Wait: hands clear":active>=MENU_CAL_POST&&active<=MENU_CAL_ENTER?"Push 180 mm":diag_option(active)?"Push 764 mm":"Keep still";}
+const char *CalHub_StateText(void){return !CalHub_Busy()?"Hold / Start":stage==0?"Wait: hands clear":active>=MENU_CAL_POST&&active<=MENU_CAL_ENTER?"Push 180 mm":diag_option(active)?"Push 509 mm":"Keep still";}
 void CalHub_Abort(IRC_Context *irc){
     if(IRC_IsMotionActive(irc))IRC_Abort(irc,"USER_STOP");
     if(CalHub_Busy())finish("STOP");
@@ -49,7 +53,7 @@ void CalHub_Abort(IRC_Context *irc){
 static uint8_t sync_sequence(void){
     uint32_t seq;
     if(Flash_IRSequence(&seq)!=FLASH_OK)return 0U;
-    if(seq!=ir_seq){memset(&data,0,sizeof data);ir_seq=seq;}
+    if(seq!=ir_seq){memset(&data,0,sizeof data);memset(&diag_candidate,0,sizeof diag_candidate);diag_mask=0U;ir_seq=seq;}
     return 1U;
 }
 static void report_fit(const LC_Config *c,const char *src){
@@ -77,6 +81,10 @@ void CalHub_Report(MPU6050_Handle_t *mpu){
         fa.l90,fa.r90,fa.wall_off_l90,fa.wall_on_l90,fa.wall_off_r90,fa.wall_on_r90);
     if(mc_ok)BT_Printf("CALH,MPU_FLASH,bias_mdps=%ld,valid=%u\r\n",(long)lroundf(mc.gyro_z_offset*1000.0f),(unsigned)mc.is_valid);
     if(lc_ok)report_fit(&lc,"FLASH");
+    DiagCalProfile dp;
+    Flash_Status_t ds=Flash_LoadDiagProfile(&dp);
+    BT_Printf("DGC,PROFILE_STATUS,flash=%u,pending_mask=%u\r\n",ds,diag_mask);
+    if(ds==FLASH_OK)for(unsigned k=0;k<6;k++)BT_Printf("DGC,PROFILE_CH,k=%u,open=%u,on=%u,off=%u,mask=%u\r\n",k,dp.open[k],dp.open[k]+dp.span[k],dp.open[k]+dp.span[k]*4U/5U,dp.sweep_mask);
 }
 static void flash_begin(void){IR_Stop();Control_Stop();Motor_LockOutputs();}
 static void flash_end(uint8_t ir){Control_Start();if(ir)IR_StartScan();}
@@ -198,7 +206,48 @@ static void static_center(const IR_WallSnapshot *v,MPU6050_Handle_t *mpu){
     }
     finish((st==FLASH_OK && (!save_sec || st_sec==FLASH_OK))?"DONE":"FLASH_SAVE");CalHub_Report(mpu);
 }
-/* Independent experimental capture: no Flash writes and no motor commands. */
+/* Position-binned sweep capture independent of SPP delivery timing. */
+static void diag_capture(const IR_WallSnapshot *v,float x){
+    if(x<0 || x>DIAG_SWEEP_MM)return;
+    unsigned bin=(unsigned)(x/5.0f);if(bin>=DGC_BINS)bin=DGC_BINS-1U;
+    const unsigned ch[6]={IR_WALL_L45,IR_WALL_R45,IR_WALL_L0,IR_WALL_R0,IR_WALL_L90,IR_WALL_R90};
+    diag_covered[bin]=1U;
+    for(unsigned k=0;k<6;k++){
+        uint16_t a=v->ema10_adc[ch[k]];
+        if(a>=3900U)diag_saturated=1U;
+        if(a>diag_bins[k][bin])diag_bins[k][bin]=a;
+    }
+}
+static uint8_t diag_accept(void){
+    unsigned covered=0,missing=0;
+    for(unsigned i=0;i<DGC_BINS;i++){
+        if(diag_covered[i]){covered++;missing=0;}else if(++missing>1U)return 0U;
+    }
+    if(diag_saturated || covered<100U)return 0U;
+    unsigned j=diag_index();
+    for(unsigned k=0;k<6;k++){
+        uint16_t v[DGC_BINS];unsigned n=0;
+        for(unsigned i=0;i<DGC_BINS;i++)if(diag_covered[i])v[n++]=diag_bins[k][i];
+        for(unsigned i=1;i<n;i++){uint16_t a=v[i];unsigned h=i;while(h&&v[h-1]>a){v[h]=v[h-1];h--;}v[h]=a;}
+        diag_candidate.reference[j][k]=v[(n-1U)*98U/100U];
+    }
+    diag_mask|=(uint16_t)(1U<<j);
+    BT_Printf("DGC,SWEEP_ACCEPT,mask=%u,bins=%u\r\n",diag_mask,covered);
+    if((diag_mask&DGC_CENTER_MASK)!=DGC_CENTER_MASK)return 1U;
+    if(j!=2U && j!=7U && diag_mask!=DGC_FULL_MASK)return 1U;
+    diag_candidate.ir_sequence=ir_seq;
+    const uint16_t open[6]={ir_ref.open_l45,ir_ref.open_r45,ir_ref.open_l0,ir_ref.open_r0,ir_ref.open_l90,ir_ref.open_r90};
+    memcpy(diag_candidate.open,open,sizeof open);
+    if(!DGC_Fit(&diag_candidate,diag_mask==DGC_FULL_MASK?DGC_FULL_MASK:DGC_CENTER_MASK)){
+        BT_SendString("DGC,PROFILE_REJECT,reason=SIGNAL_QUALITY\r\n");return 0U;
+    }
+    flash_begin();Flash_Status_t st=Flash_SaveDiagProfile(&diag_candidate);flash_end(1U);
+    BT_Printf("DGC,PROFILE_SAVE,status=%u,mask=%u\r\n",st,diag_candidate.sweep_mask);
+    if(st!=FLASH_OK)return 0U;
+    for(unsigned k=0;k<6;k++)BT_Printf("DGC,PROFILE_CH,k=%u,open=%u,on=%u,off=%u,mask=%u\r\n",k,diag_candidate.open[k],diag_candidate.open[k]+diag_candidate.span[k],diag_candidate.open[k]+diag_candidate.span[k]*4U/5U,diag_candidate.sweep_mask);
+    return 1U;
+}
+
 static void diag_service(const IR_WallSnapshot *v,MPU6050_Handle_t *mpu,uint32_t now){
     int32_t l=Encoder_GetLeftCount()-l0,r=Encoder_GetRightCount()-r0;
     float x=0.5f*((float)l+(float)r)*MOTION_MM_PER_COUNT,a=0.0f,gz=0.0f;
@@ -219,6 +268,7 @@ static void diag_service(const IR_WallSnapshot *v,MPU6050_Handle_t *mpu,uint32_t
         finish("BAD_PUSH");return;
     }
     if(x>max_x)max_x=x;
+    diag_capture(v,x);
     if(now-last_log_ms>=40U){
         last_log_ms=now;
         char line[320];
@@ -234,11 +284,13 @@ static void diag_service(const IR_WallSnapshot *v,MPU6050_Handle_t *mpu,uint32_t
     }
     if(now-last_prog_ms>=250U){
         last_prog_ms=now;
-        BT_Printf("DGC,PROGRESS,s100=%ld,target_mm=764,samples=%lu,drops=%lu\r\n",(long)lroundf(x*100),(unsigned long)diag_samples,(unsigned long)diag_drops);
+        BT_Printf("DGC,PROGRESS,s100=%ld,target_mm=509,samples=%lu,drops=%lu\r\n",(long)lroundf(x*100),(unsigned long)diag_samples,(unsigned long)diag_drops);
     }
     if(x>=DIAG_SWEEP_MM-2.0f&&still()){
         if(!stationary_ms)stationary_ms=now;
-        if(now-stationary_ms>=300U)finish(diag_samples>=100U&&diag_drops==0U&&diag_max_gap<=5.0f?"DONE":"GAPS_OR_DROPS");
+        if(now-stationary_ms>=300U){
+            if(diag_accept())finish("DONE");else finish("PROFILE_OR_COVERAGE");
+        }
     }else stationary_ms=0;
 }
 void CalHub_Service(const ModeMenu *m,MPU6050_Handle_t *mpu,uint32_t now){
@@ -257,9 +309,15 @@ void CalHub_Service(const ModeMenu *m,MPU6050_Handle_t *mpu,uint32_t now){
             float gz;
             if(!DriveBase_ReadIMU(mpu,&yaw0,&gz)||fabsf(gz)>3.0f||!still()){if(now-start_ms>5000U)finish("NOT_STILL");return;}
             l0=Encoder_GetLeftCount();r0=Encoder_GetRightCount();max_x=0.0f;
+            unsigned j=diag_index();
+            if(j==0U || ((j==2U||j==7U) && (diag_mask&DGC_CENTER_MASK)==DGC_CENTER_MASK)){
+                diag_mask=0U;memset(&diag_candidate,0,sizeof diag_candidate);
+            }
+            diag_mask&=(uint16_t)~(1U<<j);
+            memset(diag_bins,0,sizeof diag_bins);memset(diag_covered,0,sizeof diag_covered);diag_saturated=0U;
             diag_samples=diag_drops=0U;diag_last_x=diag_max_gap=0.0f;
             diag_repeats[diag_index()]++;
-            BT_Printf("DGC,START,offset_mm=%d,dir=%u,repeat=%lu,target_mm=764,yaw0_cd=%ld,locked=1,ir_seq=%lu\r\n",diag_offset(),diag_index()/5U,(unsigned long)diag_repeats[diag_index()],(long)lroundf(yaw0*100),(unsigned long)ir_seq);
+            BT_Printf("DGC,START,offset_mm=%d,dir=%u,repeat=%lu,target_mm=509,yaw0_cd=%ld,locked=1,ir_seq=%lu\r\n",diag_offset(),diag_index()/5U,(unsigned long)diag_repeats[diag_index()],(long)lroundf(yaw0*100),(unsigned long)ir_seq);
         }
         if(active>=MENU_CAL_POST&&active<=MENU_CAL_ENTER){
             float gz;
