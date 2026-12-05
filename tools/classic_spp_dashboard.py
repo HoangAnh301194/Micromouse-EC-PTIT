@@ -116,7 +116,7 @@ class SPPReader:
         self.stop.set()
 
     def send_menu(self, command: bytes) -> bool:
-        if command not in (b"N", b"K", b"O", b"P", b"G", b"E", b"Y", b"I", b"V", b"R", b"C") or not self.thread or not self.thread.is_alive():
+        if command not in (b"N", b"K", b"O", b"P", b"G", b"g", b"E", b"Y", b"I", b"V", b"R", b"C") or not self.thread or not self.thread.is_alive():
             return False
         return self._enqueue(command)
 
@@ -752,6 +752,7 @@ class Dashboard:
     def _maze_widgets(self):
         self.maze_armed = 0
         self.maze_running = False
+        self.maze_recheck = tk.BooleanVar(value=False)
         self.wall_edit = tk.BooleanVar(value=False)
         self.wall_add = tk.BooleanVar(value=True)
         self.wall_draft = {}
@@ -793,6 +794,8 @@ class Dashboard:
         ttk.Radiobutton(walls, text="Xóa", variable=self.wall_add, value=False).pack(side="left")
         ttk.Button(walls, text="Bỏ bản nháp", command=self._maze_discard_walls).pack(side="left", padx=4)
         ttk.Button(walls, text="Lưu vào Flash", command=self._maze_save_walls).pack(side="left")
+        ttk.Checkbutton(walls, text="Run Slow: Đo lại tường từng ô",
+                        variable=self.maze_recheck).pack(side="left", padx=(16, 4))
         ttk.Label(self.maze_tab, textvariable=self.wall_note, wraplength=710).pack(anchor="w")
         row = ttk.Frame(self.maze_tab)
         row.pack(fill="x")
@@ -939,6 +942,7 @@ class Dashboard:
         if not self.menu_ready or self.maze_running or self.maze_armed not in (2,3,4,5,6):
             self.maze_note.set("Select an available Maze mode first.")
             return
+        recheck = self.maze_armed == 2 and self.maze_recheck.get()
         if self.maze_armed==6:
             if not messagebox.askyesno("Reset Map","Erase the discovered map and save an empty map to Flash?"):
                 return
@@ -954,9 +958,11 @@ class Dashboard:
                 self.maze_note.set("No valid firmware configuration received.")
                 return
             mode_name = {2:"Run Slow",3:"Run Faster",4:"A* Run",5:"Speedrun (Đi chéo)"}.get(self.maze_armed,"Run Slow")
+            if recheck:
+                mode_name += " – Đo lại tường từng ô"
             if not messagebox.askyesno(mode_name,"Robot at (0,0), facing north, centered and stationary? Motor will move after 3 seconds."):
                 return
-        if self.reader.send_menu(b"G"):
+        if self.reader.send_menu(b"g" if recheck else b"G"):
             self.maze_running=True
             self.maze_note.set("Waiting for firmware acknowledgement.")
 

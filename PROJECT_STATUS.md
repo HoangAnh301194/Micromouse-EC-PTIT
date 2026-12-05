@@ -4,6 +4,11 @@
 
 **Nguyên tắc:** trạng thái *đã bàn giao* chỉ áp dụng trong phạm vi đã kiểm tra; CI PASS không thay thế phép đo trên MCU và encoder có xung không chứng minh đã đo được điện áp/dòng điện. Khi có kết quả mới, cập nhật hồ sơ này và giữ nguyên các log gốc.
 
+## Run Slow — tùy chọn đo lại tường từng ô (05/12/2026)
+
+- Nhánh `codex/spp-maze-wall-editor` bật nối ô và cua mềm theo điều kiện hiện có trong Run Slow mặc định, kể cả khi map đã có cạnh xác minh. Chọn **Run Slow: Đo lại tường từng ô** trong Maze viewer để bật `RECHECK` cho lượt Start qua app. PA0 và cử chỉ dùng chế độ mặc định. Log `MAZE,START` lưu cờ `recheck`.
+- Build `mode_menu_96m` thành công. ST-Link báo `Verified OK` và reset STM32 sau khi nạp. Chưa nghiệm thu Run Slow trên sa bàn.
+
 ## Sửa tường qua Classic SPP (05/12/2026)
 
 - Nhánh `codex/spp-maze-wall-editor` thêm bản nháp tường trong Maze viewer và hộp xác nhận ghi Flash. STM32 kiểm tra CRC và trạng thái dừng, cập nhật cả hai phía của cạnh, ghi bản đồ rồi gửi lại snapshot. [Cách dùng](docs/mode_menu/README.md#sửa-tường-trong-maze-viewer).

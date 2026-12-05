@@ -26,6 +26,10 @@ Log `MAZE,SEG,kind=ARC` ghi điểm kích hoạt `start10` và loại mốc `edg
 
 **Acceptance:** workflow commit `761e7e1` native/regression/py_compile PASS; PlatformIO genericSTM32F411CE PASS (7,428 B RAM / 50,280 B Flash), mode_menu_96m PASS (15,876 B RAM / 109,096 B Flash). Chưa chạy firmware trên MCU/sa bàn; chưa đo WCET TIM11, khoảng phanh, sai số tư thế, độ tin cậy IR hay tốc độ thực tế. Các ngưỡng an toàn, LC clamp ±15 mm, giới hạn PWM và pivot cần hiệu chỉnh từ log vật lý. Chưa có chứng minh hội tụ Adachi cho mọi maze.
 
+### Đo lại tường từng ô trong Run Slow
+
+Run Slow mặc định có thể nối ô và cua mềm khi đủ điều kiện, kể cả khi đã có map. Để dừng ở tâm mỗi ô và đo lại tường, chọn **2. Run Slow**, bật **Run Slow: Đo lại tường từng ô**, rồi bấm **Start / Confirm**. Tùy chọn áp dụng cho lượt khởi động qua nút này. Log `MAZE,RECHECK,enabled=1` và `recheck=1` trong `MAZE,START` xác nhận lượt đo lại. Khởi động bằng PA0 hoặc cử chỉ dùng luồng mặc định.
+
 ### Sửa tường trong Maze viewer
 
 1. Chọn một mode Maze khi robot đang dừng và đợi **MAP PASS**. Bật **Sửa tường**, chọn **Thêm** hoặc **Xóa**, rồi bấm gần cạnh ô. Màu vàng là bản nháp thêm tường. Nét đứt xanh là bản nháp mở cạnh. Biên ngoài luôn là tường.
