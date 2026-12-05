@@ -1,6 +1,7 @@
 #ifndef DIAGONAL_BENCH_H
 #define DIAGONAL_BENCH_H
 #include <stdint.h>
+#include "diag_cal_profile.h"
 /* Experimental thresholds from centered Fomex LUT max(median+2*spread).
  * L45/R45: 736.54/618.24; L0/R0: 802.19/1041.77.
  * These are proximity triggers, not calibrated metric distances.
@@ -96,4 +97,15 @@ DB_Output DB_Step(DB_State *s,unsigned method,uint32_t scan,const uint16_t adc[6
 DB_RecoveryOutput DB_DiagTestStep(DB_State *s, DB_Recovery *r, DB_Output *out,
     unsigned method, unsigned variant, uint32_t scan, const uint16_t adc[6],
     float distance, float remaining, float cross, float yaw_error, float gz);
+/* Profile is loaded and validated once before motion. Preserve DB legacy
+ * thresholds, gains and hysteresis by converting raw to equivalent ADC. */
+static inline DB_RecoveryOutput DB_DiagProfileStep(DB_State *s,DB_Recovery *r,DB_Output *out,
+    const DiagCalProfile *profile,unsigned method,unsigned variant,uint32_t scan,const uint16_t raw[6],
+    float distance,float remaining,float cross,float yaw_error,float gz){
+    const uint16_t on[6]={DB_DIAG_L_ON,DB_DIAG_R_ON,DB_SIDE_L_ON,DB_SIDE_R_ON,
+        DB_DIAG_TEST_FRONT_ON,DB_DIAG_TEST_FRONT_ON};
+    uint16_t adc[6];
+    for(unsigned k=0;k<6;k++)adc[k]=DGC_Normalize(profile,k,raw[k],on[k]);
+    return DB_DiagTestStep(s,r,out,method,variant,scan,adc,distance,remaining,cross,yaw_error,gz);
+}
 #endif
