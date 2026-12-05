@@ -46,6 +46,17 @@ int32_t Encoder_GetRightCount(void) { return count_r; }
 float Encoder_GetLeftSpeedPPS(void) { return speed_l; }
 float Encoder_GetRightSpeedPPS(void) { return speed_r; }
 uint32_t millis(void) { return 0U; }
+uint32_t micros(void) { return 0U; }
+uint8_t MPU6050_GetSnapshot(const MPU6050_Handle_t *handle, MPU6050_Snapshot_t *out) {
+    if(handle!=&mpu || !out)return 0U;
+    memset(out,0,sizeof *out);
+    out->yaw_deg=imu_yaw;
+    out->gyro_z_dps=imu_gz;
+    out->completed_us=micros();
+    out->sequence=1U;
+    out->valid=1U;
+    return 1U;
+}
 void BT_Printf(const char *fmt, ...) { (void)fmt; }
 void BT_SendString(const char *s) { (void)s; }
 uint8_t BT_TrySendData(const uint8_t *data, uint16_t len) { (void)data; (void)len; return 1U; }
