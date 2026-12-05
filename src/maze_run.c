@@ -67,7 +67,8 @@ enum { LOCAL_OFF, LOCAL_SELECT, LOCAL_WAIT_HAND, LOCAL_RUN };
 static MazeGrid grid;
 static volatile uint8_t phase, key_latch;
 static uint8_t local_state, local_hand_ready, local_hand_timing, local_hand_samples;
-static uint8_t countdown_seconds, slow_recheck;
+static uint8_t countdown_seconds, slow_recheck, local_start_attempt;
+static const char *local_error;
 static uint16_t local_hand_threshold;
 static uint32_t local_led_ms, local_left, local_right;
 static uint32_t local_hand_ms, local_hand_scan;
@@ -212,8 +213,9 @@ const char *MazeRun_StateText(void){
     case FAILED:return "STOPPED";
     case COMPLETE:return "SAVING";
     default:
-        if(local_state==LOCAL_SELECT)return "ENC / PA0";
-        if(local_state==LOCAL_WAIT_HAND)return "HAND ON L90";
+        if((local_state==LOCAL_SELECT || local_state==LOCAL_WAIT_HAND) && local_error)return local_error;
+        if(local_state==LOCAL_SELECT)return "ENC / PA0 CONFIRM";
+        if(local_state==LOCAL_WAIT_HAND)return "CONFIRMED: L90";
         return "G / KEY START";
     }
 }
@@ -230,7 +232,10 @@ uint8_t MazeRun_SuppressKey(void){
     if(!Board_ButtonPressed())key_latch=0U;
     return 1U;
 }
-static void reject(const char *why){BT_Printf("MAZE,REJECT,reason=%s\r\n",why);}
+static void reject(const char *why){
+    if(local_start_attempt)local_error=why;
+    BT_Printf("MAZE,REJECT,reason=%s\r\n",why);
+}
 static void defaults(void){(void)Maze_Init(&grid,16U,7U,7U,8U,8U,1U);}
 void MazeRun_Init(void){
     uint8_t b[MAP_RECORD_MAX];uint16_t n=0;
@@ -314,6 +319,7 @@ static void local_reset_hand(void){
 static void local_select(uint32_t now){
     Motor_LockOutputs();
     frame_active=0U;
+    local_error=0;
     local_reset_hand();
     local_state=LOCAL_SELECT;
     local_left=(uint32_t)Encoder_GetLeftCount();
@@ -341,22 +347,31 @@ uint8_t MazeRun_LocalPoll(ModeMenu *m,uint32_t now){
     if(pressed!=m->stable_pressed && now-m->raw_changed_ms>=MODE_MENU_DEBOUNCE_MS){
         m->stable_pressed=pressed;
         if(!pressed){
-            if(!m->armed)m->armed=1U; /* Release of a key held at boot or Stop. */
+            if(!m->armed)m->armed=1U; /* Release after boot, Stop or local action. */
             else if(local_state==LOCAL_OFF){
                 m->focus=m->selected=1U;
                 local_select(now);
                 BT_SendString("MAZE,LOCAL_SELECT,mode=2\r\n");
-            }else if(local_state==LOCAL_SELECT){
-                const char *why=load_cal();
-                if(why)reject(why);
-                else if((uint32_t)ir_cal.open_l90+LOCAL_HAND_MARGIN>=4095U)reject("L90_OPEN_RANGE");
-                else{
+            }
+        }else if(m->armed && local_state!=LOCAL_OFF){
+            /* Confirm/cancel on the debounced PRESS, never on both edges.
+               Hand activation remains inhibited until the key is released. */
+            m->armed=0U;
+            if(local_state==LOCAL_SELECT){
+                local_error=load_cal();
+                if(!local_error && (uint32_t)ir_cal.open_l90+LOCAL_HAND_MARGIN>=4095U)
+                    local_error="L90_OPEN_RANGE";
+                local_led_ms=now;
+                if(local_error){
+                    reject(local_error);
+                    BT_Printf("MAZE,LOCAL_CONFIRM_REJECT,mode=%u,reason=%s\r\n",m->selected+1U,local_error);
+                }else{
                     local_hand_threshold=(uint16_t)(ir_cal.open_l90+LOCAL_HAND_MARGIN);
                     local_reset_hand();
                     local_state=LOCAL_WAIT_HAND;
                     BT_Printf("MAZE,LOCAL_WAIT_HAND,mode=%u,l90_threshold=%u\r\n",m->selected+1U,local_hand_threshold);
                 }
-            }else local_select(now);
+            }else if(local_state==LOCAL_WAIT_HAND)local_select(now);
         }
     }
     if(local_state==LOCAL_SELECT && !pressed && !m->stable_pressed){
@@ -374,19 +389,23 @@ uint8_t MazeRun_LocalPoll(ModeMenu *m,uint32_t now){
             local_left=use_left?left-(uint32_t)remainder:left;
             local_right=use_left?right:right-(uint32_t)remainder;
             local_led_ms=now;
+            local_error=0;
             BT_Printf("MAZE,LOCAL_SELECT,mode=%u\r\n",m->selected+1U);
         }
     }
     if(local_state==LOCAL_SELECT || local_state==LOCAL_WAIT_HAND){
         if(!Motor_OutputsLocked())Motor_LockOutputs();
         uint32_t slot=(now-local_led_ms)%1000U;
-        Board_StatusLed(slot<(uint32_t)m->selected*100U && slot%100U<50U);
+        if(local_error)Board_StatusLed((slot/100U)%2U==0U); /* 5 Hz: reject */
+        else if(local_state==LOCAL_WAIT_HAND)Board_StatusLed(1U); /* confirmed */
+        else Board_StatusLed(slot<(uint32_t)m->selected*100U && slot%100U<50U);
     }
     return 1U;
 }
 uint8_t MazeRun_LocalExit(ModeMenu *m,uint32_t now){
     if(local_state!=LOCAL_SELECT && local_state!=LOCAL_WAIT_HAND)return 0U;
     local_state=LOCAL_OFF;
+    local_error=0;
     local_reset_hand();
     frame_active=armed_mode=0U;
     ModeMenu_Init(m,Board_ButtonPressed(),now);
@@ -1878,9 +1897,16 @@ static void local_hand_service(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
     }
     if(!local_hand_detect(&s,now))return;
     BT_Printf("MAZE,LOCAL_HAND,l90=%u,threshold=%u\r\n",s.ema10_adc[IR_WALL_L90],local_hand_threshold);
+    local_error=0;
+    local_start_attempt=1U;
     start_with_trigger(m,mpu,resources,now,other_busy,"PA0_L90",LOCAL_COUNTDOWN_SEC);
+    local_start_attempt=0U;
     if(MazeRun_Busy())local_state=LOCAL_RUN;
-    else local_select(now);
+    else{
+        /* Keep the chosen mode frozen; require a new clear-to-hand gesture. */
+        local_reset_hand();
+        local_led_ms=now;
+    }
 }
 static void drain_events(void){
     static const char *const arc_reasons[]={
