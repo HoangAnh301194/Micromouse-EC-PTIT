@@ -1,0 +1,33 @@
+name: Standalone Run Maze regression
+on:
+  workflow_dispatch:
+  push:
+    branches: [giomuadongbac]
+    paths:
+      - 'src/maze_run.c'
+      - 'src/maze_core.c'
+      - 'src/main_runtime.c'
+      - 'src/mode_menu.c'
+      - 'include/maze_run.h'
+      - 'include/maze_core.h'
+      - 'include/mode_menu.h'
+      - 'tests/regression/maze_local_native_test.py'
+      - '.github/workflows/maze-local.yml'
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python tests/regression/maze_local_native_test.py
+      - run: python tests/regression/maze_solver_native_test.py
+  firmware:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install platformio
+      - run: pio run -e mode_menu_96m
