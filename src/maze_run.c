@@ -179,6 +179,9 @@ static float path_last_ir_bias,path_last_correction;
 #ifdef MAZE_DIAG_CONTROLLER
 static void db_reset_leg(void);
 static DB_State db;
+#ifdef MAZE_DIAG_SHARED
+static DiagCalProfile db_profile;
+#endif
 static DB_Recovery db_recovery;
 static DB_RecoveryOutput db_rec_out;
 static DB_Output db_out;
@@ -584,6 +587,12 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
     }
     if(Control_GetWallIRSnapshot(&s)!=IR_WALL_VALID){reject("IR_NOT_READY");return;}
     const char *why=load_cal();if(why){reject(why);return;}
+#ifdef MAZE_DIAG_SHARED
+    if(sm==5U){
+        if(Flash_LoadDiagProfile(&db_profile)!=FLASH_OK){reject("NEED_DIAG_CALIB");return;}
+        for(unsigned k=0;k<6;k++)BT_Printf("MAZE,DIAG_PROFILE_CH,k=%u,on=%u,off=%u\r\n",k,db_profile.open[k]+db_profile.span[k],db_profile.open[k]+db_profile.span[k]*4U/5U);
+    }
+#endif
     if((sm==3U && !plan_fast()) || (sm==4U && !plan_astar()) || (sm==5U && !plan_fast_route(1U))){reject("NO_VERIFIED_ROUTE");return;}
 #ifdef DIAG_BENCH_METHOD
     if(sm==5U && db_planned_mask!=(grid.end_mode?3U:1U)){reject("DIAG_NO_VALID_PATH");return;}
@@ -944,7 +953,7 @@ static void step_smooth_path(void){
             uint16_t a[6]={ir.ema10_adc[IR_WALL_L45],ir.ema10_adc[IR_WALL_R45],
                 ir.ema10_adc[IR_WALL_L0],ir.ema10_adc[IR_WALL_R0],ir.ema10_adc[IR_WALL_L90],ir.ema10_adc[IR_WALL_R90]};
 #ifdef MAZE_DIAG_SHARED
-            db_rec_out=DB_DiagTestStep(&db,&db_recovery,&db_out,2U,2U,ir.scan_count,a,
+            db_rec_out=DB_DiagProfileStep(&db,&db_recovery,&db_out,&db_profile,2U,2U,ir.scan_count,a,
                                       path_distance,remaining,cross,heading_error,gz);
 #else
             db_out=DB_Step(&db,MAZE_DIAG_METHOD,ir.scan_count,a,path_distance,remaining,heading_error);
