@@ -110,6 +110,26 @@ side and a negative value protects the right side. The unit regression
 checks both signs, opposite-cue replacement and the exact release
 boundary. Robot validation of this change is pending.
 
+## Speed rebound after Recovery in Mode 7
+
+Of eight 7000 PPS runs at 08:36–08:38 on 05/12/2026, the first two
+reported `DONE`, one reached the endpoint with `END_NOT_SETTLED`, and
+five reached `RECOVERY_TIMEOUT`. None of the sampled steering commands
+opposed a nonzero `hold_dir`. In the 08:37:52 run the mean wheel command
+rebounded from 4550 to 7000 PPS, then decreased to 4550 PPS again. At
+1.700 s and 689.04 mm, during the second Recovery, gyro Z measured
++220.49°/s while the wheel differential implied −27.8°/s. The operator
+reported contact in the six subsequent runs. The 50 ms gyro and encoder
+samples show the yaw disturbance but leave its contact point and exact
+timing unmeasured. The last run had no comparable large gyro residual.
+
+Mode 7 DIAG now accelerates at 500 mm/s² when speed recovers from an IR
+or Recovery slowdown. A 4550 to 7000 PPS command change takes about
+366 ms at a constant target, versus 92 ms before. From rest and when
+braking, the rate is 2000 mm/s². `resume_ramp=1` marks the slower return
+in `DIAG_REC`. This addresses the speed rebound. Validation must also
+check impacts that occur during Avoidance or Recovery before acceleration.
+
 ## Hardware acceptance sequence (pending physical operator)
 
 1. First test in obstacle-free space, wheels safely clear for sign check

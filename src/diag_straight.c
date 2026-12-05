@@ -83,7 +83,7 @@ static DB_RecoveryOutput test_ro;
 static Flash_FACenter test_fa;
 static TurnArc_Config test_ac;
 static TurnArc_State test_arc;
-static uint8_t test_stage,test_near;
+static uint8_t test_stage,test_near,test_resume_ramp;
 static uint32_t test_scan,test_drops;
 static int32_t test_prev_sum;
 static float test_x,test_y,test_s,test_prev_h,test_cross,test_rem,test_base,test_arc_s;
@@ -92,6 +92,8 @@ static uint16_t test_adc[6];
 #define DT_RAD 0.01745329252f
 #define DT_APPROACH_MM 90.0f
 #define DT_EXIT_MM 90.0f
+#define DT_SPEED_STEP_MM_S 2.0f
+#define DT_RESUME_STEP_MM_S 0.5f
 #endif
 
 static uint32_t lock(void) { uint32_t x = __get_PRIMASK(); __disable_irq(); return x; }
@@ -101,6 +103,18 @@ static float clamp_f(float v, float lo, float hi)
 {
     return (v < lo) ? lo : ((v > hi) ? hi : v);
 }
+
+#ifdef DIAG_BENCH_METHOD
+static float diag_ramp_speed(float base, float target, float speed_scale, uint8_t *resume_ramp)
+{
+    if (speed_scale < 1.0f) *resume_ramp = 1U;
+    uint8_t resuming = *resume_ramp && speed_scale >= 1.0f;
+    float rise = resuming ? DT_RESUME_STEP_MM_S : DT_SPEED_STEP_MM_S;
+    float next = base + clamp_f(target - base, -DT_SPEED_STEP_MM_S, rise);
+    if (resuming && next >= target) *resume_ramp = 0U;
+    return next;
+}
+#endif
 
 static uint8_t cfg_valid(const Diag_Config *c)
 {
@@ -202,6 +216,7 @@ static void diag_begin_arc(uint8_t kind,float h){
     TurnArc_Start(&test_arc,&test_ac,DriveHeading_WrapDeg(start_yaw-h));
     test_arc_s=test_s;
     test_stage=kind==TURN_ARC_SD45?1U:3U;
+    test_resume_ramp=0U;
 }
 #endif
 void DIAG_Start(const ModeMenu *menu, uint8_t resources, uint32_t now)
@@ -277,7 +292,7 @@ void DIAG_Start(const ModeMenu *menu, uint8_t resources, uint32_t now)
     timeout = 4000U + (uint32_t)(2L * tgt * 1000L) / (uint32_t)cfg.speed_pps;
     #ifdef DIAG_BENCH_METHOD
     DB_Reset(&test_db);DB_RecoveryReset(&test_rec);test_out=(DB_Output){0};test_ro=(DB_RecoveryOutput){0};
-    test_stage=cfg.chain?0:2;test_near=0;test_scan=test_drops=0;test_prev_sum=0;
+    test_stage=cfg.chain?0:2;test_near=test_resume_ramp=0U;test_scan=test_drops=0;test_prev_sum=0;
     test_x=cfg.offset_mm;test_y=test_s=test_prev_h=test_cross=test_rem=test_base=test_arc_s=0;
     timeout+=cfg.chain?6000U:0U;
 #endif
@@ -361,7 +376,7 @@ static void diag_shared_tick(float yaw_deg,float gz_dps){
         float target=fmaxf(38,fminf((float)cfg.speed_pps/TURN_ARC_COUNTS_PER_MM,
             sqrtf(end*end+4000*fmaxf(0,test_rem-(end?20:0)))));
         target*=test_ro.speed_scale;
-        test_base+=clamp_f(target-test_base,-2,2);
+        test_base=diag_ramp_speed(test_base,target,test_ro.speed_scale,&test_resume_ramp);
         float base=test_base*TURN_ARC_COUNTS_PER_MM;
         float cap=fminf(cfg.cap_pps,0.4f*base);
         float corr=test_stage==2?test_ro.correction_deg:clamp_f(test_cross*0.4f,-5,5);
@@ -468,6 +483,7 @@ void DIAG_Service(uint32_t now, MPU6050_Handle_t *mpu)
         l45 = last_l45; r45 = last_r45;
 #ifdef DIAG_BENCH_METHOD
         uint8_t stage=test_stage; DB_Output o=test_out; DB_RecoveryOutput rec=test_ro;
+        uint8_t resume_ramp=test_resume_ramp && rec.speed_scale>=1.0f;
         float cross=test_cross,rem_mm=test_rem,s_mm=test_s,px=test_x,py=test_y;
         uint16_t a[6];for(unsigned k=0;k<6;k++)a[k]=test_adc[k];
 #endif
@@ -480,8 +496,8 @@ void DIAG_Service(uint32_t now, MPU6050_Handle_t *mpu)
         float rel_yaw = valid ? DriveHeading_WrapDeg(yaw_deg - start_yaw) : err;
 #ifdef DIAG_BENCH_METHOD
         char line[420];
-        int n=snprintf(line,sizeof line,"DIAG_REC,ms=%lu,stage=%u,s100=%ld,x100=%ld,y100=%ld,cross100=%ld,rem100=%ld,err_cd=%ld,gz_cd=%ld,l45=%u,r45=%u,l0=%u,r0=%u,l90=%u,r90=%u,irpps=%ld,headingpps=%ld,steerpps=%ld,ref_l=%ld,ref_r=%ld,sp_l=%ld,sp_r=%ld,pwm_l=%d,pwm_r=%d,recovery=%u,scale100=%ld,priority=%u,conflict=%u,rec_corr100=%ld,hold_dir=%d\r\n",
-          (unsigned long)(now-started),stage,(long)lroundf(s_mm*100),(long)lroundf(px*100),(long)lroundf(py*100),(long)lroundf(cross*100),(long)lroundf(rem_mm*100),(long)lroundf(err*100),(long)lroundf(gz_dps*100),a[0],a[1],a[2],a[3],a[4],a[5],(long)lroundf(o.steer_pps),(long)lroundf(sh),(long)lroundf(su),(long)lroundf(rl),(long)lroundf(rr),(long)Encoder_GetLeftSpeedPPS(),(long)Encoder_GetRightSpeedPPS(),pwm_l,pwm_r,rec.mode,(long)lroundf(rec.speed_scale*100),o.priority,o.conflict,(long)lroundf(rec.correction_deg*100),o.hold_dir);
+        int n=snprintf(line,sizeof line,"DIAG_REC,ms=%lu,stage=%u,s100=%ld,x100=%ld,y100=%ld,cross100=%ld,rem100=%ld,err_cd=%ld,gz_cd=%ld,l45=%u,r45=%u,l0=%u,r0=%u,l90=%u,r90=%u,irpps=%ld,headingpps=%ld,steerpps=%ld,ref_l=%ld,ref_r=%ld,sp_l=%ld,sp_r=%ld,pwm_l=%d,pwm_r=%d,recovery=%u,scale100=%ld,priority=%u,conflict=%u,rec_corr100=%ld,hold_dir=%d,resume_ramp=%u\r\n",
+          (unsigned long)(now-started),stage,(long)lroundf(s_mm*100),(long)lroundf(px*100),(long)lroundf(py*100),(long)lroundf(cross*100),(long)lroundf(rem_mm*100),(long)lroundf(err*100),(long)lroundf(gz_dps*100),a[0],a[1],a[2],a[3],a[4],a[5],(long)lroundf(o.steer_pps),(long)lroundf(sh),(long)lroundf(su),(long)lroundf(rl),(long)lroundf(rr),(long)Encoder_GetLeftSpeedPPS(),(long)Encoder_GetRightSpeedPPS(),pwm_l,pwm_r,rec.mode,(long)lroundf(rec.speed_scale*100),o.priority,o.conflict,(long)lroundf(rec.correction_deg*100),o.hold_dir,resume_ramp);
         if(n<=0||n>=(int)sizeof line||!BT_TrySendData((const uint8_t*)line,(uint16_t)n))test_drops++;
 #endif
         BT_Printf("DIAG_CSV,ms=%lu,hcells=%u,yaw_cd=%ld,err_cd=%ld,gz_cd=%ld,l45=%u,r45=%u,steer_h=%ld,steer_p=%ld,u=%ld,ref_l=%ld,ref_r=%ld,sp_l=%ld,sp_r=%ld,pwm_l=%d,pwm_r=%d,dl=%ld,dr=%ld,rem=%ld,imu=%u\r\n",
