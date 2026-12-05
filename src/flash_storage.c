@@ -21,6 +21,7 @@
 #define REC_DW 4U
 #define REC_FA 5U
 #define REC_LC 6U
+#define REC_DIAG 7U
 #define REC_COMMIT FLASH_REC_COMMIT
 #define REC_HEADER_BYTES 20U
 #define REC_COMMIT_OFFSET (FLASH_RECORD_SLOT_BYTES - 4U)
@@ -70,7 +71,7 @@ static uint8_t Flash_Valid(uint32_t address, uint32_t expected_type)
   if (h->magic != REC_MAGIC || (h->version_type >> 16U) != REC_VERSION ||
       h->sequence == 0U || h->length == 0U ||
       h->length > FLASH_RECORD_PAYLOAD_MAX) return 0U;
-  if (type != REC_MAP && type != REC_IR && type != REC_MPU && type != REC_DW && type != REC_FA && type != REC_LC) return 0U;
+  if (type != REC_MAP && type != REC_IR && type != REC_MPU && type != REC_DW && type != REC_FA && type != REC_LC && type != REC_DIAG) return 0U;
   if (expected_type != 0U && type != expected_type) return 0U;
   return h->crc == Flash_RecordCrc32(h, (const void *)(address + REC_HEADER_BYTES));
 }
@@ -365,6 +366,20 @@ Flash_Status_t Flash_LoadLCConfig(LC_Config *cfg)
     *cfg=rec.config;return FLASH_OK;
 }
 
+Flash_Status_t Flash_SaveDiagProfile(const DiagCalProfile *p){
+    uint32_t seq=0;
+    if(!DGC_Valid(p) || Flash_IRSequence(&seq)!=FLASH_OK || p->ir_sequence!=seq)return FLASH_ERR_ARG;
+    return Flash_Append(REC_DIAG,p,sizeof *p);
+}
+Flash_Status_t Flash_LoadDiagProfile(DiagCalProfile *p){
+    DiagCalProfile tmp;uint32_t n=0,seq=0;
+    if(!p)return FLASH_ERR_ARG;
+    Flash_Status_t st=Flash_Load(REC_DIAG,&tmp,sizeof tmp,&n);
+    if(st!=FLASH_OK)return st;
+    if(n!=sizeof tmp || !DGC_Valid(&tmp) || Flash_IRSequence(&seq)!=FLASH_OK ||
+       tmp.ir_sequence!=seq)return FLASH_ERR_FORMAT;
+    *p=tmp;return FLASH_OK;
+}
 static uint8_t Flash_FACenterValid(const Flash_FACenter *center)
 {
   return center &&
