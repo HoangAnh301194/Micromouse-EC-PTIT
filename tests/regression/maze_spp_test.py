@@ -9,9 +9,9 @@ import zlib
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 from classic_spp_protocol import (
     WALL_E, WALL_N, WALL_S, WALL_W, MazeState, MazeWriteSession,
-    apply_wall_edits_to_grid, check_ascii_maze_reachable, compute_map1_crc,
-    decode_wall_edits, encode_wall_edits, export_ascii_maze, parse_ascii_maze,
-    wall_edits_from_walls,
+    apply_wall_edits_to_grid, build_mzp1_bytes, check_ascii_maze_reachable, compute_map1_crc,
+    decode_map_restore, decode_wall_edits, encode_map_restore, encode_wall_edits,
+    export_ascii_maze, parse_ascii_maze, wall_edits_from_walls,
 )
 from spp_dual_log import DGC_KEYS, MAZE_KEYS, DualSessionLog, classify_spp_line, sensor_test_csv
 
@@ -373,7 +373,128 @@ def main():
     cfg_fail = feed_mock_line(mz, sess, "MAZE,FLASH,status=FAIL,code=2")
     assert cfg_fail["event"] == "FAILED" and sess.state == "IDLE" and sess.blocks_start()[0] is True
 
-    # Dashboard guard verification (without needing a live Tk window)
+    # V3 Scenario F: cfg_already_flashed set immediately on MAZE,FLASH=OK in WAIT_CFG_ACK
+    sess.clear_failure()
+    emit_map_stream(mz, sess, target_walls, src="MAZE", goal=(1, 1, 2, 2), end_mode=1, known_cells=16)
+    k5, _ = sess.begin_import(mz, 4, target_walls, (2, 2, 3, 3), 2, 5000, 7000)
+    assert k5 == "CFG"
+    feed_mock_line(mz, sess, "MAZE,FLASH,status=OK,code=0")
+    assert sess.cfg_already_flashed is True
+    cfg_to = sess.on_timeout(mz)
+    assert cfg_to["event"] == "FAILED" and "bước 1" in cfg_to["message"]
+
+    # V3 Scenario G: Strict read-back rejects missing MAZE,VALUES, flash=0, and stale MAPK
+    sess.clear_failure()
+    emit_map_stream(mz, sess, target_walls, src="MAZE", goal=(1, 1, 2, 2), end_mode=1, known_cells=16)
+    sess.begin_edit_only(mz, {(0, 0, 1): True})
+    feed_mock_line(mz, sess, "MAZE,FLASH,status=OK,code=0")
+    feed_mock_line(mz, sess, "MAZE,EDIT,status=OK")
+    # Missing MAZE,VALUES before MAP PASS -> MUST fail strict read-back
+    crc_w = compute_map1_crc(4, apply_wall_edits_to_grid(4, target_walls, {(0, 0, 1): True}))
+    w_new = apply_wall_edits_to_grid(4, target_walls, {(0, 0, 1): True})
+    feed_mock_line(mz, sess, f"MAPCFG,w=4,h=4,fmt=1,len=24,crc={crc_w:08X},src=MAZE")
+    for y in range(4):
+        feed_mock_line(mz, sess, f"MAPROW,y={y},hex=" + "".join(f"{w_new[y][x] & 15:X}" for x in range(4)))
+    no_val = feed_mock_line(mz, sess, f"MAPEND,crc={crc_w:08X},rows=4")
+    assert no_val["event"] == "FAILED" and "thiếu gói MAZE,VALUES" in no_val["message"]
+
+    # flash=0 rejected immediately in WAIT_READBACK
+    sess.clear_failure()
+    emit_map_stream(mz, sess, target_walls, src="MAZE", goal=(1, 1, 2, 2), end_mode=1, known_cells=16)
+    sess.begin_edit_only(mz, {(0, 0, 1): True})
+    feed_mock_line(mz, sess, "MAZE,FLASH,status=OK,code=0")
+    feed_mock_line(mz, sess, "MAZE,EDIT,status=OK")
+    f0 = feed_mock_line(mz, sess, "MAZE,VALUES,size=4,gx1=1,gy1=1,gx2=2,gy2=2,end_mode=1,exp_pps=5000,fast_pps=7000,known_cells=16,solved=1,flash=0,busy=0")
+    assert f0["event"] == "FAILED" and "flash=0" in f0["message"]
+
+    # V3 Scenario H: ASCII V3 (??? / ?) randomized walls+known round-trip (2..16) + Atomic Restore (x...; + MAPK)
+    def emit_mapk_stream(mz_obj: MazeState, sess_obj: MazeWriteSession, walls_g, known_g,
+                         goal=(2, 2, 3, 3), end_mode=1, solved=1, runs=2, src="RESTORE", corrupt_crc=False):
+        n_g = len(walls_g)
+        kc = sum(1 for yy in range(n_g) for xx in range(n_g) if (known_g[yy][xx] & 15) == 15)
+        res = emit_map_stream(mz_obj, sess_obj, walls_g, src=src, goal=goal, end_mode=end_mode, known_cells=kc, flash=1)
+        mzp = build_mzp1_bytes(n_g, *goal, end_mode, walls_g, known_g, solved=solved, explore_runs=runs)
+        mcrc = zlib.crc32(mzp) & 0xFFFFFFFF
+        if corrupt_crc:
+            mcrc ^= 0x55
+        m1crc = compute_map1_crc(n_g, walls_g)
+        r = feed_mock_line(
+            mz_obj, sess_obj,
+            f"MAPKCFG,w={n_g},fmt=2,gx1={goal[0]},gy1={goal[1]},gx2={goal[2]},gy2={goal[3]},"
+            f"end_mode={end_mode},solved={solved},runs={runs},len={len(mzp)},crc={mcrc:08X},map1={m1crc:08X},src={src}",
+        )
+        if r:
+            res.append(r)
+        for yy in range(n_g):
+            r = feed_mock_line(mz_obj, sess_obj, f"MAPKROW,y={yy},hex=" + "".join(f"{known_g[yy][xx] & 15:X}" for xx in range(n_g)))
+            if r:
+                res.append(r)
+        r = feed_mock_line(mz_obj, sess_obj, f"MAPKEND,crc={mcrc:08X},rows={n_g}")
+        if r:
+            res.append(r)
+        return res
+
+    rng3 = random.Random(20261210)
+    for n3 in range(2, 17):
+        w3 = MazeState._boundary(n3)
+        k3 = MazeState._boundary(n3)
+        for yy in range(n3):
+            for xx in range(n3):
+                if yy < n3 - 1:
+                    rv = rng3.random()
+                    if rv < 0.35:
+                        w3[yy][xx] |= WALL_N; w3[yy + 1][xx] |= WALL_S
+                        k3[yy][xx] |= WALL_N; k3[yy + 1][xx] |= WALL_S
+                    elif rv < 0.70:
+                        k3[yy][xx] |= WALL_N; k3[yy + 1][xx] |= WALL_S
+                if xx < n3 - 1:
+                    rv = rng3.random()
+                    if rv < 0.35:
+                        w3[yy][xx] |= WALL_E; w3[yy][xx + 1] |= WALL_W
+                        k3[yy][xx] |= WALL_E; k3[yy][xx + 1] |= WALL_W
+                    elif rv < 0.70:
+                        k3[yy][xx] |= WALL_E; k3[yy][xx + 1] |= WALL_W
+        st3 = MazeState(n=n3, walls=w3, known=k3, known_complete=True, goal_rect=MazeState._center_goal(n3))
+        st3.source = "RESTORE"
+        st3.map_crc = compute_map1_crc(n3, w3)
+        st3.config = {
+            "size": n3, "gx1": st3.goal_rect[0], "gy1": st3.goal_rect[1],
+            "gx2": st3.goal_rect[2], "gy2": st3.goal_rect[3], "end_mode": 1,
+            "exp_pps": 5000, "fast_pps": 7000,
+            "known_cells": sum(1 for yy in range(n3) for xx in range(n3) if k3[yy][xx] == 15),
+            "solved": 0, "flash": 1, "busy": 0,
+        }
+        v3_txt = export_ascii_maze(st3)
+        p3 = parse_ascii_maze(v3_txt)
+        assert p3["n"] == n3 and p3["walls"] == w3 and p3["known"] == k3
+
+    # Atomic Restore end-to-end mock SPP (preserving unknown edges!)
+    w_part = MazeState._boundary(4)
+    k_part = MazeState._boundary(4)
+    w_part[0][0] |= WALL_E; w_part[0][1] |= WALL_W
+    k_part[0][0] |= WALL_E | WALL_N; k_part[0][1] |= WALL_W; k_part[1][0] |= WALL_S
+    sess.clear_failure()
+    emit_map_stream(mz, sess, target_walls, src="MAZE", goal=(1, 1, 2, 2), end_mode=1, known_cells=16)
+    x_frame = sess.begin_restore(mz, 4, w_part, k_part, (2, 2, 3, 3), 2)
+    assert x_frame.startswith(b"x") and x_frame.endswith(b";")
+    dec_x = decode_map_restore(x_frame)
+    assert dec_x["walls"] == w_part and dec_x["known"] == k_part and dec_x["goal_rect"] == (2, 2, 3, 3)
+    feed_mock_line(mz, sess, "MAZE,FLASH,status=OK,code=0")
+    ack_x = feed_mock_line(mz, sess, "MAZE,RESTORE,status=OK")
+    assert ack_x["event"] == "ACK" and sess.state == "WAIT_READBACK"
+    rb_x = emit_mapk_stream(mz, sess, w_part, k_part, goal=(2, 2, 3, 3), end_mode=2, solved=0, src="RESTORE")
+    assert len(rb_x) == 1 and rb_x[0]["event"] == "VERIFIED"
+    assert mz.known == k_part and mz.known_complete is True and sess.state == "IDLE"
+
+    # Corrupted MAPK CRC must fail verification and block Start!
+    sess.clear_failure()
+    sess.begin_restore(mz, 4, w_part, k_part, (2, 2, 3, 3), 2)
+    feed_mock_line(mz, sess, "MAZE,FLASH,status=OK,code=0")
+    feed_mock_line(mz, sess, "MAZE,RESTORE,status=OK")
+    bad_mk = emit_mapk_stream(mz, sess, w_part, k_part, goal=(2, 2, 3, 3), end_mode=2, solved=0, src="RESTORE", corrupt_crc=True)
+    assert len(bad_mk) == 1 and bad_mk[0]["event"] == "FAILED" and sess.blocks_start()[0] is True
+
+    # Global Dashboard Guard verification (TASK 02: send_menu, quick_select_mode, send_test_control, SPPReader.tx_guard, Reset Display)
     import classic_spp_dashboard as dash_mod
 
     class _Var:
@@ -384,10 +505,16 @@ def main():
         def set(self, val):
             self.v = val
 
+    sent_cmds = []
+    reader = dash_mod.SPPReader(None)
+    reader.thread = type("Alive", (), {"is_alive": lambda self: True})()
+    reader._enqueue = lambda cmd: (sent_cmds.append(cmd), True)[1]
+
     fake_app = type("FakeApp", (), {})()
+    fake_app.reader = reader
     fake_app.menu_ready = True
     fake_app.maze_running = False
-    fake_app.maze_armed = 0  # Not armed on a Maze mode
+    fake_app.maze_armed = 0
     fake_app.wall_save_timer = None
     fake_app.maze_write = MazeWriteSession()
     fake_app.maze = MazeState(n=4)
@@ -396,11 +523,16 @@ def main():
     fake_app.wall_draft = {(0, 0, 0): True}
     fake_app.maze_note = _Var("")
     fake_app.wall_note = _Var("")
+    fake_app.status = _Var("")
+    fake_app.map_status = _Var("")
     fake_app.maze_recheck = _Var(False)
+    fake_app.active_test_name = "Double Wall Forward"
     fake_app._maze_write_busy = lambda: dash_mod.Dashboard._maze_write_busy(fake_app)
     fake_app._maze_wall_save_ready = lambda: dash_mod.Dashboard._maze_wall_save_ready(fake_app)
+    fake_app._reader_tx_blocked = lambda cmd: dash_mod.Dashboard._reader_tx_blocked(fake_app, cmd)
+    reader.tx_guard = fake_app._reader_tx_blocked
 
-    assert not fake_app._maze_wall_save_ready()  # Blocked when maze_armed == 0
+    assert not fake_app._maze_wall_save_ready()
     fake_app.maze_armed = 2
     assert fake_app._maze_wall_save_ready()
 
@@ -411,8 +543,26 @@ def main():
     assert "WAIT_READBACK" in fake_app.maze_note.get()
     dash_mod.Dashboard._maze_select(fake_app, "RUN_SLOW")
     assert "Đang ghi hoặc xác minh Flash" in fake_app.maze_note.get()
+    assert dash_mod.Dashboard.send_menu(fake_app, b"G") is False
+    assert dash_mod.Dashboard.send_menu(fake_app, b"N") is False
+    assert reader.send_menu(b"G") is False
+    dash_mod.Dashboard.quick_select_mode(fake_app, "RUN_SLOW")
+    assert "không thể chuyển mode" in fake_app.status.get()
+    dash_mod.Dashboard.send_test_control(fake_app, b"G")
+    assert "chỉ cho phép Stop (P)" in fake_app.status.get()
+    # Emergency Stop b"P" MUST always pass!
+    assert reader.send_menu(b"P") is True and sent_cmds[-1] == b"P"
+    assert dash_mod.Dashboard.send_menu(fake_app, b"P") is True and sent_cmds[-1] == b"P"
 
-    print("PASS ASCII map export/import round-trip (2..16), validation, BFS, and mock SPP write/verify")
+    # Reset display MUST NOT clear verify_failed!
+    fake_app.maze_write.state = "IDLE"
+    fake_app.maze_write.verify_failed = True
+    fake_app.maze_write.last_error = "CRC mismatch"
+    dash_mod.Dashboard.reset_map(fake_app)
+    assert fake_app.maze_write.verify_failed is True and fake_app.maze_write.blocks_start()[0] is True
+    assert reader.send_menu(b"G") is False
+
+    print("PASS ASCII V3 export/import/restore (2..16), strict read-back, global SPP guards, and mock fault injection")
 
 if __name__ == "__main__":
     main()

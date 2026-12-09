@@ -4,6 +4,21 @@
 
 **Nguyên tắc:** trạng thái *đã bàn giao* chỉ áp dụng trong phạm vi đã kiểm tra; CI PASS không thay thế phép đo trên MCU và encoder có xung không chứng minh đã đo được điện áp/dòng điện. Khi có kết quả mới, cập nhật hồ sơ này và giữ nguyên các log gốc.
 
+## Backup/Restore đầy đủ MazeGrid (V2/V3) & Acceptance Review V3 (10/12/2026 — `giomuadongbac`)
+
+- **Firmware STM32 (`src/maze_run.c`, giữ nguyên `src/maze_core.c` và các module PID/Motion/TurnArc/Diagonal/Planner):**
+  - **MAP V2 Export (`MAPKCFG/MAPKROW/MAPKEND`):** `queue_map()` / `map_service()` vẫn phát `MAP1` (`MAPCFG/MAPROW/MAPEND`, `fmt=1`) tương thích ngược hoàn toàn, sau đó phát tiếp `MAPKCFG,w=...,fmt=2,gx1=...,gy1=...,gx2=...,gy2=...,end_mode=...,solved=...,runs=...,len=...,crc=...,map1=...,src=...` + `MAPKROW` + `MAPKEND` chứa `known[y][x]` và CRC32 toàn bộ `MZP1`.
+  - **Atomic Restore (`x<HEX_MZP1><CRC10>;`):** Dùng ký tự lệnh `'x'` chưa có xung đột (`BT_RX=256B`, `restore_frame[1066B]`, timeout khung 3000 ms). `apply_map_restore()` kiểm tra mode Maze + motor khóa + `Control_IsRunning()`, giải mã hex & kiểm tra CRC32, xác thực biên ngoài + đối xứng `walls/known` qua `Maze_DeserializePersist(&candidate, ...)`, **luôn tính lại `solved_flag`** qua `Maze_IsOptimalConverged(&candidate)`, gọi `save_map(&candidate, resources)` **đúng 1 lần** (append-only 1 KiB slot, ghi `REC_COMMIT` cuối cùng), và chỉ gán `grid = candidate; px = py = dir = 0;` sau khi `FLASH_OK`.
+- **Host Python & UI (`tools/classic_spp_protocol.py`, `tools/classic_spp_dashboard.py`):**
+  - **TASK 01/03 (Strict Read-back & Failure Handling):** `MazeWriteSession` bắt buộc nhận gói `MAZE,VALUES` mới sau ACK với `flash=1` và `known_cells` khớp kỳ vọng; `cfg_already_flashed` bật ngay khi nhận `MAZE,FLASH=OK` ở bước `z...;`; chạy BFS trên `target_goal` thực tế; `begin_restore` chờ `MAPK PASS` để xác minh cả `walls`, `known`, `Goal`, `end_mode`, `known_cells`, `flash=1`.
+  - **TASK 02 (Global Transaction Guard):** Chặn lệnh Start/đổi mode/test qua `Dashboard.send_menu`, `quick_select_mode`, `send_test_control` và `SPPReader.tx_guard` khi đang ghi/xác minh hoặc sau `verify_failed`, luôn cho phép **Emergency Stop `b"P"`**, và `reset_map()` không xóa `verify_failed`.
+  - **TASK 06 (ASCII V3):** Hỗ trợ `???` (ngang) và `?` (dọc) cho `unknown`, tương thích ngược file cũ, tách **Import Complete...** (cấm `???`/`?`) và **Restore State...** (gửi `x...;` nguyên tử bảo toàn `unknown`), vẽ cạnh `unknown` bằng nét đứt trên canvas.
+- **Trạng thái xác minh tách bạch (10/12/2026):**
+  - *Biên dịch PlatformIO (`PASS`):* `genericSTM32F411CE` (`5.7%` RAM `7,428 B` / `19.2%` Flash `50,280 B`) và `mode_menu_96m` (`47.2%` RAM `61,816 B` / `64.5%` Flash `169,036 B`) đều **SUCCESS**.
+  - *Regression Python & Native C (`PASS`):* `py_compile` (5 tool), `maze_spp_test.py`, `maze_restore_native_test.py` (Python ↔ C `MZP1` round-trip `2..16`, `solved_flag` recompute, mô phỏng mất nguồn Flash slot), `classic_spp_protocol_test.py` (`10/10`), `classic_spp_rate_pipeline_test.py` (`13/13`), `spp_dual_log_test.py`, `spp_handshake_test.py`, `calibration_hub_spp_test.py`, `flash_map_protocol_test.py`, `flash_record_native_test.py`, `maze_path_native_test.py` đều **PASS (`EXIT=0`)**.
+  - *Lỗi legacy có sẵn từ baseline `6f74f97` (không phải regression mới):* `maze_solver_native_test.py` (`visited && known==15`), `maze_arc_native_test.py` (`try_smooth_path()`), `maze_local_native_test.py` (thiếu stub linker MinGW).
+  - *Nghiệm thu trên STM32 thật (`CHƯA THỰC HIỆN`):* chưa nạp firmware mới lên STM32F411CE và chưa test Export/Import/Restore trên phần cứng thật.
+
 ## Export Map & Import hoàn chỉnh ASCII qua Classic SPP — Acceptance Review V2 (09/12/2026 — `giomuadongbac`)
 
 - **Phạm vi triển khai host Python (`tools/classic_spp_protocol.py`, `tools/classic_spp_dashboard.py`, `tests/regression/maze_spp_test.py`, `docs/mode_menu/README.md`) — chưa sửa firmware C (`src/maze_run.c`, `src/maze_core.c`):**
