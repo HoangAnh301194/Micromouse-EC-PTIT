@@ -4,6 +4,7 @@ No serial, GUI, firmware, or Bluetooth dependency: can replay saved logs offline
 """
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass, field
 import re
 import zlib
@@ -50,6 +51,106 @@ def encode_wall_edits(n: int, map_crc: int, edits: dict[tuple[int, int, int], bo
     return b"w" + body + f"{zlib.crc32(body):010d};".encode("ascii")
 
 
+def decode_wall_edits(n: int, frame: bytes) -> tuple[int, dict[tuple[int, int, int], bool]]:
+    """Inverse of encode_wall_edits: verify length/CRC32 and unpack ternary N/E edge edits."""
+    if not (2 <= n <= 16):
+        raise ValueError(f"Invalid maze size n={n}")
+    if not frame.startswith(b"w") or not frame.endswith(b";"):
+        raise ValueError("Invalid wall edit framing")
+    inner = frame[1:-1].decode("ascii")
+    edges = 2 * n * (n - 1)
+    body_len = 10 + (edges + 2) // 3
+    if len(inner) != body_len + 10:
+        raise ValueError(f"Unexpected frame length {len(inner)} != {body_len + 10}")
+    body_str = inner[:body_len]
+    base_crc_str = body_str[:10]
+    frame_crc_str = inner[body_len:]
+    if not (base_crc_str.isdigit() and frame_crc_str.isdigit()):
+        raise ValueError("Non-digit CRC in wall edit frame")
+    if (zlib.crc32(body_str.encode("ascii")) & 0xFFFFFFFF) != int(frame_crc_str):
+        raise ValueError("Frame CRC32 mismatch")
+    edits: dict[tuple[int, int, int], bool] = {}
+    idx = 0
+    packed = 0
+    for y in range(n):
+        for x in range(n):
+            for d in (0, 1):
+                if (d == 0 and y == n - 1) or (d == 1 and x == n - 1):
+                    continue
+                if idx % 3 == 0:
+                    ch = body_str[10 + idx // 3]
+                    pos = WALL_EDIT_DIGITS.find(ch)
+                    if pos < 0:
+                        raise ValueError(f"Invalid ternary digit {ch!r}")
+                    packed = pos
+                val = packed % 3
+                packed //= 3
+                idx += 1
+                if val == 1:
+                    edits[(x, y, d)] = False
+                elif val == 2:
+                    edits[(x, y, d)] = True
+    if packed != 0:
+        raise ValueError("Non-zero padding in final ternary digit")
+    return int(base_crc_str), edits
+
+
+def compute_map1_crc(n: int, walls: list[list[int]]) -> int:
+    """Compute STM32 MAP1 CRC32 over header + row-major low-nibble wall bits."""
+    raw = b"MAP1" + bytes((n, n, 0, 0)) + bytes((walls[y][x] & 0x0F) for y in range(n) for x in range(n))
+    return zlib.crc32(raw) & 0xFFFFFFFF
+
+
+def apply_wall_edits_to_grid(
+    n: int, walls: list[list[int]], edits: dict[tuple[int, int, int], bool]
+) -> list[list[int]]:
+    """Return updated walls grid applying internal N/E edge edits symmetrically."""
+    out = [row[:] for row in walls]
+    for (x, y, d), wall in edits.items():
+        if not (0 <= x < n and 0 <= y < n) or d not in (0, 1):
+            continue
+        if (d == 0 and y == n - 1) or (d == 1 and x == n - 1):
+            continue
+        bit = WALL_N if d == 0 else WALL_E
+        opp = WALL_S if d == 0 else WALL_W
+        nx, ny = (x, y + 1) if d == 0 else (x + 1, y)
+        if wall:
+            out[y][x] |= bit
+            out[ny][nx] |= opp
+        else:
+            out[y][x] &= ~bit
+            out[ny][nx] &= ~opp
+    return out
+
+
+def check_ascii_maze_reachable(
+    n: int, walls: list[list[int]], goal_rect: tuple[int, int, int, int]
+) -> bool:
+    """BFS from Start (0,0) to any cell in goal_rect across symmetric open edges."""
+    gx1, gy1, gx2, gy2 = goal_rect
+    if gx1 <= 0 <= gx2 and gy1 <= 0 <= gy2:
+        return True
+    seen = {(0, 0)}
+    q = deque([(0, 0)])
+    while q:
+        x, y = q.popleft()
+        w = walls[y][x]
+        for dx, dy, bit, opp in (
+            (0, 1, WALL_N, WALL_S),
+            (1, 0, WALL_E, WALL_W),
+            (0, -1, WALL_S, WALL_N),
+            (-1, 0, WALL_W, WALL_E),
+        ):
+            nx, ny = x + dx, y + dy
+            if 0 <= nx < n and 0 <= ny < n and (nx, ny) not in seen:
+                if not (w & bit) and not (walls[ny][nx] & opp):
+                    if gx1 <= nx <= gx2 and gy1 <= ny <= gy2:
+                        return True
+                    seen.add((nx, ny))
+                    q.append((nx, ny))
+    return False
+
+
 def wall_edits_from_walls(n: int, walls: list[list[int]]) -> dict[tuple[int, int, int], bool]:
     """Return internal N/E edge states for all cells so STM32 marks every edge known."""
     edits: dict[tuple[int, int, int], bool] = {}
@@ -65,25 +166,26 @@ def wall_edits_from_walls(n: int, walls: list[list[int]]) -> dict[tuple[int, int
 def export_ascii_maze(maze: "MazeState", draft: dict[tuple[int, int, int], bool] | None = None) -> str:
     """Render MazeState (with optional wall draft) as a human-editable ASCII grid."""
     n = maze.n
-    walls = [row[:] for row in maze.walls]
-    if draft:
-        for (x, y, d), wall in draft.items():
-            if not (0 <= x < n and 0 <= y < n) or d not in (0, 1):
-                continue
-            bit = WALL_N if d == 0 else WALL_E
-            opp = WALL_S if d == 0 else WALL_W
-            nx, ny = (x, y + 1) if d == 0 else (x + 1, y)
-            if wall:
-                walls[y][x] |= bit
-                if 0 <= nx < n and 0 <= ny < n:
-                    walls[ny][nx] |= opp
-            else:
-                walls[y][x] &= ~bit
-                if 0 <= nx < n and 0 <= ny < n:
-                    walls[ny][nx] &= ~opp
+    walls = apply_wall_edits_to_grid(n, maze.walls, draft) if draft else [row[:] for row in maze.walls]
     gx1, gy1, gx2, gy2 = maze.goal_rect or maze._center_goal(n)
     end_mode = maze.config.get("end_mode", 1)
-    lines = [f"# size={n} goal={gx1},{gy1},{gx2},{gy2} end_mode={end_mode} source={maze.source}"]
+    synced = maze.map_crc is not None and maze.pending_map is None and maze.source != "WAITING"
+    known_cells = maze.config.get("known_cells") if maze.config.get("size") == n else None
+    header_parts = [
+        f"# size={n}",
+        f"goal={gx1},{gy1},{gx2},{gy2}",
+        f"end_mode={end_mode}",
+        f"source={maze.source}",
+    ]
+    if not synced:
+        header_parts.extend(["complete=0", "synced=0", "WARNING=UNSYNCED_MAP"])
+    elif known_cells is not None and known_cells < n * n:
+        header_parts.extend(["complete=0", f"known_cells={known_cells}/{n * n}", "WARNING=MAP1_OMITS_UNKNOWN"])
+    elif known_cells is not None and known_cells >= n * n and not draft:
+        header_parts.extend(["complete=1", f"known_cells={known_cells}/{n * n}"])
+    else:
+        header_parts.append("complete=0")
+    lines = [" ".join(header_parts)]
     lines.append("+" + "".join("---+" if (walls[n - 1][x] & WALL_N) else "   +" for x in range(n)))
     for y in range(n - 1, -1, -1):
         row_cells = ["|" if (walls[y][0] & WALL_W) else " "]
@@ -104,10 +206,11 @@ def export_ascii_maze(maze: "MazeState", draft: dict[tuple[int, int, int], bool]
 
 
 def parse_ascii_maze(text: str) -> dict:
-    """Parse a human-editable ASCII grid (.map/.txt) into size, walls, goal_rect, end_mode."""
+    """Parse and validate a human-editable ASCII grid (.map/.txt)."""
+    clean_text = text.lstrip("\ufeff")
     meta: dict[str, str] = {}
     grid_lines: list[str] = []
-    for raw in text.splitlines():
+    for raw in clean_text.splitlines():
         stripped = raw.rstrip()
         if not stripped:
             continue
@@ -169,27 +272,63 @@ def parse_ascii_maze(text: str) -> dict:
             else:
                 raise ValueError(f"Dòng ô {2 * r + 2}, cột {4 * c + 1}: '{ch}' không hợp lệ (chỉ dùng '|' hoặc ' ').")
             if c < n:
-                cell_txt = line[4 * c + 1:4 * c + 4].strip().upper()
-                if cell_txt == "G":
+                cell_raw = line[4 * c + 1:4 * c + 4]
+                cell_tok = cell_raw.strip()
+                if cell_tok == "":
+                    pass
+                elif cell_tok.upper() == "G":
                     goal_cells.append((c, y))
+                elif cell_tok.upper() == "S":
+                    if (c, y) != (0, 0):
+                        raise ValueError(f"Ký tự 'S' (Start) chỉ được đặt ở (0,0), không hợp lệ tại ({c},{y}).")
+                elif cell_tok == ".":
+                    pass
+                else:
+                    raise ValueError(
+                        f"Ký tự ô không hợp lệ '{cell_raw}' tại ({c},{y}); chỉ cho phép trống, 'S', 'G', '.'."
+                    )
         v_walls.append(row_v)
+
+    for x in range(n):
+        if not h_walls[0][x]:
+            raise ValueError(f"Thiếu tường biên Bắc tại ({x},{n - 1}).")
+        if not h_walls[n][x]:
+            raise ValueError(f"Thiếu tường biên Nam tại ({x},0).")
+    for r in range(n):
+        y = n - 1 - r
+        if not v_walls[r][0]:
+            raise ValueError(f"Thiếu tường biên Tây tại (0,{y}).")
+        if not v_walls[r][n]:
+            raise ValueError(f"Thiếu tường biên Đông tại ({n - 1},{y}).")
 
     walls = [[0 for _ in range(n)] for _ in range(n)]
     for y in range(n):
         r = n - 1 - y
         for x in range(n):
             w = 0
-            if h_walls[r][x] or y == n - 1:
+            if h_walls[r][x]:
                 w |= WALL_N
-            if h_walls[r + 1][x] or y == 0:
+            if h_walls[r + 1][x]:
                 w |= WALL_S
-            if v_walls[r][x] or x == 0:
+            if v_walls[r][x]:
                 w |= WALL_W
-            if v_walls[r][x + 1] or x == n - 1:
+            if v_walls[r][x + 1]:
                 w |= WALL_E
             walls[y][x] = w
 
-    goal_rect = None
+    grid_goal: tuple[int, int, int, int] | None = None
+    if goal_cells:
+        xs = [p[0] for p in goal_cells]
+        ys = [p[1] for p in goal_cells]
+        gx1, gy1, gx2, gy2 = min(xs), min(ys), max(xs), max(ys)
+        expected_area = (gx2 - gx1 + 1) * (gy2 - gy1 + 1)
+        if len(set(goal_cells)) != expected_area:
+            raise ValueError("Các ô 'G' trên lưới không tạo thành hình chữ nhật đặc liên tục.")
+        if gx2 == 0 and gy2 == 0:
+            raise ValueError("Goal không được chỉ nằm tại ô Start (0,0).")
+        grid_goal = (gx1, gy1, gx2, gy2)
+
+    header_goal: tuple[int, int, int, int] | None = None
     if "goal" in meta:
         parts = meta["goal"].split(",")
         if len(parts) != 4:
@@ -200,13 +339,24 @@ def parse_ascii_maze(text: str) -> dict:
             raise ValueError("Header # goal=... chứa số không hợp lệ.") from exc
         if not (0 <= gx1 <= gx2 < n and 0 <= gy1 <= gy2 < n):
             raise ValueError("Header # goal=... nằm ngoài kích thước lưới.")
-        goal_rect = (gx1, gy1, gx2, gy2)
-    elif goal_cells:
-        xs = [p[0] for p in goal_cells]
-        ys = [p[1] for p in goal_cells]
-        goal_rect = (min(xs), min(ys), max(xs), max(ys))
+        if gx2 == 0 and gy2 == 0:
+            raise ValueError("Goal trong header không được chỉ nằm tại ô Start (0,0).")
+        header_goal = (gx1, gy1, gx2, gy2)
+
+    warnings: list[str] = []
+    if header_goal is not None and grid_goal is not None and header_goal != grid_goal:
+        warnings.append(
+            f"Goal trong header {header_goal} khác các ô 'G' trên lưới {grid_goal}; ưu tiên theo header."
+        )
+    if header_goal is not None:
+        goal_rect = header_goal
+        goal_source = "header"
+    elif grid_goal is not None:
+        goal_rect = grid_goal
+        goal_source = "grid"
     else:
         goal_rect = MazeState._center_goal(n)
+        goal_source = "default"
 
     end_mode = None
     if "end_mode" in meta:
@@ -214,10 +364,30 @@ def parse_ascii_maze(text: str) -> dict:
             em = int(meta["end_mode"])
         except ValueError as exc:
             raise ValueError("Header # end_mode=... không hợp lệ.") from exc
-        if em in (0, 1, 2):
-            end_mode = em
+        if em not in (0, 1, 2):
+            raise ValueError(f"Header # end_mode={em} không hợp lệ (chỉ nhận 0, 1, 2).")
+        end_mode = em
 
-    return {"n": n, "walls": walls, "goal_rect": goal_rect, "end_mode": end_mode}
+    warn_tag = meta.get("warning", "")
+    if meta.get("complete") == "0" or "MAP1_OMITS_UNKNOWN" in warn_tag or "UNSYNCED_MAP" in warn_tag:
+        warnings.append(
+            "File có đánh dấu chưa hoàn chỉnh/chưa đồng bộ từ MAP1 (MAP1 không lưu trạng thái cạnh unknown)."
+        )
+
+    reachable = check_ascii_maze_reachable(n, walls, goal_rect)
+    if not reachable:
+        warnings.append("Không tìm thấy đường đi từ Start (0,0) tới Goal.")
+
+    return {
+        "n": n,
+        "walls": walls,
+        "goal_rect": goal_rect,
+        "goal_source": goal_source,
+        "end_mode": end_mode,
+        "reachable": reachable,
+        "warnings": warnings,
+        "meta": meta,
+    }
 
 
 class LineFramer:
@@ -311,6 +481,9 @@ class MazeState:
                 v = kv_fields(line)
                 keys = ("size","gx1","gy1","gx2","gy2","end_mode","exp_pps","fast_pps")
                 cfg = {k:int(v[k]) for k in keys}
+                for opt in ("known_cells", "solved", "flash", "busy"):
+                    if opt in v:
+                        cfg[opt] = int(v[opt])
                 n,a,b,c,d = (cfg[k] for k in keys[:5])
                 if (not 2<=n<=16 or not 0<=a<=c<n or not 0<=b<=d<n or (c==0 and d==0)
                     or cfg["end_mode"] not in (0,1,2) or not 1200<=cfg["exp_pps"]<=6000
@@ -613,3 +786,294 @@ def parse_spp_control_line(line: str) -> dict | None:
         }
 
     return None
+
+
+@dataclass
+class MazeWriteSession:
+    """Two-step (optional z...; config + w...; wall edit) write & read-back verifier."""
+
+    state: str = "IDLE"
+    verify_failed: bool = False
+    last_error: str = ""
+    expected_n: int | None = None
+    expected_walls: list[list[int]] | None = None
+    expected_crc: int | None = None
+    expected_goal: tuple[int, int, int, int] | None = None
+    expected_end_mode: int | None = None
+    expected_known_cells: int | None = None
+    pending_edits: dict[tuple[int, int, int], bool] | None = None
+    target_cfg: tuple[int, int, int, int, int, int, int, int] | None = None
+    cfg_flashed: bool = False
+    cfg_values_ok: bool = False
+    cfg_map_crc: int | None = None
+    cfg_already_flashed: bool = False
+    edit_flashed: bool | None = None
+    readback_values_seen: bool = False
+
+    @property
+    def busy(self) -> bool:
+        return self.state != "IDLE"
+
+    def clear_failure(self) -> None:
+        if not self.busy:
+            self.verify_failed = False
+            self.last_error = ""
+
+    def blocks_start(self) -> tuple[bool, str]:
+        if self.busy:
+            return True, f"Đang chờ ghi/xác minh Flash ({self.state}). Chưa thể Start."
+        if self.verify_failed:
+            return True, (
+                f"Lần ghi/xác minh bản đồ gần nhất thất bại ({self.last_error}). "
+                "Hãy kiểm tra, đồng bộ lại bản đồ hoặc ghi lại Flash trước khi Start."
+            )
+        return False, ""
+
+    @staticmethod
+    def build_config_frame(
+        n: int, gx1: int, gy1: int, gx2: int, gy2: int, end_mode: int, exp_pps: int, fast_pps: int
+    ) -> bytes:
+        vals = (n, gx1, gy1, gx2, gy2, end_mode, exp_pps, fast_pps)
+        return ("z" + "".join(f"{x:05d}" for x in vals) + ";").encode("ascii")
+
+    def begin_edit_only(self, maze: MazeState, edits: dict[tuple[int, int, int], bool]) -> bytes:
+        if maze.map_crc is None:
+            raise ValueError("Chưa có CRC bản đồ từ STM32.")
+        self.expected_n = maze.n
+        self.expected_walls = apply_wall_edits_to_grid(maze.n, maze.walls, edits)
+        self.expected_crc = compute_map1_crc(maze.n, self.expected_walls)
+        self.expected_goal = (
+            (maze.config["gx1"], maze.config["gy1"], maze.config["gx2"], maze.config["gy2"])
+            if "gx1" in maze.config
+            else maze.goal_rect
+        )
+        self.expected_end_mode = maze.config.get("end_mode")
+        self.expected_known_cells = None
+        self.pending_edits = dict(edits)
+        self.target_cfg = None
+        self.cfg_flashed = False
+        self.cfg_values_ok = False
+        self.cfg_map_crc = None
+        self.cfg_already_flashed = False
+        self.edit_flashed = None
+        self.readback_values_seen = False
+        self.verify_failed = False
+        self.last_error = ""
+        self.state = "WAIT_EDIT_ACK"
+        return encode_wall_edits(maze.n, maze.map_crc, edits)
+
+    def begin_import(
+        self,
+        maze: MazeState,
+        target_n: int,
+        target_walls: list[list[int]],
+        target_goal: tuple[int, int, int, int] | None,
+        target_end_mode: int | None,
+        exp_pps: int,
+        fast_pps: int,
+        mark_all_known: bool = True,
+    ) -> tuple[str, bytes]:
+        cur_cfg = maze.config
+        if not cur_cfg:
+            raise ValueError("Chưa nhận đủ MAZE,VALUES từ STM32 để đối chiếu Goal/End Mode.")
+        cur_goal = (cur_cfg["gx1"], cur_cfg["gy1"], cur_cfg["gx2"], cur_cfg["gy2"])
+        cur_end = cur_cfg["end_mode"]
+        goal = target_goal if target_goal is not None else cur_goal
+        end_mode = target_end_mode if target_end_mode is not None else cur_end
+
+        edits = wall_edits_from_walls(target_n, target_walls)
+        expected_walls = apply_wall_edits_to_grid(target_n, target_walls, edits)
+        expected_crc = compute_map1_crc(target_n, expected_walls)
+
+        self.expected_n = target_n
+        self.expected_walls = expected_walls
+        self.expected_crc = expected_crc
+        self.expected_goal = goal
+        self.expected_end_mode = end_mode
+        self.expected_known_cells = target_n * target_n if mark_all_known else None
+        self.pending_edits = dict(edits)
+        self.cfg_flashed = False
+        self.cfg_values_ok = False
+        self.cfg_map_crc = None
+        self.cfg_already_flashed = False
+        self.edit_flashed = None
+        self.readback_values_seen = False
+        self.verify_failed = False
+        self.last_error = ""
+
+        needs_cfg = (cur_cfg.get("size") != target_n or cur_goal != goal or cur_end != end_mode)
+        if needs_cfg:
+            self.target_cfg = (target_n, goal[0], goal[1], goal[2], goal[3], end_mode, exp_pps, fast_pps)
+            self.state = "WAIT_CFG_ACK"
+            return "CFG", self.build_config_frame(*self.target_cfg)
+
+        if maze.map_crc is None:
+            raise ValueError("Chưa có CRC bản đồ hiện tại từ STM32.")
+        self.target_cfg = None
+        self.state = "WAIT_EDIT_ACK"
+        return "EDIT", encode_wall_edits(target_n, maze.map_crc, edits)
+
+    def _fail(self, reason: str, *, query_map: bool = False) -> dict:
+        suffix = (
+            " (CẢNH BÁO: Cấu hình Size/Goal/End Mode đã ghi Flash ở bước 1 nhưng bước ghi tường thất bại — trạng thái Flash không đồng bộ!)"
+            if self.cfg_already_flashed
+            else ""
+        )
+        msg = f"{reason}{suffix}"
+        self.state = "IDLE"
+        self.verify_failed = True
+        self.last_error = msg
+        self.cfg_already_flashed = False
+        return {"event": "FAILED", "message": msg, "query_map": query_map}
+
+    def _verify_readback(self, maze: MazeState) -> list[str]:
+        errors: list[str] = []
+        if maze.n != self.expected_n:
+            errors.append(f"size nhận={maze.n} != kỳ vọng={self.expected_n}")
+        if maze.map_crc != self.expected_crc:
+            got_crc = f"{maze.map_crc:08X}" if maze.map_crc is not None else "None"
+            exp_crc = f"{self.expected_crc:08X}" if self.expected_crc is not None else "None"
+            errors.append(f"CRC={got_crc} != kỳ vọng={exp_crc}")
+        if self.expected_walls is not None and maze.n == len(self.expected_walls):
+            diffs = [
+                (x, y, maze.walls[y][x] & 15, self.expected_walls[y][x] & 15)
+                for y in range(maze.n)
+                for x in range(maze.n)
+                if (maze.walls[y][x] & 15) != (self.expected_walls[y][x] & 15)
+            ]
+            if diffs:
+                x0, y0, got_w, exp_w = diffs[0]
+                errors.append(f"lệch {len(diffs)} ô tường (ô đầu ({x0},{y0}): {got_w:X} != {exp_w:X})")
+        cfg = maze.config
+        if cfg and self.readback_values_seen:
+            if cfg.get("size") != self.expected_n:
+                errors.append(f"MAZE,VALUES size={cfg.get('size')} != {self.expected_n}")
+            if self.expected_goal is not None and "gx1" in cfg:
+                got_goal = (cfg["gx1"], cfg["gy1"], cfg["gx2"], cfg["gy2"])
+                if got_goal != self.expected_goal:
+                    errors.append(f"Goal={got_goal} != {self.expected_goal}")
+            if self.expected_end_mode is not None and cfg.get("end_mode") != self.expected_end_mode:
+                errors.append(f"end_mode={cfg.get('end_mode')} != {self.expected_end_mode}")
+            if cfg.get("flash") == 0:
+                errors.append("flash=0 (chưa lưu Flash)")
+            if self.expected_known_cells is not None and "known_cells" in cfg:
+                if cfg["known_cells"] != self.expected_known_cells:
+                    errors.append(f"known_cells={cfg['known_cells']} != {self.expected_known_cells}")
+        elif not self.readback_values_seen and (self.expected_known_cells is not None or self.target_cfg is not None):
+            errors.append("thiếu gói MAZE,VALUES xác nhận known_cells/Goal/End Mode")
+        return errors
+
+    def on_line(self, line: str, maze: MazeState, changed: str | None) -> dict | None:
+        if self.state == "IDLE":
+            return None
+
+        if self.state == "WAIT_CFG_ACK":
+            if line.startswith("MAZE,FLASH,"):
+                if kv_fields(line).get("status") == "OK":
+                    self.cfg_flashed = True
+                else:
+                    return self._fail(f"Ghi Flash cấu hình thất bại ({kv_fields(line).get('code', 'ERR')}).")
+            elif line.startswith("MAZE,REJECT,"):
+                reason = kv_fields(line).get("reason", "REJECT")
+                return self._fail(f"STM32 từ chối cấu hình ({reason}).")
+            elif line.startswith("MAZE,VALUES,") and maze.config and self.target_cfg is not None:
+                cfg = maze.config
+                got_goal = (cfg["gx1"], cfg["gy1"], cfg["gx2"], cfg["gy2"])
+                exp_goal = self.target_cfg[1:5]
+                if cfg["size"] != self.target_cfg[0] or got_goal != exp_goal or cfg["end_mode"] != self.target_cfg[5]:
+                    return self._fail(
+                        f"Cấu hình đọc lại không khớp (Goal={got_goal}, end_mode={cfg['end_mode']})."
+                    )
+                if cfg.get("flash") == 0:
+                    return self._fail("MAZE,VALUES báo flash=0 sau khi áp dụng cấu hình.")
+                self.cfg_values_ok = True
+            elif changed and changed.startswith("MAP PASS") and maze.map_crc is not None:
+                self.cfg_map_crc = maze.map_crc
+
+            if self.cfg_flashed and self.cfg_values_ok and self.cfg_map_crc is not None:
+                self.cfg_already_flashed = True
+                self.state = "WAIT_EDIT_ACK"
+                self.edit_flashed = None
+                frame = encode_wall_edits(self.expected_n, self.cfg_map_crc, self.pending_edits or {})
+                return {
+                    "event": "SEND_EDIT",
+                    "send_frame": frame,
+                    "restart_timer": True,
+                    "message": "Đã lưu cấu hình Goal/End Mode vào Flash. Đang gửi lưới tường…",
+                }
+            return None
+
+        if self.state == "WAIT_EDIT_ACK":
+            if line.startswith("MAZE,FLASH,"):
+                if kv_fields(line).get("status") == "OK":
+                    self.edit_flashed = True
+                else:
+                    self.edit_flashed = False
+                    return self._fail(f"Ghi Flash bản đồ thất bại ({kv_fields(line).get('code', 'ERR')}).")
+            elif line.startswith("MAZE,REJECT,"):
+                reason = kv_fields(line).get("reason", "REJECT")
+                return self._fail(f"STM32 từ chối lệnh ghi tường ({reason}).")
+            elif line.startswith("MAZE,EDIT,"):
+                fields = kv_fields(line)
+                if fields.get("status") == "OK":
+                    if self.edit_flashed is False:
+                        return self._fail("STM32 báo EDIT=OK nhưng FLASH=FAIL.")
+                    self.state = "WAIT_READBACK"
+                    self.readback_values_seen = False
+                    return {
+                        "event": "ACK",
+                        "clear_draft": True,
+                        "restart_timer": True,
+                        "message": "STM32 đã ACK ghi Flash (MAZE,EDIT=OK). Đang đọc lại bản đồ để xác minh…",
+                    }
+                reason = fields.get("reason", "UNKNOWN")
+                if reason == "STALE_MAP":
+                    maze.map_crc = None
+                return self._fail(f"STM32 từ chối lưu ({reason}).", query_map=(reason == "STALE_MAP"))
+            return None
+
+        if self.state == "WAIT_READBACK":
+            if line.startswith("MAZE,VALUES,"):
+                self.readback_values_seen = True
+                if maze.config.get("flash") == 0:
+                    return self._fail("Đọc lại MAZE,VALUES báo flash=0.")
+            elif changed and changed.startswith("MAP PASS"):
+                errors = self._verify_readback(maze)
+                if errors:
+                    return self._fail("Xác minh đọc lại THẤT BẠI: " + "; ".join(errors))
+                known_txt = (
+                    f", known={maze.config['known_cells']}/{self.expected_n * self.expected_n}"
+                    if "known_cells" in maze.config
+                    else ""
+                )
+                msg = f"Đã ghi Flash & xác minh đọc lại khớp 100% (CRC={self.expected_crc:08X}{known_txt})."
+                self.state = "IDLE"
+                self.verify_failed = False
+                self.last_error = ""
+                self.cfg_already_flashed = False
+                return {"event": "VERIFIED", "message": msg}
+            elif changed and changed.startswith("MAP FAIL"):
+                return self._fail(f"Bản đồ đọc lại bị lỗi truyền ({changed}).", query_map=True)
+            return None
+
+        return None
+
+    def on_timeout(self, maze: MazeState) -> dict:
+        phase_label = {
+            "WAIT_CFG_ACK": "Hết thời gian chờ ACK cấu hình (z...;).",
+            "WAIT_EDIT_ACK": "Hết thời gian chờ STM32 ACK ghi tường (MAZE,EDIT).",
+            "WAIT_READBACK": "Đã nhận ACK nhưng hết thời gian chờ đọc lại bản đồ xác minh (MAP PASS).",
+        }.get(self.state, "Hết thời gian chờ ghi Flash.")
+        maze.map_crc = None
+        return self._fail(phase_label, query_map=True)
+
+    def on_disconnect(self, maze: MazeState) -> dict | None:
+        if self.state == "IDLE":
+            return None
+        phase_label = {
+            "WAIT_CFG_ACK": "SPP ngắt khi đang chờ xác nhận cấu hình (z...;).",
+            "WAIT_EDIT_ACK": "SPP ngắt trước khi nhận xác nhận ghi Flash (MAZE,EDIT).",
+            "WAIT_READBACK": "SPP ngắt khi đang đọc lại bản đồ từ STM32 để xác minh.",
+        }.get(self.state, "SPP ngắt giữa lúc ghi Flash.")
+        maze.map_crc = None
+        return self._fail(phase_label)

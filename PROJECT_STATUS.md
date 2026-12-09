@@ -1,8 +1,20 @@
 # PROJECT_STATUS — Micromouse STM32F411CEU6
 
-**Ngày cập nhật:** 05/12/2026 (UTC+7). **Nhánh làm việc:** `giomuadongbac` (nền log gốc `5241d3a` / firmware `c552fcb`). Đây là hồ sơ ngữ cảnh dự án để agent/chat mới tiếp tục mà không cần đọc toàn bộ lịch sử.
+**Ngày cập nhật:** 09/12/2026 (UTC+7). **Nhánh làm việc:** `giomuadongbac` (nền log gốc `5241d3a` / firmware `c552fcb`). Đây là hồ sơ ngữ cảnh dự án để agent/chat mới tiếp tục mà không cần đọc toàn bộ lịch sử.
 
 **Nguyên tắc:** trạng thái *đã bàn giao* chỉ áp dụng trong phạm vi đã kiểm tra; CI PASS không thay thế phép đo trên MCU và encoder có xung không chứng minh đã đo được điện áp/dòng điện. Khi có kết quả mới, cập nhật hồ sơ này và giữ nguyên các log gốc.
+
+## Export Map & Import hoàn chỉnh ASCII qua Classic SPP — Acceptance Review V2 (09/12/2026 — `giomuadongbac`)
+
+- **Phạm vi triển khai host Python (`tools/classic_spp_protocol.py`, `tools/classic_spp_dashboard.py`, `tests/regression/maze_spp_test.py`, `docs/mode_menu/README.md`) — chưa sửa firmware C (`src/maze_run.c`, `src/maze_core.c`):**
+  - **TASK 01 (Tính toàn vẹn bản đồ — ranh giới `MAP1` vs `known`):** Xác nhận `MAPCFG/MAPROW/MAPEND` (`fmt=1`) chỉ truyền nibble tường `walls & 15`, không chứa bit `known`. `export_ascii_maze` gắn cờ `complete=0` + `WARNING=MAP1_OMITS_UNKNOWN` khi `known_cells < N*N` hoặc `WARNING=UNSYNCED_MAP` khi chưa đồng bộ; UI cảnh báo rõ trước khi export map đang dò dở. `_maze_import_map` quy ước rõ là **Import bản đồ hoàn chỉnh** (đánh dấu toàn bộ `2N(N-1)` cạnh nội bộ là `known`). Backup/Restore giữ nguyên `unknown` còn chờ duyệt phương án mở rộng firmware (`MAP2`/`MZP1` hoặc lệnh 4 trạng thái).
+  - **TASK 02 (Cấu hình Goal & End Mode):** `MazeWriteSession` đồng bộ `size`, `goal_rect` và `end_mode` qua lệnh `z...;` (nếu khác cấu hình STM32 hiện tại) trước khi gửi `w...;`, không bỏ qua metadata âm thầm và cảnh báo rõ giao dịch 2 bước Flash không nguyên tử.
+  - **TASK 03 & TASK 05 (Xác minh đọc lại & An toàn UI):** Tính trước `compute_map1_crc()`, phân biệt ACK (`MAZE,EDIT,status=OK` → `WAIT_READBACK`) với **Read-back Verified** (`MAP PASS` + `MAZE,VALUES`: khớp `CRC`, từng ô tường, `size`, `goal`, `end_mode`, `flash=1`, `known_cells`). Chặn `Start / Confirm`, đổi mode và sửa nháp khi đang ghi/xác minh hoặc sau lỗi (`timeout`, `STALE_MAP`, `FLASH_SAVE`, ngắt kết nối); kiểm tra `maze_armed in (2..6)` trước khi cho sửa/lưu/import.
+  - **TASK 04 (Kiểm tra ASCII):** Hỗ trợ UTF-8 BOM (`utf-8-sig`) và CRLF; kiểm tra tường biên N/S/E/W, ký tự ô hợp lệ (`' '`, `S` chỉ ở `(0,0)`, `G` tạo hình chữ nhật không chỉ tại `(0,0)`, `.`), `end_mode in (0,1,2)`, nhất quán `# goal=` vs lưới `G`, và BFS từ `(0,0)` tới Goal (cảnh báo trước Flash nếu không có đường).
+- **Trạng thái xác minh tách bạch (09/12/2026):**
+  - *Host Python & Mock SPP Regression (`PASS`):* `py_compile` (`classic_spp_protocol.py`, `classic_spp_dashboard.py`, `spp_dual_log.py`, `classic_spp_rate_pipeline.py`, `classic_spp_rate_protocol.py`) + 9 test `maze_spp_test.py` (gồm randomized round-trip `2×2..16×16`, giải mã/CRC ternary `decode_wall_edits`, BFS, mock SPP ACK/NACK/timeout/disconnect/CRC mismatch/non-atomic fail, guard UI), `classic_spp_protocol_test.py` (`10/10`), `classic_spp_rate_pipeline_test.py` (`13/13`), `spp_dual_log_test.py`, `spp_handshake_test.py`, `calibration_hub_spp_test.py`, `flash_map_protocol_test.py`, `flash_record_native_test.py`, `maze_path_native_test.py` đều **PASS (`EXIT=0`)**.
+  - *Native C ngoài phạm vi (`FAIL có sẵn`, không sửa file C):* `maze_solver_native_test.py` (`visited` assert cũ), `maze_arc_native_test.py` (`try_smooth_path()`), `maze_local_native_test.py` (thiếu stub linker MinGW).
+  - *Nghiệm thu trên STM32 thật (`CHƯA THỰC HIỆN`):* chưa test Export/Import & Flash, kiểm tra `known_cells`, Goal/End Mode và reset đọc lại trên phần cứng STM32F411CE.
 
 ## Run Slow — tùy chọn đo lại tường từng ô (05/12/2026)
 
