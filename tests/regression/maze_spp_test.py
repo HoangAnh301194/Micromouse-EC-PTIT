@@ -5,7 +5,8 @@ import tempfile
 import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
-from classic_spp_protocol import MazeState
+from classic_spp_protocol import (MazeState, encode_wall_edits, export_ascii_maze,
+                                  parse_ascii_maze, wall_edits_from_walls)
 from spp_dual_log import DGC_KEYS, MAZE_KEYS, DualSessionLog, classify_spp_line, sensor_test_csv
 
 def main():
@@ -93,6 +94,46 @@ def main():
         assert "reason=DONE" in p.with_suffix(".events.txt").read_text()
         log.close()
     print("PASS Maze and diagonal calibration SPP CSV validation, labels, lifecycle and event sidecar")
+
+    # ASCII map export/import round-trip, manual edits, and error handling
+    ascii_text = export_ascii_maze(m, draft={(0, 0, 1): True, (1, 1, 0): True})
+    parsed = parse_ascii_maze(ascii_text)
+    assert parsed["n"] == 5 and parsed["goal_rect"] == (4, 4, 4, 4) and parsed["end_mode"] == 0
+    assert (parsed["walls"][0][0] & 2) and (parsed["walls"][0][1] & 8)
+    assert (parsed["walls"][1][1] & 1) and (parsed["walls"][2][1] & 4)
+    edits = wall_edits_from_walls(parsed["n"], parsed["walls"])
+    assert len(edits) == 2 * 5 * 4
+    frame_w = encode_wall_edits(parsed["n"], crc, edits)
+    assert frame_w.startswith(b"w") and frame_w.endswith(b";")
+
+    # Parse without header, inferring size=4 and goal_rect from 'G' cells, with trimmed trailing spaces
+    no_header = "\n".join(
+        line.rstrip()
+        for line in [
+            "+---+---+---+---+",
+            "|               |",
+            "+   +---+   +   +",
+            "|   | G   G |   |",
+            "+   +   +   +   +",
+            "|   | G   G     |",
+            "+   +---+   +   +",
+            "| S |           |",
+            "+---+---+---+---+",
+        ]
+    )
+    p4 = parse_ascii_maze(no_header)
+    assert p4["n"] == 4 and p4["goal_rect"] == (1, 1, 2, 2)
+    assert (p4["walls"][0][0] & 2) and not (p4["walls"][0][0] & 1)
+    assert (p4["walls"][1][1] & 4) and not (p4["walls"][1][1] & 2)
+
+    for bad in ("+---+\n|   |\n+---+", "# size=6\n" + no_header, no_header.replace("---", "===", 1)):
+        try:
+            parse_ascii_maze(bad)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"Expected ValueError for invalid ASCII maze: {bad!r}")
+    print("PASS ASCII map export/import round-trip, headerless inference and validation")
 
 if __name__ == "__main__":
     main()

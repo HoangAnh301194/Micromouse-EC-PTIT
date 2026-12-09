@@ -50,6 +50,176 @@ def encode_wall_edits(n: int, map_crc: int, edits: dict[tuple[int, int, int], bo
     return b"w" + body + f"{zlib.crc32(body):010d};".encode("ascii")
 
 
+def wall_edits_from_walls(n: int, walls: list[list[int]]) -> dict[tuple[int, int, int], bool]:
+    """Return internal N/E edge states for all cells so STM32 marks every edge known."""
+    edits: dict[tuple[int, int, int], bool] = {}
+    for y in range(n):
+        for x in range(n):
+            if y < n - 1:
+                edits[(x, y, 0)] = bool(walls[y][x] & WALL_N)
+            if x < n - 1:
+                edits[(x, y, 1)] = bool(walls[y][x] & WALL_E)
+    return edits
+
+
+def export_ascii_maze(maze: "MazeState", draft: dict[tuple[int, int, int], bool] | None = None) -> str:
+    """Render MazeState (with optional wall draft) as a human-editable ASCII grid."""
+    n = maze.n
+    walls = [row[:] for row in maze.walls]
+    if draft:
+        for (x, y, d), wall in draft.items():
+            if not (0 <= x < n and 0 <= y < n) or d not in (0, 1):
+                continue
+            bit = WALL_N if d == 0 else WALL_E
+            opp = WALL_S if d == 0 else WALL_W
+            nx, ny = (x, y + 1) if d == 0 else (x + 1, y)
+            if wall:
+                walls[y][x] |= bit
+                if 0 <= nx < n and 0 <= ny < n:
+                    walls[ny][nx] |= opp
+            else:
+                walls[y][x] &= ~bit
+                if 0 <= nx < n and 0 <= ny < n:
+                    walls[ny][nx] &= ~opp
+    gx1, gy1, gx2, gy2 = maze.goal_rect or maze._center_goal(n)
+    end_mode = maze.config.get("end_mode", 1)
+    lines = [f"# size={n} goal={gx1},{gy1},{gx2},{gy2} end_mode={end_mode} source={maze.source}"]
+    lines.append("+" + "".join("---+" if (walls[n - 1][x] & WALL_N) else "   +" for x in range(n)))
+    for y in range(n - 1, -1, -1):
+        row_cells = ["|" if (walls[y][0] & WALL_W) else " "]
+        for x in range(n):
+            if gx1 <= x <= gx2 and gy1 <= y <= gy2:
+                marker = " G "
+            elif x == 0 and y == 0:
+                marker = " S "
+            elif (x, y) in maze.visited:
+                marker = " . "
+            else:
+                marker = "   "
+            row_cells.append(marker)
+            row_cells.append("|" if (walls[y][x] & WALL_E) else " ")
+        lines.append("".join(row_cells))
+        lines.append("+" + "".join("---+" if (walls[y][x] & WALL_S) else "   +" for x in range(n)))
+    return "\n".join(lines) + "\n"
+
+
+def parse_ascii_maze(text: str) -> dict:
+    """Parse a human-editable ASCII grid (.map/.txt) into size, walls, goal_rect, end_mode."""
+    meta: dict[str, str] = {}
+    grid_lines: list[str] = []
+    for raw in text.splitlines():
+        stripped = raw.rstrip()
+        if not stripped:
+            continue
+        if stripped.lstrip().startswith("#"):
+            for token in stripped.lstrip()[1:].split():
+                if "=" in token:
+                    k, v = token.split("=", 1)
+                    meta[k.strip().lower()] = v.strip()
+            continue
+        grid_lines.append(stripped)
+
+    if len(grid_lines) < 5 or len(grid_lines) % 2 == 0:
+        raise ValueError(f"Số dòng lưới không hợp lệ ({len(grid_lines)} dòng; cần 2*N + 1).")
+    n = (len(grid_lines) - 1) // 2
+    if not (2 <= n <= 16):
+        raise ValueError(f"Kích thước mê cung N={n} ngoài phạm vi 2..16.")
+    if "size" in meta:
+        try:
+            meta_n = int(meta["size"])
+        except ValueError as exc:
+            raise ValueError("Giá trị # size=... không hợp lệ.") from exc
+        if meta_n != n:
+            raise ValueError(f"Header size={meta_n} không khớp lưới {n}x{n}.")
+
+    width = 4 * n + 1
+    h_walls: list[list[bool]] = []
+    for r in range(n + 1):
+        line = grid_lines[2 * r].ljust(width)
+        if len(line) > width:
+            raise ValueError(f"Dòng ngang {2 * r + 1} quá dài (mong đợi {width} ký tự).")
+        row_h: list[bool] = []
+        for c in range(n + 1):
+            if line[4 * c] != "+":
+                raise ValueError(f"Dòng ngang {2 * r + 1}, cột {4 * c + 1}: thiếu dấu '+'.")
+            if c < n:
+                seg = line[4 * c + 1:4 * c + 4]
+                if seg == "---":
+                    row_h.append(True)
+                elif seg == "   ":
+                    row_h.append(False)
+                else:
+                    raise ValueError(f"Dòng ngang {2 * r + 1}, ô {c}: '{seg}' không hợp lệ (chỉ dùng '---' hoặc '   ').")
+        h_walls.append(row_h)
+
+    v_walls: list[list[bool]] = []
+    goal_cells: list[tuple[int, int]] = []
+    for r in range(n):
+        y = n - 1 - r
+        line = grid_lines[2 * r + 1].ljust(width)
+        if len(line) > width:
+            raise ValueError(f"Dòng ô {2 * r + 2} quá dài (mong đợi {width} ký tự).")
+        row_v: list[bool] = []
+        for c in range(n + 1):
+            ch = line[4 * c]
+            if ch == "|":
+                row_v.append(True)
+            elif ch == " ":
+                row_v.append(False)
+            else:
+                raise ValueError(f"Dòng ô {2 * r + 2}, cột {4 * c + 1}: '{ch}' không hợp lệ (chỉ dùng '|' hoặc ' ').")
+            if c < n:
+                cell_txt = line[4 * c + 1:4 * c + 4].strip().upper()
+                if cell_txt == "G":
+                    goal_cells.append((c, y))
+        v_walls.append(row_v)
+
+    walls = [[0 for _ in range(n)] for _ in range(n)]
+    for y in range(n):
+        r = n - 1 - y
+        for x in range(n):
+            w = 0
+            if h_walls[r][x] or y == n - 1:
+                w |= WALL_N
+            if h_walls[r + 1][x] or y == 0:
+                w |= WALL_S
+            if v_walls[r][x] or x == 0:
+                w |= WALL_W
+            if v_walls[r][x + 1] or x == n - 1:
+                w |= WALL_E
+            walls[y][x] = w
+
+    goal_rect = None
+    if "goal" in meta:
+        parts = meta["goal"].split(",")
+        if len(parts) != 4:
+            raise ValueError("Header # goal=... phải có dạng gx1,gy1,gx2,gy2.")
+        try:
+            gx1, gy1, gx2, gy2 = (int(p) for p in parts)
+        except ValueError as exc:
+            raise ValueError("Header # goal=... chứa số không hợp lệ.") from exc
+        if not (0 <= gx1 <= gx2 < n and 0 <= gy1 <= gy2 < n):
+            raise ValueError("Header # goal=... nằm ngoài kích thước lưới.")
+        goal_rect = (gx1, gy1, gx2, gy2)
+    elif goal_cells:
+        xs = [p[0] for p in goal_cells]
+        ys = [p[1] for p in goal_cells]
+        goal_rect = (min(xs), min(ys), max(xs), max(ys))
+    else:
+        goal_rect = MazeState._center_goal(n)
+
+    end_mode = None
+    if "end_mode" in meta:
+        try:
+            em = int(meta["end_mode"])
+        except ValueError as exc:
+            raise ValueError("Header # end_mode=... không hợp lệ.") from exc
+        if em in (0, 1, 2):
+            end_mode = em
+
+    return {"n": n, "walls": walls, "goal_rect": goal_rect, "end_mode": end_mode}
+
+
 class LineFramer:
     """Byte fragmentation/reassembly, including CRLF; bounded input memory."""
 

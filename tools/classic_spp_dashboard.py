@@ -25,7 +25,8 @@ import time
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from classic_spp_protocol import LineFramer, MazeState, encode_wall_edits, numeric_fields, kv_fields
+from classic_spp_protocol import (LineFramer, MazeState, encode_wall_edits, export_ascii_maze,
+                                  kv_fields, numeric_fields, parse_ascii_maze, wall_edits_from_walls)
 from classic_spp_handshake import SPPHandshake
 from classic_spp_ports import classify_port
 from spp_dual_log import (DualSessionLog, classify_spp_line,
@@ -794,6 +795,8 @@ class Dashboard:
         ttk.Radiobutton(walls, text="Xóa", variable=self.wall_add, value=False).pack(side="left")
         ttk.Button(walls, text="Bỏ bản nháp", command=self._maze_discard_walls).pack(side="left", padx=4)
         ttk.Button(walls, text="Lưu vào Flash", command=self._maze_save_walls).pack(side="left")
+        ttk.Button(walls, text="Export Map...", command=self._maze_export_map).pack(side="left", padx=(8, 2))
+        ttk.Button(walls, text="Import & Flash...", command=self._maze_import_map).pack(side="left", padx=2)
         ttk.Checkbutton(walls, text="Run Slow: Đo lại tường từng ô",
                         variable=self.maze_recheck).pack(side="left", padx=(16, 4))
         ttk.Label(self.maze_tab, textvariable=self.wall_note, wraplength=710).pack(anchor="w")
@@ -878,6 +881,73 @@ class Dashboard:
         self.maze.map_crc = None
         self.wall_note.set("Chưa nhận xác nhận lưu. Đang yêu cầu STM32 gửi lại bản đồ.")
         self.reader._enqueue(b"?")
+
+    def _maze_export_map(self):
+        path = filedialog.asksaveasfilename(
+            parent=self.root,
+            title="Export bản đồ ASCII",
+            defaultextension=".map",
+            initialfile=f"maze_{self.maze.n}x{self.maze.n}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.map",
+            filetypes=[("Maze ASCII Map", "*.map *.txt"), ("All files", "*.*")],
+        )
+        if not path:
+            return
+        try:
+            Path(path).write_text(export_ascii_maze(self.maze, self.wall_draft or None), encoding="utf-8")
+        except OSError as exc:
+            messagebox.showerror("Lỗi Export bản đồ", str(exc), parent=self.root)
+            self.wall_note.set(f"Lỗi export map: {exc}")
+            return
+        self.wall_note.set(f"Đã export bản đồ ra {Path(path).name}.")
+
+    def _maze_import_map(self):
+        if self.wall_save_timer is not None:
+            return
+        if not self.menu_ready or self.maze_running or self.maze.map_crc is None or self.maze.pending_map:
+            self.wall_note.set("Chọn một mode Maze trên STM32 đang dừng và chờ đồng bộ bản đồ trước khi Import.")
+            return
+        path = filedialog.askopenfilename(
+            parent=self.root,
+            title="Import bản đồ ASCII & Flash",
+            filetypes=[("Maze ASCII Map", "*.map *.txt"), ("All files", "*.*")],
+        )
+        if not path:
+            return
+        try:
+            parsed = parse_ascii_maze(Path(path).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            messagebox.showerror("Lỗi Import bản đồ", str(exc), parent=self.root)
+            self.wall_note.set(f"Lỗi import map: {exc}")
+            return
+        if parsed["n"] != self.maze.n:
+            msg = (f"Kích thước file ({parsed['n']}x{parsed['n']}) khác map STM32 ({self.maze.n}x{self.maze.n}). "
+                   "Hãy chỉnh Size rồi bấm Apply trước khi Import.")
+            messagebox.showwarning("Khác kích thước mê cung", msg, parent=self.root)
+            self.wall_note.set(msg)
+            return
+        n = self.maze.n
+        edits = wall_edits_from_walls(n, parsed["walls"])
+        changed = sum(1 for (x, y, d), w in edits.items() if bool(self.maze.walls[y][x] & (1 if d == 0 else 2)) != w)
+        crc = self.maze.map_crc
+        self.wall_base_crc = crc
+        self.wall_draft = dict(edits)
+        self._mark_maze()
+        if not messagebox.askyesno(
+            "Xác nhận Import & Flash",
+            f"Nạp bản đồ {n}x{n} từ {Path(path).name}\n"
+            f"({changed} cạnh thay đổi, {len(edits)} cạnh đánh dấu known) và ghi Flash STM32?",
+            parent=self.root,
+        ):
+            self.wall_note.set(f"Đã nạp bản nháp từ {Path(path).name}. Bấm 'Lưu vào Flash' để ghi hoặc 'Bỏ bản nháp' để hủy.")
+            return
+        if not self._maze_wall_save_ready() or crc != self.wall_base_crc or self.wall_draft != edits:
+            self.wall_note.set("Bản đồ hoặc trạng thái robot đã thay đổi. Kiểm tra lại trước khi lưu.")
+            return
+        if self.reader._enqueue(encode_wall_edits(n, crc, edits)):
+            self.wall_note.set("Đã gửi bản đồ import, đang chờ STM32 xác nhận ghi Flash…")
+            self.wall_save_timer = self.root.after(8000, self._maze_wall_save_timeout)
+        else:
+            self.wall_note.set("Chưa gửi được bản đồ qua SPP. Hãy thử lại.")
 
     def _maze_center(self):
         try:
