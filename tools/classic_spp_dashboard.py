@@ -802,8 +802,7 @@ class Dashboard:
         ttk.Button(walls, text="Bỏ bản nháp", command=self._maze_discard_walls).pack(side="left", padx=4)
         ttk.Button(walls, text="Lưu vào Flash", command=self._maze_save_walls).pack(side="left")
         ttk.Button(walls, text="Export Map...", command=self._maze_export_map).pack(side="left", padx=(8, 2))
-        ttk.Button(walls, text="Import Complete...", command=self._maze_import_map).pack(side="left", padx=2)
-        ttk.Button(walls, text="Restore State...", command=self._maze_restore_map).pack(side="left", padx=2)
+        ttk.Button(walls, text="Import & Flash...", command=self._maze_import_map).pack(side="left", padx=2)
         ttk.Checkbutton(walls, text="Run Slow: Đo lại tường từng ô",
                         variable=self.maze_recheck).pack(side="left", padx=(16, 4))
         ttk.Label(self.maze_tab, textvariable=self.wall_note, wraplength=710).pack(anchor="w")
@@ -826,7 +825,7 @@ class Dashboard:
         if self._maze_write_busy():
             return True
         if command in (b"G", b"g") and self.maze_write.verify_failed:
-            return True
+            return not (command == b"G" and self.maze_armed == 6)
         return False
 
     def _cancel_wall_save_timer(self):
@@ -898,7 +897,7 @@ class Dashboard:
         if not self._maze_wall_save_ready() or crc != self.wall_base_crc or draft != self.wall_draft:
             self.wall_note.set("Bản đồ hoặc trạng thái robot đã thay đổi. Kiểm tra lại trước khi lưu.")
             return
-        frame = self.maze_write.begin_edit_only(self.maze, draft)
+        frame = self.maze_write.begin_write(self.maze, draft, complete_import=False)
         if self.reader._enqueue(frame):
             self.wall_note.set("Đã gửi bản nháp, đang chờ STM32 xác nhận ghi Flash…")
             self._arm_wall_save_timer()
@@ -987,124 +986,48 @@ class Dashboard:
             messagebox.showerror("Lỗi Import bản đồ", str(exc), parent=self.root)
             self.wall_note.set(f"Lỗi import map: {exc}")
             return
-        if parsed["has_unknown"]:
-            msg = "File chứa cạnh chưa biết ('???'/'?'). Hãy dùng 'Restore State...' để giữ trạng thái unknown."
-            messagebox.showwarning("File có cạnh Unknown", msg, parent=self.root)
-            self.wall_note.set(msg)
-            return
 
         target_n = parsed["n"]
         cur_cfg = self.maze.config
+        cur_size = cur_cfg["size"]
         cur_goal = (cur_cfg["gx1"], cur_cfg["gy1"], cur_cfg["gx2"], cur_cfg["gy2"])
         cur_end = cur_cfg["end_mode"]
-        target_goal = parsed["goal_rect"] if parsed["goal_source"] != "default" or target_n != cur_cfg.get("size") else cur_goal
+        target_goal = parsed["goal_rect"] if parsed["goal_source"] != "default" else cur_goal
         target_end = parsed["end_mode"] if parsed["end_mode"] is not None else cur_end
-        exp_pps = cur_cfg.get("exp_pps", 5000)
-        fast_pps = cur_cfg.get("fast_pps", 7000)
-        needs_cfg = (cur_cfg.get("size") != target_n or cur_goal != target_goal or cur_end != target_end)
-        actual_reachable = check_ascii_maze_reachable(target_n, parsed["walls"], target_goal)
 
+        mismatches = []
+        if target_n != cur_size:
+            mismatches.append(
+                f"- Size: file {target_n}×{target_n} ≠ STM32 {cur_size}×{cur_size} "
+                "(LƯU Ý: bấm Apply đổi Size trên STM32 sẽ xóa bản đồ hiện tại!)"
+            )
+        if target_goal != cur_goal:
+            mismatches.append(f"- Goal: file {target_goal} ≠ STM32 {cur_goal}")
+        if target_end != cur_end:
+            mismatches.append(f"- End Mode: file {target_end} ≠ STM32 {cur_end}")
+        if mismatches:
+            msg = (
+                "Cấu hình file chưa khớp STM32:\n"
+                + "\n".join(mismatches)
+                + "\nHãy chỉnh lại ở trên, bấm Apply và chờ nhận MAP PASS mới rồi Import lại."
+            )
+            messagebox.showwarning("Cấu hình chưa khớp STM32", msg, parent=self.root)
+            self.wall_note.set("Cấu hình Size/Goal/End Mode chưa khớp STM32 — cần Apply thủ công trước khi Import.")
+            return
+
+        actual_reachable = check_ascii_maze_reachable(target_n, parsed["walls"], target_goal)
         edits = wall_edits_from_walls(target_n, parsed["walls"])
-        if target_n == self.maze.n:
-            changed = sum(
-                1 for (x, y, d), w in edits.items() if bool(self.maze.walls[y][x] & (1 if d == 0 else 2)) != w
-            )
-            self.wall_base_crc = self.maze.map_crc
-            self.wall_draft = dict(edits)
-            self._mark_maze()
-        else:
-            changed = len(edits)
-
-        details = [
-            f"Import bản đồ HOÀN CHỈNH {target_n}x{target_n} từ {Path(path).name}:",
-            f"- Toàn bộ {len(edits)} cạnh nội bộ ({changed} cạnh khác hiện tại) sẽ được đánh dấu KNOWN.",
-            f"- Goal: {target_goal} ({'từ file' if parsed['goal_source'] != 'default' else 'giữ hiện tại' if target_n == self.maze.n else 'mặc định giữa'}) | End mode: {target_end}",
-        ]
-        if needs_cfg:
-            details.append(
-                "- CẢNH BÁO: Size/Goal/End Mode khác STM32 — sẽ gửi 2 lệnh Flash tách rời (z...; trước, w...; sau; không nguyên tử)."
-            )
-        for warn in parsed["warnings"]:
-            if "Không tìm thấy đường đi" in warn:
-                continue
-            details.append(f"- CẢNH BÁO: {warn}")
-        if not actual_reachable:
-            details.append(f"- CẢNH BÁO: Không tìm thấy đường đi từ (0,0) tới Goal thực tế {target_goal}.")
-        details.append("Tiếp tục ghi vào Flash STM32 và xác minh đọc lại?")
-
-        if not messagebox.askyesno("Xác nhận Import bản đồ hoàn chỉnh & Flash", "\n".join(details), parent=self.root):
-            if target_n == self.maze.n:
-                self.wall_note.set(
-                    f"Đã nạp bản nháp từ {Path(path).name}. Bấm 'Lưu vào Flash' để ghi tường (lưu ý Goal/End Mode chưa đổi)."
-                )
-            else:
-                self.wall_note.set("Đã hủy Import.")
-            return
-
-        if (not self.menu_ready or self.maze_running or self.maze_armed not in (2, 3, 4, 5, 6)
-                or self.maze.map_crc is None or self.maze.pending_map or self._maze_write_busy()):
-            self.wall_note.set("Trạng thái STM32 hoặc bản đồ đã thay đổi. Hãy kiểm tra lại trước khi ghi.")
-            return
-
-        try:
-            step_kind, frame = self.maze_write.begin_import(
-                self.maze, target_n, parsed["walls"], target_goal, target_end, exp_pps, fast_pps, mark_all_known=True
-            )
-        except ValueError as exc:
-            self.wall_note.set(str(exc))
-            return
-        if self.reader._enqueue(frame):
-            if step_kind == "CFG":
-                self.wall_note.set("Bước 1/2: Đã gửi cấu hình Size/Goal/End Mode (z...;), đang chờ STM32 xác nhận…")
-            else:
-                self.wall_note.set("Đã gửi bản đồ hoàn chỉnh (w...;), đang chờ STM32 xác nhận ghi Flash…")
-            self._arm_wall_save_timer()
-        else:
-            self.maze_write.on_disconnect(self.maze)
-            self.wall_note.set("Chưa gửi được lệnh qua SPP. Hãy thử lại.")
-
-    def _maze_restore_map(self):
-        if self._maze_write_busy():
-            return
-        if (not self.menu_ready or self.maze_running or self.maze_armed not in (2, 3, 4, 5, 6)
-                or self.maze.map_crc is None or self.maze.pending_map or not self.maze.config):
-            self.wall_note.set("Chọn một mode Maze trên STM32 đang dừng và chờ đồng bộ đầy đủ (MAP + VALUES) trước khi Restore.")
-            return
-        if self.wall_draft:
-            if not messagebox.askyesno(
-                "Ghi đè bản nháp hiện tại",
-                f"Đang có {len(self.wall_draft)} cạnh trong bản nháp chưa lưu.\n"
-                "Restore State sẽ thay thế bản nháp này. Tiếp tục?",
-                parent=self.root,
-            ):
-                return
-        path = filedialog.askopenfilename(
-            parent=self.root,
-            title="Restore trạng thái bản đồ (kể cả Unknown) & Flash nguyên tử",
-            filetypes=[("Maze ASCII Map", "*.map *.txt"), ("All files", "*.*")],
+        changed = sum(
+            1 for (x, y, d), w in edits.items() if bool(self.maze.walls[y][x] & (1 if d == 0 else 2)) != w
         )
-        if not path:
-            return
-        try:
-            parsed = parse_ascii_maze(Path(path).read_text(encoding="utf-8-sig"))
-        except (OSError, ValueError) as exc:
-            messagebox.showerror("Lỗi Restore bản đồ", str(exc), parent=self.root)
-            self.wall_note.set(f"Lỗi restore map: {exc}")
-            return
-
-        target_n = parsed["n"]
-        cur_cfg = self.maze.config
-        cur_goal = (cur_cfg["gx1"], cur_cfg["gy1"], cur_cfg["gx2"], cur_cfg["gy2"])
-        cur_end = cur_cfg["end_mode"]
-        target_goal = parsed["goal_rect"] if parsed["goal_source"] != "default" or target_n != cur_cfg.get("size") else cur_goal
-        target_end = parsed["end_mode"] if parsed["end_mode"] is not None else cur_end
-        actual_reachable = check_ascii_maze_reachable(target_n, parsed["walls"], target_goal)
-        known_cells = sum(1 for y in range(target_n) for x in range(target_n) if (parsed["known"][y][x] & 15) == 15)
+        self.wall_base_crc = self.maze.map_crc
+        self.wall_draft = dict(edits)
+        self._mark_maze()
 
         details = [
-            f"Restore NGUYÊN TỬ trạng thái bản đồ {target_n}x{target_n} từ {Path(path).name}:",
-            f"- Giao dịch 1 lần ghi Flash (x...;), bảo toàn toàn bộ bit known/unknown ({known_cells}/{target_n * target_n} ô full-known).",
-            f"- Goal: {target_goal} | End mode: {target_end} (STM32 sẽ tự tính lại solved_flag).",
+            f"Import bản đồ HOÀN CHỈNH {target_n}×{target_n} từ {Path(path).name}:",
+            f"- Toàn bộ {len(edits)} cạnh nội bộ ({changed} cạnh khác hiện tại) sẽ được đánh dấu KNOWN.",
+            f"- Goal: {target_goal} | End mode: {target_end}",
         ]
         for warn in parsed["warnings"]:
             if "Không tìm thấy đường đi" in warn:
@@ -1112,10 +1035,10 @@ class Dashboard:
             details.append(f"- CẢNH BÁO: {warn}")
         if not actual_reachable:
             details.append(f"- CẢNH BÁO: Không tìm thấy đường đi từ (0,0) tới Goal thực tế {target_goal}.")
-        details.append("Tiếp tục ghi Flash STM32 và xác minh đọc lại?")
+        details.append("Xác nhận bạn đã kiểm tra tất cả cạnh và muốn ghi Flash STM32?")
 
-        if not messagebox.askyesno("Xác nhận Restore Map State (Atomic)", "\n".join(details), parent=self.root):
-            self.wall_note.set("Đã hủy Restore.")
+        if not messagebox.askyesno("Xác nhận Import & Flash", "\n".join(details), parent=self.root):
+            self.wall_note.set(f"Đã nạp bản nháp từ {Path(path).name}. Bấm 'Lưu vào Flash' hoặc 'Bỏ bản nháp'.")
             return
 
         if (not self.menu_ready or self.maze_running or self.maze_armed not in (2, 3, 4, 5, 6)
@@ -1124,18 +1047,16 @@ class Dashboard:
             return
 
         try:
-            frame = self.maze_write.begin_restore(
-                self.maze, target_n, parsed["walls"], parsed["known"], target_goal, target_end
-            )
+            frame = self.maze_write.begin_write(self.maze, edits, complete_import=True)
         except ValueError as exc:
             self.wall_note.set(str(exc))
             return
         if self.reader._enqueue(frame):
-            self.wall_note.set("Đã gửi bản đồ Restore nguyên tử (x...;), đang chờ STM32 xác nhận ghi Flash…")
+            self.wall_note.set("Đã gửi bản đồ hoàn chỉnh (w...;), đang chờ STM32 xác nhận ghi Flash…")
             self._arm_wall_save_timer()
         else:
             self.maze_write.on_disconnect(self.maze)
-            self.wall_note.set("Chưa gửi được lệnh Restore qua SPP. Hãy thử lại.")
+            self.wall_note.set("Chưa gửi được bản đồ qua SPP. Hãy thử lại.")
 
     def _maze_center(self):
         try:
@@ -1197,7 +1118,7 @@ class Dashboard:
             self.maze_note.set("Waiting for firmware configuration acknowledgement.")
 
     def _maze_start(self):
-        blocked, block_reason = self.maze_write.blocks_start()
+        blocked, block_reason = self.maze_write.blocks_start(self.maze_armed)
         if blocked or self.wall_save_timer is not None:
             self.maze_note.set(block_reason or "Đang ghi hoặc xác minh Flash bản đồ. Chưa thể Start.")
             return
@@ -1748,7 +1669,7 @@ class Dashboard:
             if self._maze_write_busy():
                 self.status.set("Đang ghi hoặc xác minh Flash bản đồ — chỉ cho phép Stop (P).")
                 return False
-            if command in (b"G", b"g") and self.maze_write.verify_failed:
+            if command in (b"G", b"g") and self.maze_write.verify_failed and not (command == b"G" and self.maze_armed == 6):
                 self.status.set("Xác minh bản đồ gần nhất thất bại — chưa cho phép Start.")
                 return False
         if command in (b"N", b"K"):
@@ -2815,24 +2736,17 @@ class Dashboard:
                 self.wall_draft.clear()
                 self.wall_base_crc = None
                 self._mark_maze()
-            if write_res.get("send_frame") is not None:
-                if not self.reader._enqueue(write_res["send_frame"]):
-                    self._cancel_wall_save_timer()
-                    disc = self.maze_write.on_disconnect(self.maze)
-                    self.wall_note.set(disc["message"] if disc else "Chưa gửi được lệnh qua SPP.")
-                    write_res = None
-            if write_res is not None:
-                if write_res.get("restart_timer"):
-                    self._arm_wall_save_timer()
-                elif write_res["event"] in ("VERIFIED", "FAILED"):
-                    self._cancel_wall_save_timer()
-                    if write_res["event"] == "FAILED":
-                        self.wall_draft.clear()
-                        self.wall_base_crc = None
-                        self._mark_maze()
-                if write_res.get("query_map"):
-                    self.reader._enqueue(b"?")
-                self.wall_note.set(write_res["message"])
+            if write_res.get("restart_timer"):
+                self._arm_wall_save_timer()
+            elif write_res["event"] in ("VERIFIED", "FAILED"):
+                self._cancel_wall_save_timer()
+                if write_res["event"] == "FAILED":
+                    self.wall_draft.clear()
+                    self.wall_base_crc = None
+                    self._mark_maze()
+            if write_res.get("query_map"):
+                self.reader._enqueue(b"?")
+            self.wall_note.set(write_res["message"])
         elif changed and changed.startswith("MAP PASS") and not self.maze_write.busy:
             if self.wall_draft and self.maze.map_crc != self.wall_base_crc:
                 self.wall_draft.clear()
@@ -3332,25 +3246,15 @@ class Dashboard:
                 if x==0 and y==0:
                     c.create_text(left+step/2,top+step/2,text="S",fill="#b7d8f3")
                 w = m.walls[y][x]
-                k = m.known[y][x] if (m.known_complete and len(m.known) == m.n) else 15
                 line = {"fill": "#ff6767", "width": max(2, int(step / 8))}
-                unk = {"fill": "#5c7a99", "width": max(1, int(step / 10)), "dash": (4, 4)}
                 if w & 1:
                     c.create_line(left, top, left + step, top, **line)
-                elif not (k & 1):
-                    c.create_line(left, top, left + step, top, **unk)
                 if w & 2:
                     c.create_line(left + step, top, left + step, top + step, **line)
-                elif not (k & 2):
-                    c.create_line(left + step, top, left + step, top + step, **unk)
                 if w & 4:
                     c.create_line(left, top + step, left + step, top + step, **line)
-                elif not (k & 4):
-                    c.create_line(left, top + step, left + step, top + step, **unk)
                 if w & 8:
                     c.create_line(left, top, left, top + step, **line)
-                elif not (k & 8):
-                    c.create_line(left, top, left, top + step, **unk)
         if self.wall_base_crc == m.map_crc:
             for (x, y, d), wall in self.wall_draft.items():
                 left = sx + x * step

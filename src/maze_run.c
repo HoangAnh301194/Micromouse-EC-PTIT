@@ -212,15 +212,8 @@ static char wall_edit_frame[WALL_EDIT_MAX];
 static uint16_t wall_edit_len;
 static uint8_t wall_edit_active;
 static uint32_t wall_edit_start;
-#define RESTORE_HEX_MAX (2U * MAZE_PERSIST_MAX)
-#define RESTORE_FRAME_MAX (RESTORE_HEX_MAX + WALL_EDIT_CRC_LEN)
-static char restore_frame[RESTORE_FRAME_MAX];
-static uint16_t restore_len;
-static uint8_t restore_active;
-static uint32_t restore_start;
 static uint8_t map_blob[MAZE_MAP1_MAX],map_tx,map_row;
-static uint8_t mapk_blob[MAZE_PERSIST_MAX];
-static uint32_t map_crc,mapk_crc,map_ms;
+static uint32_t map_crc,map_ms;
 static const char *map_source;
 static const int8_t dx[4]={0,1,0,-1},dy[4]={1,0,-1,0};
 
@@ -300,41 +293,24 @@ static Flash_Status_t save_map(const MazeGrid *map,uint8_t resources){
 }
 static void queue_map(const char *src){
     size_t n=Maze_ExportMap1(&grid,map_blob,sizeof map_blob);
-    size_t nk=Maze_SerializePersist(&grid,mapk_blob,sizeof mapk_blob);
-    if(!n || !nk)return;
+    if(!n)return;
     map_crc=Flash_DataCrc32(map_blob,(uint32_t)n);
-    mapk_crc=Flash_DataCrc32(mapk_blob,(uint32_t)nk);
     map_source=src;map_tx=1U;map_row=0U;map_ms=millis()-35U;
 }
 static void map_service(uint32_t now){
     if(!map_tx || now-map_ms<35U)return;
-    char line[160];int len;uint8_t n=map_blob[4];
+    char line[128];int len;uint8_t n=map_blob[4];
     if(map_tx==1U)
         len=snprintf(line,sizeof line,"MAPCFG,w=%u,h=%u,fmt=1,len=%u,crc=%08lX,src=%s\r\n",n,n,8U+n*n,(unsigned long)map_crc,map_source);
     else if(map_tx==2U){
         char row[17];static const char h[]="0123456789ABCDEF";
         for(uint8_t i=0;i<n;i++)row[i]=h[map_blob[8U+map_row*n+i]&15U];
         row[n]=0;len=snprintf(line,sizeof line,"MAPROW,y=%u,hex=%s\r\n",map_row,row);
-    }else if(map_tx==3U)
-        len=snprintf(line,sizeof line,"MAPEND,crc=%08lX,rows=%u\r\n",(unsigned long)map_crc,n);
-    else if(map_tx==4U)
-        len=snprintf(line,sizeof line,"MAPKCFG,w=%u,fmt=2,gx1=%u,gy1=%u,gx2=%u,gy2=%u,end_mode=%u,solved=%u,runs=%u,len=%u,crc=%08lX,map1=%08lX,src=%s\r\n",
-            n,mapk_blob[6],mapk_blob[7],mapk_blob[8],mapk_blob[9],mapk_blob[10],mapk_blob[11],
-            (unsigned)(mapk_blob[12]|((uint16_t)mapk_blob[13]<<8)),16U+2U*n*n,(unsigned long)mapk_crc,(unsigned long)map_crc,map_source);
-    else if(map_tx==5U){
-        char row[17];static const char h[]="0123456789ABCDEF";
-        size_t off=16U+(size_t)n*n+(size_t)map_row*n;
-        for(uint8_t i=0;i<n;i++)row[i]=h[mapk_blob[off+i]&15U];
-        row[n]=0;len=snprintf(line,sizeof line,"MAPKROW,y=%u,hex=%s\r\n",map_row,row);
-    }else
-        len=snprintf(line,sizeof line,"MAPKEND,crc=%08lX,rows=%u\r\n",(unsigned long)mapk_crc,n);
+    }else len=snprintf(line,sizeof line,"MAPEND,crc=%08lX,rows=%u\r\n",(unsigned long)map_crc,n);
     if(len<=0 || len>=(int)sizeof line || !BT_TrySendData((const uint8_t*)line,(uint16_t)len))return;
     map_ms=now;
-    if(map_tx==1U){map_tx=2U;map_row=0U;}
+    if(map_tx==1U)map_tx=2U;
     else if(map_tx==2U){if(++map_row>=n)map_tx=3U;}
-    else if(map_tx==3U){map_tx=4U;map_row=0U;}
-    else if(map_tx==4U){map_tx=5U;map_row=0U;}
-    else if(map_tx==5U){if(++map_row>=n)map_tx=6U;}
     else {map_tx=0U;BT_Printf("MAZE,POSE,x=%u,y=%u,dir=%u\r\n",px,py,dir);}
 }
 static void values(void){
@@ -2301,68 +2277,8 @@ static const char *apply_wall_edit(const ModeMenu *m,uint8_t resources,uint8_t o
     return NULL;
 }
 
-static int hex_nibble(char c){
-    if(c>='0' && c<='9')return c-'0';
-    if(c>='A' && c<='F')return 10+(c-'A');
-    if(c>='a' && c<='f')return 10+(c-'a');
-    return -1;
-}
-
-static const char *apply_map_restore(const ModeMenu *m,uint8_t resources,uint8_t other_busy){
-    if(!MazeRun_Selected(m) || local_state!=LOCAL_OFF)return "SELECT_MAZE_MODE";
-    if(other_busy || phase!=IDLE || !Motor_OutputsLocked() || !Control_IsRunning())return "BUSY";
-    if(restore_len<WALL_EDIT_CRC_LEN+48U || restore_len>RESTORE_FRAME_MAX)return "FRAME";
-    uint16_t hex_len=(uint16_t)(restore_len-WALL_EDIT_CRC_LEN);
-    if((hex_len & 1U)!=0U)return "FRAME";
-    uint32_t frame_crc;
-    if(!read_edit_crc(restore_frame+hex_len,&frame_crc) ||
-       Flash_DataCrc32(restore_frame,hex_len)!=frame_crc)return "FRAME";
-    size_t raw_len=hex_len/2U;
-    if(raw_len>sizeof mapk_blob)return "FRAME";
-    uint8_t raw[MAZE_PERSIST_MAX];
-    for(size_t i=0U;i<raw_len;i++){
-        int hi=hex_nibble(restore_frame[2U*i]);
-        int lo=hex_nibble(restore_frame[2U*i+1U]);
-        if(hi<0 || lo<0)return "FRAME";
-        raw[i]=(uint8_t)((hi<<4)|lo);
-    }
-    if(memcmp(raw,"MZP1",4)!=0 || raw[4]!=1U)return "FORMAT";
-    MazeGrid candidate;
-    if(!Maze_DeserializePersist(&candidate,raw,raw_len))return "INVALID_MAP";
-    /* Never trust solved_flag from imported payload; always recompute. */
-    candidate.solved_flag=0U;
-    (void)Maze_IsOptimalConverged(&candidate);
-    if(save_map(&candidate,resources)!=FLASH_OK)return "FLASH_SAVE";
-    grid=candidate;
-    px=py=dir=0U;
-    return NULL;
-}
-
 uint8_t MazeRun_Consume(char c,const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t resources,uint32_t now,uint8_t other_busy){
     uint8_t start_command=c=='G' || c=='g';
-    if(c=='x' && !frame_active && !wall_edit_active){
-        restore_active=1U;restore_len=0U;restore_start=now;
-        return 1U;
-    }
-    if(restore_active){
-        if(c=='P' || c=='N' || c=='K' || c=='?' || start_command){
-            restore_active=0U;
-            if(start_command){reject("FRAME_ABORTED");return 1U;}
-        }else if(c==';'){
-            restore_active=0U;
-            const char *error=(uint32_t)(now-restore_start)>=3000U?"FRAME":apply_map_restore(m,resources,other_busy);
-            if(error)BT_Printf("MAZE,RESTORE,status=FAIL,reason=%s\r\n",error);
-            else{
-                BT_SendString("MAZE,RESTORE,status=OK\r\n");
-                values();queue_map("RESTORE");
-            }
-            return 1U;
-        }else{
-            if(restore_len<sizeof restore_frame)restore_frame[restore_len++]=c;
-            else restore_len=sizeof restore_frame+1U;
-            return 1U;
-        }
-    }
     if(c=='w' && !frame_active){
         wall_edit_active=1U;wall_edit_len=0U;wall_edit_start=now;
         return 1U;
@@ -2390,9 +2306,7 @@ uint8_t MazeRun_Consume(char c,const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
         if(c=='P'){local_select(now);return 1U;}
         if(start_command || c=='z'){reject("LOCAL_CONTROL");return 1U;}
     }
-    if(c=='P' && (MazeRun_Busy() || frame_active || wall_edit_active || restore_active || MazeRun_Selected(m))){
-        frame_active=wall_edit_active=restore_active=0U;MazeRun_Abort();return 1U;
-    }
+    if(c=='P' && (MazeRun_Busy() || frame_active || MazeRun_Selected(m))){frame_active=0U;MazeRun_Abort();return 1U;}
     if(MazeRun_Busy()){
         frame_active=0U;
         if(c=='N' || c=='K'){MazeRun_Abort();return 1U;}

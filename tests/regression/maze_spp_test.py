@@ -9,9 +9,9 @@ import zlib
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 from classic_spp_protocol import (
     WALL_E, WALL_N, WALL_S, WALL_W, MazeState, MazeWriteSession,
-    apply_wall_edits_to_grid, build_mzp1_bytes, check_ascii_maze_reachable, compute_map1_crc,
-    decode_map_restore, decode_wall_edits, encode_map_restore, encode_wall_edits,
-    export_ascii_maze, parse_ascii_maze, wall_edits_from_walls,
+    apply_wall_edits_to_grid, check_ascii_maze_reachable, compute_map1_crc,
+    decode_wall_edits, encode_wall_edits, export_ascii_maze, parse_ascii_maze,
+    wall_edits_from_walls,
 )
 from spp_dual_log import DGC_KEYS, MAZE_KEYS, DualSessionLog, classify_spp_line, sensor_test_csv
 
@@ -215,6 +215,8 @@ def main():
         no_header.replace("|   | G   G |   |", "| G | G   G |   |", 1),  # G cells non-rectangular (1,1..2,2 + 0,2)
         "# goal=0,0,0,0\n" + no_header,
         no_header.replace("G", " ").replace("| S |", "| G |", 1),  # G only at (0,0)
+        no_header.replace("+---+---+---+---+", "+???+---+---+---+", 1),  # V3 unknown horizontal marker rejected
+        no_header.replace("| S |", "| S ?", 1),  # V3 unknown vertical marker rejected
     ]
     for bad in bad_cases:
         try:
@@ -299,61 +301,53 @@ def main():
         res_list.append(feed_mock_line(mz, sess, f"MAPEND,crc={crc_val:08X},rows={n}"))
         return [r for r in res_list if r is not None]
 
-    # Mock SPP Scenario A: Two-step Import (z...; -> w...;) with Goal & EndMode change + Read-back Verify
+    # Mock SPP Scenario A: Single-flow Import (w...;) + Read-back Verify
     mz = MazeState(n=4)
     sess = MazeWriteSession()
-    emit_map_stream(mz, sess, MazeState._boundary(4), src="MAZE", goal=(1, 1, 2, 2), end_mode=1, known_cells=0)
+    emit_map_stream(mz, sess, MazeState._boundary(4), src="MAZE", goal=(2, 2, 3, 3), end_mode=1, known_cells=0)
     target_walls = p4["walls"]
-    kind, cmd1 = sess.begin_import(mz, 4, target_walls, (2, 2, 3, 3), 0, 5000, 7000, mark_all_known=True)
-    assert kind == "CFG" and cmd1.startswith(b"z") and cmd1.endswith(b";")
-    assert sess.blocks_start()[0] is True
-    assert feed_mock_line(mz, sess, "MAZE,FLASH,status=OK,code=0") is None
-    cfg_res = emit_map_stream(mz, sess, MazeState._boundary(4), src="CONFIG", goal=(2, 2, 3, 3), end_mode=0, known_cells=0)
-    assert len(cfg_res) == 1 and cfg_res[0]["event"] == "SEND_EDIT"
-    _, dec_edit = decode_wall_edits(4, cfg_res[0]["send_frame"])
-    assert dec_edit == wall_edits_from_walls(4, target_walls)
-    assert sess.state == "WAIT_EDIT_ACK" and sess.blocks_start()[0] is True
+    edits = wall_edits_from_walls(4, target_walls)
+    cmd_w = sess.begin_write(mz, edits, complete_import=True)
+    assert cmd_w.startswith(b"w") and cmd_w.endswith(b";")
+    _, dec_edit = decode_wall_edits(4, cmd_w)
+    assert dec_edit == edits
+    assert sess.state == "WAIT_ACK" and sess.blocks_start()[0] is True
 
     assert feed_mock_line(mz, sess, "MAZE,FLASH,status=OK,code=0") is None
     ack_res = feed_mock_line(mz, sess, "MAZE,EDIT,status=OK")
     assert ack_res["event"] == "ACK" and sess.state == "WAIT_READBACK"
     assert sess.blocks_start()[0] is True  # Start MUST stay blocked until read-back verified!
-    rb_res = emit_map_stream(mz, sess, target_walls, src="MAZE", goal=(2, 2, 3, 3), end_mode=0, known_cells=16)
+    rb_res = emit_map_stream(mz, sess, target_walls, src="MAZE", goal=(2, 2, 3, 3), end_mode=1, known_cells=16)
     assert len(rb_res) == 1 and rb_res[0]["event"] == "VERIFIED"
     assert sess.state == "IDLE" and not sess.blocks_start()[0]
 
     # Mock SPP Scenario B: Post-write read-back mismatch (CRC/wall mismatch & known_cells mismatch)
     wrong_walls = apply_wall_edits_to_grid(4, target_walls, {(0, 0, 0): not bool(target_walls[0][0] & 1)})
-    kind2, _ = sess.begin_import(mz, 4, target_walls, (2, 2, 3, 3), 0, 5000, 7000)
-    assert kind2 == "EDIT"
+    sess.begin_write(mz, edits, complete_import=True)
     feed_mock_line(mz, sess, "MAZE,FLASH,status=OK,code=0")
     feed_mock_line(mz, sess, "MAZE,EDIT,status=OK")
-    bad_rb = emit_map_stream(mz, sess, wrong_walls, src="MAZE", goal=(2, 2, 3, 3), end_mode=0, known_cells=12)
+    bad_rb = emit_map_stream(mz, sess, wrong_walls, src="MAZE", goal=(2, 2, 3, 3), end_mode=1, known_cells=12)
     assert len(bad_rb) == 1 and bad_rb[0]["event"] == "FAILED"
     assert "CRC=" in bad_rb[0]["message"] and "known_cells=12 != 16" in bad_rb[0]["message"]
     assert sess.verify_failed is True and sess.blocks_start()[0] is True
     sess.clear_failure()
 
-    # Mock SPP Scenario C: Non-atomic failure (z...; OK, then w...; NACK FLASH_SAVE)
-    emit_map_stream(mz, sess, target_walls, src="MAZE", goal=(2, 2, 3, 3), end_mode=0, known_cells=16)
-    kind3, _ = sess.begin_import(mz, 4, target_walls, (1, 1, 2, 2), 1, 5000, 7000)
-    assert kind3 == "CFG"
-    feed_mock_line(mz, sess, "MAZE,FLASH,status=OK,code=0")
-    cfg_res3 = emit_map_stream(mz, sess, target_walls, src="CONFIG", goal=(1, 1, 2, 2), end_mode=1, known_cells=16)
-    assert cfg_res3[0]["event"] == "SEND_EDIT"
+    # Mock SPP Scenario C: Flash save NACK failure
+    emit_map_stream(mz, sess, target_walls, src="MAZE", goal=(2, 2, 3, 3), end_mode=1, known_cells=16)
+    sess.begin_write(mz, edits, complete_import=True)
     fail_w = feed_mock_line(mz, sess, "MAZE,EDIT,status=FAIL,reason=FLASH_SAVE")
-    assert fail_w["event"] == "FAILED" and "bước 1" in fail_w["message"] and sess.blocks_start()[0] is True
+    assert fail_w["event"] == "FAILED" and sess.verify_failed is True and sess.blocks_start()[0] is True
     sess.clear_failure()
 
-    # Mock SPP Scenario D: STALE_MAP NACK, Timeout in WAIT_READBACK, and Disconnect in WAIT_EDIT_ACK
+    # Mock SPP Scenario D: STALE_MAP NACK, Timeout in WAIT_READBACK, and Disconnect in WAIT_ACK
     emit_map_stream(mz, sess, target_walls, src="MAZE", goal=(1, 1, 2, 2), end_mode=1, known_cells=16)
-    sess.begin_edit_only(mz, {(0, 0, 1): False})
+    sess.begin_write(mz, {(0, 0, 1): False}, complete_import=False)
     stale = feed_mock_line(mz, sess, "MAZE,EDIT,status=FAIL,reason=STALE_MAP")
     assert stale["event"] == "FAILED" and stale["query_map"] is True and mz.map_crc is None
     sess.clear_failure()
 
     emit_map_stream(mz, sess, target_walls, src="MAZE", goal=(1, 1, 2, 2), end_mode=1, known_cells=16)
-    sess.begin_edit_only(mz, {(0, 0, 1): False})
+    sess.begin_write(mz, {(0, 0, 1): False}, complete_import=False)
     feed_mock_line(mz, sess, "MAZE,FLASH,status=OK,code=0")
     feed_mock_line(mz, sess, "MAZE,EDIT,status=OK")
     to_res = sess.on_timeout(mz)
@@ -361,140 +355,33 @@ def main():
     sess.clear_failure()
 
     emit_map_stream(mz, sess, target_walls, src="MAZE", goal=(1, 1, 2, 2), end_mode=1, known_cells=16)
-    sess.begin_edit_only(mz, {(0, 0, 1): False})
+    sess.begin_write(mz, {(0, 0, 1): False}, complete_import=False)
     disc_res = sess.on_disconnect(mz)
     assert disc_res is not None and disc_res["event"] == "FAILED" and mz.map_crc is None and sess.blocks_start()[0] is True
 
-    # Mock SPP Scenario E: Config Flash failure aborts before sending walls
+    # Mock SPP Scenario E: Strict read-back rejects missing MAZE,VALUES and flash=0
     sess.clear_failure()
     emit_map_stream(mz, sess, target_walls, src="MAZE", goal=(1, 1, 2, 2), end_mode=1, known_cells=16)
-    k4, _ = sess.begin_import(mz, 4, target_walls, (2, 2, 3, 3), 2, 5000, 7000)
-    assert k4 == "CFG"
-    cfg_fail = feed_mock_line(mz, sess, "MAZE,FLASH,status=FAIL,code=2")
-    assert cfg_fail["event"] == "FAILED" and sess.state == "IDLE" and sess.blocks_start()[0] is True
-
-    # V3 Scenario F: cfg_already_flashed set immediately on MAZE,FLASH=OK in WAIT_CFG_ACK
-    sess.clear_failure()
-    emit_map_stream(mz, sess, target_walls, src="MAZE", goal=(1, 1, 2, 2), end_mode=1, known_cells=16)
-    k5, _ = sess.begin_import(mz, 4, target_walls, (2, 2, 3, 3), 2, 5000, 7000)
-    assert k5 == "CFG"
-    feed_mock_line(mz, sess, "MAZE,FLASH,status=OK,code=0")
-    assert sess.cfg_already_flashed is True
-    cfg_to = sess.on_timeout(mz)
-    assert cfg_to["event"] == "FAILED" and "bước 1" in cfg_to["message"]
-
-    # V3 Scenario G: Strict read-back rejects missing MAZE,VALUES, flash=0, and stale MAPK
-    sess.clear_failure()
-    emit_map_stream(mz, sess, target_walls, src="MAZE", goal=(1, 1, 2, 2), end_mode=1, known_cells=16)
-    sess.begin_edit_only(mz, {(0, 0, 1): True})
+    sess.begin_write(mz, {(0, 0, 1): True}, complete_import=False)
     feed_mock_line(mz, sess, "MAZE,FLASH,status=OK,code=0")
     feed_mock_line(mz, sess, "MAZE,EDIT,status=OK")
-    # Missing MAZE,VALUES before MAP PASS -> MUST fail strict read-back
-    crc_w = compute_map1_crc(4, apply_wall_edits_to_grid(4, target_walls, {(0, 0, 1): True}))
     w_new = apply_wall_edits_to_grid(4, target_walls, {(0, 0, 1): True})
+    crc_w = compute_map1_crc(4, w_new)
     feed_mock_line(mz, sess, f"MAPCFG,w=4,h=4,fmt=1,len=24,crc={crc_w:08X},src=MAZE")
     for y in range(4):
         feed_mock_line(mz, sess, f"MAPROW,y={y},hex=" + "".join(f"{w_new[y][x] & 15:X}" for x in range(4)))
     no_val = feed_mock_line(mz, sess, f"MAPEND,crc={crc_w:08X},rows=4")
     assert no_val["event"] == "FAILED" and "thiếu gói MAZE,VALUES" in no_val["message"]
 
-    # flash=0 rejected immediately in WAIT_READBACK
     sess.clear_failure()
     emit_map_stream(mz, sess, target_walls, src="MAZE", goal=(1, 1, 2, 2), end_mode=1, known_cells=16)
-    sess.begin_edit_only(mz, {(0, 0, 1): True})
+    sess.begin_write(mz, {(0, 0, 1): True}, complete_import=False)
     feed_mock_line(mz, sess, "MAZE,FLASH,status=OK,code=0")
     feed_mock_line(mz, sess, "MAZE,EDIT,status=OK")
     f0 = feed_mock_line(mz, sess, "MAZE,VALUES,size=4,gx1=1,gy1=1,gx2=2,gy2=2,end_mode=1,exp_pps=5000,fast_pps=7000,known_cells=16,solved=1,flash=0,busy=0")
     assert f0["event"] == "FAILED" and "flash=0" in f0["message"]
 
-    # V3 Scenario H: ASCII V3 (??? / ?) randomized walls+known round-trip (2..16) + Atomic Restore (x...; + MAPK)
-    def emit_mapk_stream(mz_obj: MazeState, sess_obj: MazeWriteSession, walls_g, known_g,
-                         goal=(2, 2, 3, 3), end_mode=1, solved=1, runs=2, src="RESTORE", corrupt_crc=False):
-        n_g = len(walls_g)
-        kc = sum(1 for yy in range(n_g) for xx in range(n_g) if (known_g[yy][xx] & 15) == 15)
-        res = emit_map_stream(mz_obj, sess_obj, walls_g, src=src, goal=goal, end_mode=end_mode, known_cells=kc, flash=1)
-        mzp = build_mzp1_bytes(n_g, *goal, end_mode, walls_g, known_g, solved=solved, explore_runs=runs)
-        mcrc = zlib.crc32(mzp) & 0xFFFFFFFF
-        if corrupt_crc:
-            mcrc ^= 0x55
-        m1crc = compute_map1_crc(n_g, walls_g)
-        r = feed_mock_line(
-            mz_obj, sess_obj,
-            f"MAPKCFG,w={n_g},fmt=2,gx1={goal[0]},gy1={goal[1]},gx2={goal[2]},gy2={goal[3]},"
-            f"end_mode={end_mode},solved={solved},runs={runs},len={len(mzp)},crc={mcrc:08X},map1={m1crc:08X},src={src}",
-        )
-        if r:
-            res.append(r)
-        for yy in range(n_g):
-            r = feed_mock_line(mz_obj, sess_obj, f"MAPKROW,y={yy},hex=" + "".join(f"{known_g[yy][xx] & 15:X}" for xx in range(n_g)))
-            if r:
-                res.append(r)
-        r = feed_mock_line(mz_obj, sess_obj, f"MAPKEND,crc={mcrc:08X},rows={n_g}")
-        if r:
-            res.append(r)
-        return res
-
-    rng3 = random.Random(20261210)
-    for n3 in range(2, 17):
-        w3 = MazeState._boundary(n3)
-        k3 = MazeState._boundary(n3)
-        for yy in range(n3):
-            for xx in range(n3):
-                if yy < n3 - 1:
-                    rv = rng3.random()
-                    if rv < 0.35:
-                        w3[yy][xx] |= WALL_N; w3[yy + 1][xx] |= WALL_S
-                        k3[yy][xx] |= WALL_N; k3[yy + 1][xx] |= WALL_S
-                    elif rv < 0.70:
-                        k3[yy][xx] |= WALL_N; k3[yy + 1][xx] |= WALL_S
-                if xx < n3 - 1:
-                    rv = rng3.random()
-                    if rv < 0.35:
-                        w3[yy][xx] |= WALL_E; w3[yy][xx + 1] |= WALL_W
-                        k3[yy][xx] |= WALL_E; k3[yy][xx + 1] |= WALL_W
-                    elif rv < 0.70:
-                        k3[yy][xx] |= WALL_E; k3[yy][xx + 1] |= WALL_W
-        st3 = MazeState(n=n3, walls=w3, known=k3, known_complete=True, goal_rect=MazeState._center_goal(n3))
-        st3.source = "RESTORE"
-        st3.map_crc = compute_map1_crc(n3, w3)
-        st3.config = {
-            "size": n3, "gx1": st3.goal_rect[0], "gy1": st3.goal_rect[1],
-            "gx2": st3.goal_rect[2], "gy2": st3.goal_rect[3], "end_mode": 1,
-            "exp_pps": 5000, "fast_pps": 7000,
-            "known_cells": sum(1 for yy in range(n3) for xx in range(n3) if k3[yy][xx] == 15),
-            "solved": 0, "flash": 1, "busy": 0,
-        }
-        v3_txt = export_ascii_maze(st3)
-        p3 = parse_ascii_maze(v3_txt)
-        assert p3["n"] == n3 and p3["walls"] == w3 and p3["known"] == k3
-
-    # Atomic Restore end-to-end mock SPP (preserving unknown edges!)
-    w_part = MazeState._boundary(4)
-    k_part = MazeState._boundary(4)
-    w_part[0][0] |= WALL_E; w_part[0][1] |= WALL_W
-    k_part[0][0] |= WALL_E | WALL_N; k_part[0][1] |= WALL_W; k_part[1][0] |= WALL_S
-    sess.clear_failure()
-    emit_map_stream(mz, sess, target_walls, src="MAZE", goal=(1, 1, 2, 2), end_mode=1, known_cells=16)
-    x_frame = sess.begin_restore(mz, 4, w_part, k_part, (2, 2, 3, 3), 2)
-    assert x_frame.startswith(b"x") and x_frame.endswith(b";")
-    dec_x = decode_map_restore(x_frame)
-    assert dec_x["walls"] == w_part and dec_x["known"] == k_part and dec_x["goal_rect"] == (2, 2, 3, 3)
-    feed_mock_line(mz, sess, "MAZE,FLASH,status=OK,code=0")
-    ack_x = feed_mock_line(mz, sess, "MAZE,RESTORE,status=OK")
-    assert ack_x["event"] == "ACK" and sess.state == "WAIT_READBACK"
-    rb_x = emit_mapk_stream(mz, sess, w_part, k_part, goal=(2, 2, 3, 3), end_mode=2, solved=0, src="RESTORE")
-    assert len(rb_x) == 1 and rb_x[0]["event"] == "VERIFIED"
-    assert mz.known == k_part and mz.known_complete is True and sess.state == "IDLE"
-
-    # Corrupted MAPK CRC must fail verification and block Start!
-    sess.clear_failure()
-    sess.begin_restore(mz, 4, w_part, k_part, (2, 2, 3, 3), 2)
-    feed_mock_line(mz, sess, "MAZE,FLASH,status=OK,code=0")
-    feed_mock_line(mz, sess, "MAZE,RESTORE,status=OK")
-    bad_mk = emit_mapk_stream(mz, sess, w_part, k_part, goal=(2, 2, 3, 3), end_mode=2, solved=0, src="RESTORE", corrupt_crc=True)
-    assert len(bad_mk) == 1 and bad_mk[0]["event"] == "FAILED" and sess.blocks_start()[0] is True
-
-    # Global Dashboard Guard verification (TASK 02: send_menu, quick_select_mode, send_test_control, SPPReader.tx_guard, Reset Display)
+    # Global Dashboard Guard & Mode 6 Recovery verification
     import classic_spp_dashboard as dash_mod
 
     class _Var:
@@ -550,19 +437,23 @@ def main():
     assert "không thể chuyển mode" in fake_app.status.get()
     dash_mod.Dashboard.send_test_control(fake_app, b"G")
     assert "chỉ cho phép Stop (P)" in fake_app.status.get()
-    # Emergency Stop b"P" MUST always pass!
     assert reader.send_menu(b"P") is True and sent_cmds[-1] == b"P"
     assert dash_mod.Dashboard.send_menu(fake_app, b"P") is True and sent_cmds[-1] == b"P"
 
-    # Reset display MUST NOT clear verify_failed!
+    # Reset display MUST NOT clear verify_failed, and Mode 2..5 Start stays blocked;
+    # Mode 6 (Reset Map) MUST be allowed to recover from verify_failed!
     fake_app.maze_write.state = "IDLE"
     fake_app.maze_write.verify_failed = True
     fake_app.maze_write.last_error = "CRC mismatch"
     dash_mod.Dashboard.reset_map(fake_app)
-    assert fake_app.maze_write.verify_failed is True and fake_app.maze_write.blocks_start()[0] is True
+    assert fake_app.maze_write.verify_failed is True and fake_app.maze_write.blocks_start(2)[0] is True
     assert reader.send_menu(b"G") is False
+    fake_app.maze_armed = 6
+    assert fake_app.maze_write.blocks_start(6) == (False, "")
+    assert reader.send_menu(b"G") is True and sent_cmds[-1] == b"G"
+    assert dash_mod.Dashboard.send_menu(fake_app, b"G") is True and sent_cmds[-1] == b"G"
 
-    print("PASS ASCII V3 export/import/restore (2..16), strict read-back, global SPP guards, and mock fault injection")
+    print("PASS Option C ASCII export/import (2..16), strict read-back, global SPP guards, and Mode 6 recovery")
 
 if __name__ == "__main__":
     main()

@@ -36,12 +36,11 @@ Run Slow mặc định có thể nối ô và cua mềm khi đủ điều kiện
 2. Bấm **Lưu vào Flash** và xác nhận. STM32 áp dụng toàn bộ bản nháp trong một lần lưu, cập nhật cả hai ô dùng chung cạnh và đánh dấu cạnh đã xóa là lối mở xác minh. Nút **Bỏ bản nháp** xóa các thay đổi trên app.
 3. Đợi `MAZE,EDIT,status=OK` và bản đồ CRC hợp lệ gửi lại. Nếu bản đồ trên STM32 đã đổi, app yêu cầu chọn lại các cạnh trên bản đồ mới.
 
-### Export Map, Import hoàn chỉnh & Restore trạng thái (.map / .txt)
+### Export Map & Import & Flash (.map / .txt)
 
-1. **Export Map...:** Xuất lưới ASCII V3 (`---`/`|` = tường, khoảng trắng = mở đã biết, `???`/`?` = cạnh `unknown` khi đã nhận gói `MAPK`) kèm header `# size=... goal=... end_mode=...`. Nếu firmware cũ chỉ gửi `MAP1` và `known_cells < N*N`, app gắn `complete=0 WARNING=MAP1_OMITS_UNKNOWN`.
-2. **Import Complete...:** Dành cho bản đồ **hoàn chỉnh** (từ chối file có `???`/`?`). App kiểm tra tường biên, hình chữ nhật `G`, `end_mode`, BFS `(0,0) → Goal` thực tế; nếu `Size`/`Goal`/`End Mode` khác STM32 sẽ gửi `z...;` rồi `w...;` (2 lần Flash không nguyên tử).
-3. **Restore State... (Atomic V2):** Dành cho Backup/Restore đầy đủ (kể cả file có `???`/`?`). App đóng gói `MZP1` thành khung `x<HEX><CRC10>;` gửi xuống STM32 trong **1 lần ghi Flash nguyên tử**, STM32 tự tính lại `solved_flag` và phát lại `MAP1 + MAPK` để xác minh khớp từng bit `walls` và `known`.
-4. **An toàn & xác minh đọc lại:** App chỉ mở khóa `Start / Confirm` sau khi nhận `MAZE,FLASH=OK`, `MAZE,EDIT/RESTORE=OK`, `MAZE,VALUES` (`flash=1`, `known_cells` khớp) và `MAP PASS`/`MAPK PASS` đúng CRC. Nút **Stop (P)** luôn hoạt động khẩn cấp; `Reset display` không xóa cờ lỗi `verify_failed`.
+1. **Export Map...:** Xuất lưới ASCII (`---`/`|` = tường, khoảng trắng = lối mở) từ `MAP1` kèm header `# size=... goal=... end_mode=...`. Nếu map chưa khám phá hết (`known_cells < N*N`) hoặc chưa đồng bộ STM32, app cảnh báo rõ và gắn `complete=0` trong header (vì `MAP1` không phân biệt `unknown` với mở).
+2. **Import & Flash...:** Dành cho bản đồ **hoàn chỉnh** (từ chối file V3 chứa `???`/`?`). App kiểm tra tường biên, hình chữ nhật `G`, `end_mode`, BFS `(0,0) → Goal` thực tế và đối chiếu `Size`/`Goal`/`End Mode` với cấu hình STM32. Nếu không khớp cấu hình, app yêu cầu người dùng bấm **Apply** thủ công (cảnh báo rõ nếu đổi `Size` sẽ xóa map cũ), đợi đồng bộ `MAP PASS` mới rồi mới gửi `w...;` vào Flash sau khi xác nhận preview.
+3. **An toàn & xác minh đọc lại:** App chỉ mở khóa `Start / Confirm` sau khi nhận `MAZE,FLASH=OK`, `MAZE,EDIT=OK`, `MAZE,VALUES` (`flash=1`, `known_cells=N*N`) và `MAP PASS` đúng CRC. Nút **Stop (P)** luôn hoạt động khẩn cấp; `Reset display` không xóa cờ lỗi `verify_failed`; có thể chọn **Mode 6 (Reset Map)** để xóa/phục hồi bản đồ nếu gặp `verify_failed`.
 
 ## Mode 3 · Run Faster với cua mềm
 

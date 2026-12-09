@@ -4,6 +4,18 @@
 
 **Nguyên tắc:** trạng thái *đã bàn giao* chỉ áp dụng trong phạm vi đã kiểm tra; CI PASS không thay thế phép đo trên MCU và encoder có xung không chứng minh đã đo được điện áp/dòng điện. Khi có kết quả mới, cập nhật hồ sơ này và giữ nguyên các log gốc.
 
+## Tối giản Export/Import ASCII Map — Phương án C (`MAP1` + `w...;`, 10/12/2026 — `giomuadongbac`)
+
+- **Phạm vi & quyết định kiến trúc:** Chuyển sang Phương án C (tối giản về `MAP1` + `w...;`), khôi phục `src/` và `include/` về đúng hành vi `6f74f97` (`git diff 6f74f97 -- src/ include/` rỗng), bỏ hoàn toàn `MAPK*`, `x...;`, `???`/`?`, `Restore State...` và luồng tự động `z+w`.
+  - **Firmware (`src/maze_run.c`):** Khôi phục hoàn toàn về `6f74f97`; thu hồi `1,612 B` RAM tĩnh (`61,816 B` → `60,204 B`) và `1,112 B` Flash (`169,036 B` → `167,924 B`) trên `mode_menu_96m`. Không bổ sung giao thức firmware mới.
+  - **Host Protocol (`tools/classic_spp_protocol.py`):** Rút gọn từ `1,361` xuống `984` dòng (`-377` dòng ròng). `MazeWriteSession` chỉ còn 1 luồng ghi thống nhất (`IDLE -> WAIT_ACK -> WAIT_READBACK -> VERIFIED/FAILED`) dùng chung cho sửa tường thủ công và `Import & Flash...`; giữ kiểm tra Base CRC, Frame CRC, `MAZE,FLASH=OK`, `MAZE,EDIT=OK`, `MAZE,VALUES` (`flash=1`, `known_cells=N*N` với import hoàn chỉnh), `MAP1` CRC + từng ô tường, timeout, disconnect và `STALE_MAP`. `parse_ascii_maze()` từ chối rõ `???`/`?` (ASCII V3).
+  - **UI & An toàn (`tools/classic_spp_dashboard.py`):** Chỉ giữ `Export Map...` và `Import & Flash...`. Nếu `Size`, `Goal` hoặc `End Mode` trong file khác cấu hình STM32, yêu cầu người dùng bấm **Apply** thủ công (cảnh báo rõ nếu đổi `Size` sẽ xóa map). Cho phép **Mode 6 (`Reset Map`)** gửi `b"G"` để phục hồi khỏi `verify_failed=True` không deadlock, trong khi Mode `2..5` vẫn bị khóa Start và **Emergency Stop `b"P"`** luôn hoạt động.
+  - **Giới hạn đã xác nhận:** Phương án C không bảo toàn cạnh `unknown` khi export/import (`MAP1` chỉ mang `walls & 15`) và không ghép cấu hình `z...;` + tường `w...;` thành giao dịch nguyên tử.
+- **Trạng thái xác minh tách bạch (10/12/2026):**
+  - *Biên dịch PlatformIO (`PASS`):* `genericSTM32F411CE` (`5.7%` RAM `7,428 B` / `19.2%` Flash `50,280 B`) và `mode_menu_96m` (`45.9%` RAM `60,204 B` / `64.1%` Flash `167,924 B`) đều **SUCCESS**.
+  - *Regression Python & Native C (`PASS`):* `py_compile` (6 file), `maze_spp_test.py`, `classic_spp_protocol_test.py` (`10/10`), `classic_spp_rate_pipeline_test.py` (`13/13`), `spp_dual_log_test.py`, `spp_handshake_test.py`, `calibration_hub_spp_test.py`, `flash_map_protocol_test.py`, `flash_record_native_test.py`, `maze_path_native_test.py`, `mode_menu_native_test.py` đều **PASS (`EXIT=0`)**.
+  - *Nghiệm thu trên STM32 thật (`CHƯA THỰC HIỆN`):* chưa nạp firmware lên STM32F411CE và chưa test Export/Import trên sa bàn thật.
+
 ## Backup/Restore đầy đủ MazeGrid (V2/V3) & Acceptance Review V3 (10/12/2026 — `giomuadongbac`)
 
 - **Firmware STM32 (`src/maze_run.c`, giữ nguyên `src/maze_core.c` và các module PID/Motion/TurnArc/Diagonal/Planner):**
