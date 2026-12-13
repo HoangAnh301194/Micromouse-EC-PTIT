@@ -1,0 +1,13 @@
+{
+  "run": 234605180,
+  "expected_windows": 0,
+  "expected_debug": 200,
+  "expected_transition": 0,
+  "dropped": 0,
+  "merged": 0,
+  "replaced": 0,
+  "windows": {},
+  "errors": [],
+  "transfer_ok": true,
+  "capture_complete": true
+}

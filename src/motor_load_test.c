@@ -1,5 +1,6 @@
 #include "motor_load_test.h"
 #if defined(MODE_MENU_ONLY)
+#include <math.h>
 #include "board.h"
 #include "bt_debug.h"
 #include "encoder.h"
@@ -7,21 +8,29 @@
 #include "encoder_onebox_core.h"
 #include "mode_test_resources.h"
 #include "motor.h"
+#include "system_timer.h"
 #include "stm32f4xx.h"
 
-#define MTEST_MODE_PWM_STEP  0U
-#define MTEST_MODE_SPEED_PID 1U
-#define MTEST_MODE_PWM_RAMP  2U
+#define MTEST_MODE_PWM_STEP       0U
+#define MTEST_MODE_SPEED_PID      1U
+#define MTEST_MODE_PWM_RAMP       2U
+#define MTEST_MODE_PID_TRANSITION 3U
+#define MTEST_MODE_PWM_UPDOWN     4U
+#define MTEST_MODE_STRAIGHT_HOLD  5U
 
-#define MTEST_MIN_DUR_MS     200U
-#define MTEST_MAX_DUR_MS     4000U
-#define MTEST_MAX_RAMP_MS    2000U
-#define MTEST_MAX_PWM_PM     900L
-#define MTEST_MAX_PPS        15000L
-#define MTEST_STALL_TICKS    600U
-#define MTEST_LEASE_TICKS    1500U
-#define MTEST_SAMPLE_PERIOD  20U   /* 50 Hz telemetry */
-#define MTEST_QUEUE_CAP      32U
+#define MTEST_MIN_DUR_MS          200U
+#define MTEST_MAX_DUR_MS          4000U
+#define MTEST_MAX_RAMP_MS         2000U
+#define MTEST_MAX_PWM_PM          1000L   /* Full 100% MAX PWM */
+#define MTEST_MAX_PPS             20000L  /* Covers full 100% MAX speed + margin */
+#define MTEST_MAX_TARGET_COUNTS   8000L
+#define MTEST_MIN_ACCEL_PPS2      500U
+#define MTEST_MAX_ACCEL_PPS2      35000U
+#define MTEST_STRAIGHT_TIMEOUT_MS 3800U
+#define MTEST_STALL_TICKS         600U
+#define MTEST_LEASE_TICKS         1500U
+#define MTEST_SAMPLE_PERIOD       10U     /* 100 Hz telemetry */
+#define MTEST_QUEUE_CAP           64U
 
 typedef struct {
     uint16_t t_ms;
@@ -33,13 +42,15 @@ typedef struct {
     int32_t cnt_r;
     int32_t ref_l;
     int32_t ref_r;
+    int16_t yaw_cd;
 } MTestSample;
 
+static MPU6050_Handle_t *mtest_mpu = 0;
 static volatile uint8_t active = 0U;
 static volatile uint8_t done_pending = 0U;
 static volatile uint8_t start_pending = 0U;
 static volatile uint8_t test_mode = 0U;
-static volatile uint8_t test_wheel = 0U; /* 0=both, 1=left, 2=right */
+static volatile uint8_t test_wheel = 0U; /* Modes 0..4: 0=both,1=L,2=R; Mode 5: 1=MPU+Enc,0=Enc */
 static volatile int32_t target_l = 0;
 static volatile int32_t target_r = 0;
 static volatile uint16_t dur_ms = 1000U;
@@ -52,7 +63,15 @@ static volatile int32_t start_cnt_l = 0;
 static volatile int32_t start_cnt_r = 0;
 static volatile int32_t last_cnt_l = 0;
 static volatile int32_t last_cnt_r = 0;
-static volatile uint8_t end_reason = 0U; /* 1=DONE,2=STOP,3=STALL,4=HOST_LOST,5=MOTOR */
+static volatile uint8_t end_reason = 0U; /* 1=DONE,2=STOP,3=STALL,4=HOST_LOST,5=MOTOR,6=IMU,7=TIMEOUT */
+
+/* Mode 5 Straight Position + MPU Heading Hold state */
+static float prev_yaw_deg = 0.0f;
+static float rel_yaw_deg = 0.0f;
+static float straight_v_ref = 0.0f;
+static uint8_t straight_settle = 0U;
+static uint16_t settle_ok_ticks = 0U;
+static uint16_t settle_total_ticks = 0U;
 
 /* Summary metrics */
 static volatile int32_t peak_pps_l = 0;
@@ -64,15 +83,20 @@ static volatile int16_t rise_ms_l = -1;
 static volatile int16_t rise_ms_r = -1;
 static volatile int32_t end_cnt_l = 0;
 static volatile int32_t end_cnt_r = 0;
+static volatile int16_t max_abs_yaw_cd = 0;
+static volatile int16_t end_yaw_cd = 0;
 
 static OneBoxSpeedPid pid_l;
 static OneBoxSpeedPid pid_r;
+
+/* Tuned 1500 RPM inner loop gains for Mode 5 high-speed straight & active brake */
+static const OneBoxGains straight_gains = {1400U, 11000U, 0U};
+static const WheelFF straight_ff = {55.0f, 0.108f};
 
 static MTestSample queue[MTEST_QUEUE_CAP];
 static volatile uint8_t q_head = 0U;
 static volatile uint8_t q_tail = 0U;
 
-/* Command parser for v<mode>,<val_l>,<val_r>,<dur_ms>,<ramp_ms>,<wheel>; */
 static uint8_t rx_active = 0U;
 static uint8_t rx_bad = 0U;
 static uint8_t rx_field = 0U;
@@ -90,11 +114,18 @@ static uint32_t LockIRQ(void)
 static void UnlockIRQ(uint32_t p) { if (!p) __enable_irq(); }
 
 static int32_t Abs32(int32_t v) { return v < 0 ? -v : v; }
+static float ClampF(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
+static float WrapDeg(float d)
+{
+    while (d > 180.0f) d -= 360.0f;
+    while (d < -180.0f) d += 360.0f;
+    return d;
+}
 
 static void QueuePushFromISR(const MTestSample *s)
 {
     uint8_t next = (uint8_t)((q_head + 1U) % MTEST_QUEUE_CAP);
-    if (next == q_tail) return; /* drop oldest-preserve / non-blocking */
+    if (next == q_tail) return;
     queue[q_head] = *s;
     q_head = next;
 }
@@ -105,6 +136,7 @@ static void FinishISR(uint8_t reason)
     Motor_LockOutputs();
     end_cnt_l = Encoder_GetLeftCount() - start_cnt_l;
     end_cnt_r = Encoder_GetRightCount() - start_cnt_r;
+    end_yaw_cd = (int16_t)(ClampF(rel_yaw_deg * 100.0f, -32000.0f, 32000.0f));
     end_reason = reason;
     active = 0U;
     done_pending = 1U;
@@ -118,13 +150,16 @@ static const char *ReasonName(uint8_t r)
     case 3U: return "STALL";
     case 4U: return "HOST_LOST";
     case 5U: return "MOTOR";
+    case 6U: return "IMU_FAULT";
+    case 7U: return "TIMEOUT";
     default: return "UNKNOWN";
     }
 }
 
-void MTEST_Init(void)
+void MTEST_Init(MPU6050_Handle_t *mpu)
 {
     uint32_t p = LockIRQ();
+    mtest_mpu = mpu;
     active = 0U;
     done_pending = 0U;
     start_pending = 0U;
@@ -150,24 +185,52 @@ void MTEST_Abort(void)
 }
 
 static uint8_t StartRun(uint8_t mode, int32_t vl, int32_t vr,
-                        uint16_t dur, uint16_t ramp, uint8_t wheel)
+                        uint16_t p3, uint16_t p4, uint8_t wheel)
 {
     uint32_t p;
-    if (mode > MTEST_MODE_PWM_RAMP || wheel > 2U ||
-        dur < MTEST_MIN_DUR_MS || dur > MTEST_MAX_DUR_MS ||
-        ramp > MTEST_MAX_RAMP_MS) {
-        return 0U;
-    }
-    if (mode == MTEST_MODE_SPEED_PID) {
-        if (vl < -MTEST_MAX_PPS || vl > MTEST_MAX_PPS ||
-            vr < -MTEST_MAX_PPS || vr > MTEST_MAX_PPS) return 0U;
+    float init_yaw = 0.0f;
+
+    if (mode > MTEST_MODE_STRAIGHT_HOLD) return 0U;
+
+    if (mode == MTEST_MODE_STRAIGHT_HOLD) {
+        /* vl=target_counts, vr=cruise_pps, p3=accel_pps2, p4=decel_pps2, wheel=use_mpu(0|1) */
+        if (vl == 0 || vl < -MTEST_MAX_TARGET_COUNTS || vl > MTEST_MAX_TARGET_COUNTS ||
+            vr < 100L || vr > MTEST_MAX_PPS ||
+            p3 < MTEST_MIN_ACCEL_PPS2 || p3 > MTEST_MAX_ACCEL_PPS2 ||
+            p4 < MTEST_MIN_ACCEL_PPS2 || p4 > MTEST_MAX_ACCEL_PPS2 ||
+            wheel > 1U) {
+            return 0U;
+        }
+        if (wheel == 1U) {
+            MPU6050_Snapshot_t snap;
+            if (!mtest_mpu || !mtest_mpu->calibrated ||
+                !MPU6050_GetSnapshot(mtest_mpu, &snap) || !snap.valid ||
+                (uint32_t)(micros() - snap.completed_us) > 5000U) {
+                return 0U;
+            }
+            init_yaw = snap.yaw_deg;
+        }
     } else {
-        if (vl < -MTEST_MAX_PWM_PM || vl > MTEST_MAX_PWM_PM ||
-            vr < -MTEST_MAX_PWM_PM || vr > MTEST_MAX_PWM_PM) return 0U;
+        MPU6050_Snapshot_t snap;
+        if (wheel > 2U || p3 < MTEST_MIN_DUR_MS || p3 > MTEST_MAX_DUR_MS || p4 > MTEST_MAX_RAMP_MS) {
+            return 0U;
+        }
+        if (mode == MTEST_MODE_SPEED_PID || mode == MTEST_MODE_PID_TRANSITION) {
+            if (vl < -MTEST_MAX_PPS || vl > MTEST_MAX_PPS ||
+                vr < -MTEST_MAX_PPS || vr > MTEST_MAX_PPS) return 0U;
+        } else {
+            if (vl < -MTEST_MAX_PWM_PM || vl > MTEST_MAX_PWM_PM ||
+                vr < -MTEST_MAX_PWM_PM || vr > MTEST_MAX_PWM_PM) return 0U;
+        }
+        if (mode != MTEST_MODE_PID_TRANSITION) {
+            if (wheel == 1U) vr = 0;
+            if (wheel == 2U) vl = 0;
+        }
+        if (vl == 0 && vr == 0) return 0U;
+        if (mtest_mpu && MPU6050_GetSnapshot(mtest_mpu, &snap) && snap.valid) {
+            init_yaw = snap.yaw_deg;
+        }
     }
-    if (wheel == 1U) vr = 0;
-    if (wheel == 2U) vl = 0;
-    if (vl == 0 && vr == 0) return 0U;
 
     p = LockIRQ();
     if (active || !Motor_OneBoxUnlockOutputs()) {
@@ -180,18 +243,26 @@ static uint8_t StartRun(uint8_t mode, int32_t vl, int32_t vr,
     test_wheel = wheel;
     target_l = vl;
     target_r = vr;
-    dur_ms = dur;
-    ramp_ms = ramp;
+    dur_ms = p3;
+    ramp_ms = p4;
     tick_ms = 0U;
     host_age_ms = 0U;
     stall_ticks_l = stall_ticks_r = 0U;
     start_cnt_l = last_cnt_l = Encoder_GetLeftCount();
     start_cnt_r = last_cnt_r = Encoder_GetRightCount();
+    prev_yaw_deg = init_yaw;
+    rel_yaw_deg = 0.0f;
+    straight_v_ref = 140.0f;
+    straight_settle = 0U;
+    settle_ok_ticks = 0U;
+    settle_total_ticks = 0U;
     peak_pps_l = peak_pps_r = 0;
     steady_sum_l = steady_sum_r = 0;
     steady_n = 0U;
     rise_ms_l = rise_ms_r = -1;
     end_cnt_l = end_cnt_r = 0;
+    max_abs_yaw_cd = 0;
+    end_yaw_cd = 0;
     end_reason = 0U;
     q_head = q_tail = 0U;
     done_pending = 0U;
@@ -228,7 +299,8 @@ uint8_t MTEST_Consume(char c, const ModeMenu *menu, uint8_t resources,
     if (c == ';') {
         rx_active = 0U;
         if (rx_neg) rx_vals[rx_field] = -rx_vals[rx_field];
-        if (rx_bad || !rx_has_digit || rx_field != 5U) {
+        if (rx_bad || !rx_has_digit || rx_field != 5U ||
+            rx_vals[3] < 0 || rx_vals[3] > 60000L || rx_vals[4] < 0 || rx_vals[4] > 60000L) {
             BT_SendString("MTEST,REJECT,reason=BAD_ARGS\r\n");
             return 1U;
         }
@@ -248,7 +320,7 @@ uint8_t MTEST_Consume(char c, const ModeMenu *menu, uint8_t resources,
         }
         if (!StartRun((uint8_t)rx_vals[0], rx_vals[1], rx_vals[2],
                       (uint16_t)rx_vals[3], (uint16_t)rx_vals[4], (uint8_t)rx_vals[5])) {
-            BT_SendString("MTEST,REJECT,reason=INVALID_RANGE_OR_LOCKED\r\n");
+            BT_SendString("MTEST,REJECT,reason=INVALID_RANGE_OR_MPU\r\n");
         }
         return 1U;
     }
@@ -281,8 +353,11 @@ uint8_t MTEST_Consume(char c, const ModeMenu *menu, uint8_t resources,
 
 void MTEST_Tick(void)
 {
-    int32_t cl, cr, pps_l, pps_r, ref_l = 0, ref_r = 0;
-    int16_t pwm_l = 0, pwm_r = 0;
+    int32_t cl, cr, dl, dr, pps_l, pps_r, ref_l = 0, ref_r = 0;
+    int16_t pwm_l = 0, pwm_r = 0, yaw_cd = 0;
+    float sl_f, sr_f, gz_dps = 0.0f;
+    uint8_t mpu_ok = 0U;
+    MPU6050_Snapshot_t snap;
     OneBoxGains gl, gr;
 
     if (!active) return;
@@ -294,35 +369,199 @@ void MTEST_Tick(void)
     tick_ms++;
     cl = Encoder_GetLeftCount();
     cr = Encoder_GetRightCount();
-    pps_l = (int32_t)Encoder_GetLeftSpeedPPS();
-    pps_r = (int32_t)Encoder_GetRightSpeedPPS();
+    dl = cl - start_cnt_l;
+    dr = cr - start_cnt_r;
+    sl_f = Encoder_GetLeftSpeedPPS();
+    sr_f = Encoder_GetRightSpeedPPS();
+    pps_l = (int32_t)sl_f;
+    pps_r = (int32_t)sr_f;
+
+    if (mtest_mpu && MPU6050_GetSnapshot(mtest_mpu, &snap) && snap.valid &&
+        (uint32_t)(micros() - snap.completed_us) <= 5000U) {
+        rel_yaw_deg += WrapDeg(snap.yaw_deg - prev_yaw_deg);
+        prev_yaw_deg = snap.yaw_deg;
+        gz_dps = snap.gyro_z_dps;
+        mpu_ok = 1U;
+    }
+    yaw_cd = (int16_t)ClampF(rel_yaw_deg * 100.0f, -32000.0f, 32000.0f);
+    if (Abs32(yaw_cd) > Abs32(max_abs_yaw_cd)) max_abs_yaw_cd = yaw_cd;
 
     if (Abs32(pps_l) > Abs32(peak_pps_l)) peak_pps_l = pps_l;
     if (Abs32(pps_r) > Abs32(peak_pps_r)) peak_pps_r = pps_r;
 
-    if (test_mode == MTEST_MODE_SPEED_PID) {
-        ref_l = target_l;
-        ref_r = target_r;
+    if (test_mode == MTEST_MODE_STRAIGHT_HOLD) {
+        float dir_sign = (target_l >= 0) ? 1.0f : -1.0f;
+        float D = (float)Abs32(target_l);
+        float cruise = (float)target_r;
+        float accel = (float)dur_ms;
+        float decel = (float)ramp_ms;
+        float prog = 0.5f * (float)(dl + dr) * dir_sign;
+        float rem = D - prog;
+        float v_meas = 0.5f * (sl_f + sr_f) * dir_sign;
+        float v_cmd, v_signed, u_steer, rl_f, rr_f;
+
+        if (test_wheel == 1U && (!mpu_ok || fabsf(rel_yaw_deg) > 45.0f)) {
+            FinishISR(6U);
+            return;
+        }
+        if (tick_ms >= MTEST_STRAIGHT_TIMEOUT_MS) {
+            FinishISR(7U);
+            return;
+        }
+
+        if (!straight_settle && rem > 8.0f) {
+            /* Velocity lookahead 22 ms compensates EMA + motor inductance before overshooting */
+            float rem_eff = rem - (v_meas > 0.0f ? v_meas * 0.022f : 0.0f);
+            float v_dec, v_acc;
+            if (rem_eff < 0.0f) rem_eff = 0.0f;
+            v_dec = sqrtf(2.0f * decel * rem_eff);
+            if (v_dec < 90.0f) v_dec = 90.0f;
+            v_acc = straight_v_ref + accel * 0.001f;
+            if (v_acc > cruise) v_acc = cruise;
+            v_cmd = (v_acc < v_dec) ? v_acc : v_dec;
+            straight_v_ref = v_cmd;
+        } else {
+            /* Active Position + Heading Lock at target endpoint */
+            straight_settle = 1U;
+            settle_total_ticks++;
+            v_cmd = ClampF(8.5f * rem - 0.22f * v_meas, -900.0f, 900.0f);
+            straight_v_ref = fabsf(v_cmd);
+        }
+
+        v_signed = dir_sign * v_cmd;
+        if (test_wheel == 1U) {
+            u_steer = 14.0f * rel_yaw_deg + 0.85f * gz_dps + 0.50f * (float)(dr - dl);
+        } else {
+            u_steer = 2.50f * (float)(dr - dl);
+        }
+        u_steer = ClampF(u_steer, -1800.0f, 1800.0f);
+
+        rl_f = v_signed + u_steer;
+        rr_f = v_signed - u_steer;
+        /* Preserve differential steering authority even at 100% max speed */
+        if (rl_f > (float)MTEST_MAX_PPS) {
+            rr_f -= (rl_f - (float)MTEST_MAX_PPS);
+            rl_f = (float)MTEST_MAX_PPS;
+        } else if (rl_f < -(float)MTEST_MAX_PPS) {
+            rr_f -= (rl_f + (float)MTEST_MAX_PPS);
+            rl_f = -(float)MTEST_MAX_PPS;
+        }
+        if (rr_f > (float)MTEST_MAX_PPS) {
+            rl_f -= (rr_f - (float)MTEST_MAX_PPS);
+            rr_f = (float)MTEST_MAX_PPS;
+        } else if (rr_f < -(float)MTEST_MAX_PPS) {
+            rl_f -= (rr_f + (float)MTEST_MAX_PPS);
+            rr_f = -(float)MTEST_MAX_PPS;
+        }
+        rl_f = ClampF(rl_f, -(float)MTEST_MAX_PPS, (float)MTEST_MAX_PPS);
+        rr_f = ClampF(rr_f, -(float)MTEST_MAX_PPS, (float)MTEST_MAX_PPS);
+
+        ref_l = (int32_t)rl_f;
+        ref_r = (int32_t)rr_f;
+
+        if (straight_settle && fabsf(rem) <= 2.0f && fabsf(v_meas) <= 45.0f && fabsf(u_steer) <= 18.0f) {
+            pwm_l = 0;
+            pwm_r = 0;
+        } else {
+            pwm_l = (ref_l == 0) ? 0 :
+                OneBoxSpeedPid_StepSignedFFCap(&pid_l, &straight_gains, &straight_ff,
+                                               rl_f, sl_f, (float)MTEST_MAX_PWM_PM);
+            pwm_r = (ref_r == 0) ? 0 :
+                OneBoxSpeedPid_StepSignedFFCap(&pid_r, &straight_gains, &straight_ff,
+                                               rr_f, sr_f, (float)MTEST_MAX_PWM_PM);
+        }
+
+        if (rise_ms_l < 0 && fabsf(sl_f) >= 0.9f * cruise) rise_ms_l = (int16_t)tick_ms;
+        if (rise_ms_r < 0 && fabsf(sr_f) >= 0.9f * cruise) rise_ms_r = (int16_t)tick_ms;
+
+        if (!straight_settle && fabsf(v_meas) >= 0.5f * cruise) {
+            steady_sum_l += pps_l;
+            steady_sum_r += pps_r;
+            steady_n++;
+        }
+
+        Motor_SetPairPermille(pwm_l, pwm_r);
+
+        /* Stall protection during cruise */
+        if (!straight_settle && Abs32(pwm_l) >= 280L && Abs32(cl - last_cnt_l) < 3L) {
+            if (++stall_ticks_l >= MTEST_STALL_TICKS) { FinishISR(3U); return; }
+        } else { stall_ticks_l = 0U; last_cnt_l = cl; }
+        if (!straight_settle && Abs32(pwm_r) >= 280L && Abs32(cr - last_cnt_r) < 3L) {
+            if (++stall_ticks_r >= MTEST_STALL_TICKS) { FinishISR(3U); return; }
+        } else { stall_ticks_r = 0U; last_cnt_r = cr; }
+
+        if (straight_settle) {
+            uint8_t pos_ok = (fabsf(rem) <= 4.0f && fabsf(sl_f) <= 65.0f && fabsf(sr_f) <= 65.0f);
+            uint8_t yaw_ok = (test_wheel == 0U || fabsf(rel_yaw_deg) <= 1.2f);
+            if (pos_ok && yaw_ok) {
+                if (++settle_ok_ticks >= 90U) {
+                    MTestSample s = {tick_ms, pwm_l, pwm_r, pps_l, pps_r, dl, dr, ref_l, ref_r, yaw_cd};
+                    QueuePushFromISR(&s);
+                    FinishISR(1U);
+                    return;
+                }
+            } else {
+                settle_ok_ticks = 0U;
+            }
+            if (settle_total_ticks >= 480U) {
+                MTestSample s = {tick_ms, pwm_l, pwm_r, pps_l, pps_r, dl, dr, ref_l, ref_r, yaw_cd};
+                QueuePushFromISR(&s);
+                FinishISR(1U);
+                return;
+            }
+        }
+
+        if (tick_ms == 1U || (tick_ms % MTEST_SAMPLE_PERIOD) == 0U) {
+            MTestSample s = {tick_ms, pwm_l, pwm_r, pps_l, pps_r, dl, dr, ref_l, ref_r, yaw_cd};
+            QueuePushFromISR(&s);
+        }
+        return;
+    }
+
+    if (test_mode == MTEST_MODE_SPEED_PID || test_mode == MTEST_MODE_PID_TRANSITION) {
+        if (test_mode == MTEST_MODE_PID_TRANSITION) {
+            uint16_t q = (uint16_t)(dur_ms / 4U);
+            int32_t cmd_pps;
+            if (q == 0U || tick_ms <= q) cmd_pps = target_l;
+            else if (tick_ms <= (uint16_t)(2U * q)) cmd_pps = target_r;
+            else if (tick_ms <= (uint16_t)(3U * q)) cmd_pps = target_l;
+            else cmd_pps = -target_l;
+            ref_l = (test_wheel == 2U) ? 0 : cmd_pps;
+            ref_r = (test_wheel == 1U) ? 0 : cmd_pps;
+        } else {
+            ref_l = target_l;
+            ref_r = target_r;
+        }
         EncoderOneBox_GetGains(&gl, &gr);
-        pwm_l = (target_l == 0) ? 0 :
+        pwm_l = (ref_l == 0) ? 0 :
             OneBoxSpeedPid_StepSignedFFCap(&pid_l, &gl, &motion_ff_l,
-                                           (float)ref_l, Encoder_GetLeftSpeedPPS(),
-                                           (float)MTEST_MAX_PWM_PM);
-        pwm_r = (target_r == 0) ? 0 :
+                                           (float)ref_l, sl_f, (float)MTEST_MAX_PWM_PM);
+        pwm_r = (ref_r == 0) ? 0 :
             OneBoxSpeedPid_StepSignedFFCap(&pid_r, &gr, &motion_ff_r,
-                                           (float)ref_r, Encoder_GetRightSpeedPPS(),
-                                           (float)MTEST_MAX_PWM_PM);
-        /* Track rise time to 90% of target PPS */
-        if (rise_ms_l < 0 && target_l != 0 &&
-            ((target_l > 0 && pps_l >= (target_l * 9L) / 10L) ||
-             (target_l < 0 && pps_l <= (target_l * 9L) / 10L))) {
+                                           (float)ref_r, sr_f, (float)MTEST_MAX_PWM_PM);
+        if (rise_ms_l < 0 && ref_l != 0 &&
+            ((ref_l > 0 && pps_l >= (ref_l * 9L) / 10L) ||
+             (ref_l < 0 && pps_l <= (ref_l * 9L) / 10L))) {
             rise_ms_l = (int16_t)tick_ms;
         }
-        if (rise_ms_r < 0 && target_r != 0 &&
-            ((target_r > 0 && pps_r >= (target_r * 9L) / 10L) ||
-             (target_r < 0 && pps_r <= (target_r * 9L) / 10L))) {
+        if (rise_ms_r < 0 && ref_r != 0 &&
+            ((ref_r > 0 && pps_r >= (ref_r * 9L) / 10L) ||
+             (ref_r < 0 && pps_r <= (ref_r * 9L) / 10L))) {
             rise_ms_r = (int16_t)tick_ms;
         }
+    } else if (test_mode == MTEST_MODE_PWM_UPDOWN) {
+        uint16_t half = (uint16_t)(dur_ms / 2U);
+        if (half == 0U) half = 1U;
+        if (tick_ms <= half) {
+            pwm_l = (int16_t)((target_l * (int32_t)tick_ms) / (int32_t)half);
+            pwm_r = (int16_t)((target_r * (int32_t)tick_ms) / (int32_t)half);
+        } else {
+            uint16_t rem_t = (tick_ms < dur_ms) ? (uint16_t)(dur_ms - tick_ms) : 0U;
+            pwm_l = (int16_t)((target_l * (int32_t)rem_t) / (int32_t)half);
+            pwm_r = (int16_t)((target_r * (int32_t)rem_t) / (int32_t)half);
+        }
+        ref_l = pwm_l;
+        ref_r = pwm_r;
     } else if (test_mode == MTEST_MODE_PWM_RAMP && ramp_ms > 0U && tick_ms < ramp_ms) {
         pwm_l = (int16_t)((target_l * (int32_t)tick_ms) / (int32_t)ramp_ms);
         pwm_r = (int16_t)((target_r * (int32_t)tick_ms) / (int32_t)ramp_ms);
@@ -337,38 +576,21 @@ void MTEST_Tick(void)
 
     Motor_SetPairPermille(pwm_l, pwm_r);
 
-    /* Accumulate steady-state over final 30% of run */
     if ((uint32_t)tick_ms * 10UL >= (uint32_t)dur_ms * 7UL) {
         steady_sum_l += pps_l;
         steady_sum_r += pps_r;
         steady_n++;
     }
 
-    /* Stall / encoder disconnect protection */
     if (Abs32(pwm_l) >= 250L && Abs32(cl - last_cnt_l) < 3L) {
         if (++stall_ticks_l >= MTEST_STALL_TICKS) { FinishISR(3U); return; }
-    } else {
-        stall_ticks_l = 0U;
-        last_cnt_l = cl;
-    }
+    } else { stall_ticks_l = 0U; last_cnt_l = cl; }
     if (Abs32(pwm_r) >= 250L && Abs32(cr - last_cnt_r) < 3L) {
         if (++stall_ticks_r >= MTEST_STALL_TICKS) { FinishISR(3U); return; }
-    } else {
-        stall_ticks_r = 0U;
-        last_cnt_r = cr;
-    }
+    } else { stall_ticks_r = 0U; last_cnt_r = cr; }
 
     if (tick_ms == 1U || (tick_ms % MTEST_SAMPLE_PERIOD) == 0U || tick_ms >= dur_ms) {
-        MTestSample s;
-        s.t_ms = tick_ms;
-        s.pwm_l = pwm_l;
-        s.pwm_r = pwm_r;
-        s.pps_l = pps_l;
-        s.pps_r = pps_r;
-        s.cnt_l = cl - start_cnt_l;
-        s.cnt_r = cr - start_cnt_r;
-        s.ref_l = ref_l;
-        s.ref_r = ref_r;
+        MTestSample s = {tick_ms, pwm_l, pwm_r, pps_l, pps_r, dl, dr, ref_l, ref_r, yaw_cd};
         QueuePushFromISR(&s);
     }
 
@@ -389,22 +611,24 @@ void MTEST_Service(uint32_t now_ms)
     while (q_tail != q_head) {
         MTestSample s = queue[q_tail];
         q_tail = (uint8_t)((q_tail + 1U) % MTEST_QUEUE_CAP);
-        BT_Printf("MTEST,DATA,t_ms=%u,pwm_l=%d,pwm_r=%d,pps_l=%ld,pps_r=%ld,cnt_l=%ld,cnt_r=%ld,ref_l=%ld,ref_r=%ld\r\n",
+        BT_Printf("MTEST,DATA,t_ms=%u,pwm_l=%d,pwm_r=%d,pps_l=%ld,pps_r=%ld,cnt_l=%ld,cnt_r=%ld,ref_l=%ld,ref_r=%ld,yaw_cd=%d\r\n",
                   (unsigned)s.t_ms, (int)s.pwm_l, (int)s.pwm_r,
                   (long)s.pps_l, (long)s.pps_r,
                   (long)s.cnt_l, (long)s.cnt_r,
-                  (long)s.ref_l, (long)s.ref_r);
+                  (long)s.ref_l, (long)s.ref_r,
+                  (int)s.yaw_cd);
     }
     if (done_pending) {
         int32_t st_l = steady_n ? (int32_t)(steady_sum_l / (int64_t)steady_n) : 0;
         int32_t st_r = steady_n ? (int32_t)(steady_sum_r / (int64_t)steady_n) : 0;
         done_pending = 0U;
-        BT_Printf("MTEST,END,reason=%s,t_ms=%u,peak_l=%ld,peak_r=%ld,steady_l=%ld,steady_r=%ld,rise_ms_l=%d,rise_ms_r=%d,cnt_l=%ld,cnt_r=%ld\r\n",
+        BT_Printf("MTEST,END,reason=%s,t_ms=%u,peak_l=%ld,peak_r=%ld,steady_l=%ld,steady_r=%ld,rise_ms_l=%d,rise_ms_r=%d,cnt_l=%ld,cnt_r=%ld,max_yaw_cd=%d,end_yaw_cd=%d\r\n",
                   ReasonName(end_reason), (unsigned)tick_ms,
                   (long)peak_pps_l, (long)peak_pps_r,
                   (long)st_l, (long)st_r,
                   (int)rise_ms_l, (int)rise_ms_r,
-                  (long)end_cnt_l, (long)end_cnt_r);
+                  (long)end_cnt_l, (long)end_cnt_r,
+                  (int)max_abs_yaw_cd, (int)end_yaw_cd);
     }
 }
 #endif

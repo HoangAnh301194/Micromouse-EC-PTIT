@@ -1,0 +1,1 @@
+2026-12-03T14:25:45.042 TURN,START,kind=5,name=SD135,dir=1,speed_mm_s=210,max_w_dps=230,alpha_dps2=1400,entry_mm=5,exit_mm=10,target_deg=135,max_pwm=1000,feature=0,side=0,landmark10=0,lead10=0,fl_ref=1601,fr_ref=1512

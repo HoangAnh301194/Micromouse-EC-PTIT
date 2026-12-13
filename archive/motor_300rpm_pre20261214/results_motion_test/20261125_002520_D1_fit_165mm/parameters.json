@@ -1,0 +1,58 @@
+{
+  "test_name": "D1_fit_165mm",
+  "test_id": "D1_F",
+  "git_commit": "c5a6891",
+  "port": "COM16",
+  "command": [
+    "STRAIGHT",
+    165.0,
+    100.0,
+    60.0,
+    0.0,
+    300.0,
+    300.0,
+    120.0,
+    0
+  ],
+  "gains_confirmed": {
+    "ack": {
+      "kind": "ACK",
+      "cmd_id": 22,
+      "verb": "GET_GAINS",
+      "status": "OK",
+      "fields": {},
+      "raw": "ACK,22,GET_GAINS,OK"
+    },
+    "left": {
+      "kp": 0.12,
+      "ki": 0.5,
+      "ks": 140.0,
+      "kv": 0.4,
+      "ka": 0.0,
+      "integral_limit": 3000.0,
+      "pwm_limit": 1000.0
+    },
+    "right": {
+      "kp": 0.12,
+      "ki": 0.5,
+      "ks": 140.0,
+      "kv": 0.4,
+      "ka": 0.0,
+      "integral_limit": 3000.0,
+      "pwm_limit": 1000.0
+    },
+    "heading": {
+      "kp": 4.0,
+      "ki": 0.0,
+      "kd": 0.05,
+      "max_w_dps": 120.0
+    }
+  },
+  "pwm_limit_pm": 1000.0,
+  "run_dir": "D:\\Micromouse-EC-PTIT\\results\\motion_test\\20261125_002520_D1_fit_165mm",
+  "started_at": "2026-11-25T00:25:20",
+  "finish_result": "SUCCESS",
+  "finished_at": "2026-11-25T00:25:23",
+  "sample_count": 116,
+  "drop_estimate": 0
+}

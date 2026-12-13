@@ -588,26 +588,27 @@ class Dashboard:
         self.mtest_right = tk.StringVar(value="300")
         self.mtest_dur = tk.StringVar(value="1500")
         self.mtest_ramp = tk.StringVar(value="0")
-        self.mtest_ppr = tk.StringVar(value="286")
-        self.mtest_summary = tk.StringVar(value="Chọn preset hoặc nhập L/R rồi bấm Run Motor Test (kê bánh khi test không tải).")
+        self.mtest_ppr = tk.StringVar(value="269")
+        self.mtest_summary = tk.StringVar(value="Chọn preset hoặc nhập L/R rồi bấm Run Motor Test (Mode 5: L=counts, R=cruise PPS, ms=accel, Ramp=decel).")
         mt_r1 = ttk.Frame(self.mtest_panel); mt_r1.pack(fill="x", pady=1)
         ttk.Label(mt_r1, text="Mode:").pack(side="left")
         ttk.Combobox(mt_r1, textvariable=self.mtest_mode, state="readonly", width=18,
-                     values=("0: PWM Step (‰)", "1: Speed PID (PPS)", "2: PWM Ramp (‰)")).pack(side="left", padx=3)
-        ttk.Label(mt_r1, text="Bánh:").pack(side="left")
-        ttk.Combobox(mt_r1, textvariable=self.mtest_wheel, state="readonly", width=8,
-                     values=("0: Both", "1: Left", "2: Right")).pack(side="left", padx=3)
+                     values=("0: PWM Step (‰)", "1: Speed PID (PPS)", "2: PWM Ramp (‰)",
+                             "3: PID Multi-Step", "4: PWM Up/Down", "5: Straight+MPU")).pack(side="left", padx=3)
+        ttk.Label(mt_r1, text="Bánh/MPU:").pack(side="left")
+        ttk.Combobox(mt_r1, textvariable=self.mtest_wheel, state="readonly", width=9,
+                     values=("0: Both/Enc", "1: L / +MPU", "2: Right")).pack(side="left", padx=3)
         mt_r2 = ttk.Frame(self.mtest_panel); mt_r2.pack(fill="x", pady=2)
         for lbl, var, w in (("L:", self.mtest_left, 6), ("R:", self.mtest_right, 6),
-                            ("ms:", self.mtest_dur, 5), ("Ramp:", self.mtest_ramp, 5), ("PPR:", self.mtest_ppr, 5)):
+                            ("ms/Acc:", self.mtest_dur, 6), ("Rmp/Dec:", self.mtest_ramp, 6), ("PPR:", self.mtest_ppr, 4)):
             ttk.Label(mt_r2, text=lbl).pack(side="left")
             ttk.Entry(mt_r2, textvariable=var, width=w).pack(side="left", padx=2)
         mt_r3 = ttk.Frame(self.mtest_panel); mt_r3.pack(fill="x", pady=2)
-        ttk.Button(mt_r3, text="No-Load 30%", command=lambda: self._mtest_preset(0, 300, 300, 1500, 0)).pack(side="left", padx=1)
-        ttk.Button(mt_r3, text="No-Load 60%", command=lambda: self._mtest_preset(0, 600, 600, 1500, 0)).pack(side="left", padx=1)
-        ttk.Button(mt_r3, text="PID 3000", command=lambda: self._mtest_preset(1, 3000, 3000, 1500, 0)).pack(side="left", padx=1)
-        ttk.Button(mt_r3, text="PID 6000", command=lambda: self._mtest_preset(1, 6000, 6000, 1500, 0)).pack(side="left", padx=1)
-        ttk.Button(mt_r3, text="Ramp 0→50%", command=lambda: self._mtest_preset(2, 500, 500, 2000, 1000)).pack(side="left", padx=1)
+        ttk.Button(mt_r3, text="MAX 100%", command=lambda: self._mtest_preset(0, 1000, 1000, 900, 0, 0)).pack(side="left", padx=1)
+        ttk.Button(mt_r3, text="Up/Dn 100%", command=lambda: self._mtest_preset(4, 1000, 1000, 3200, 0, 0)).pack(side="left", padx=1)
+        ttk.Button(mt_r3, text="PID 8500", command=lambda: self._mtest_preset(1, 8500, 8500, 1200, 0, 0)).pack(side="left", padx=1)
+        ttk.Button(mt_r3, text="2v +MPU", command=lambda: self._mtest_preset(5, 538, 3000, 6000, 7000, 1)).pack(side="left", padx=1)
+        ttk.Button(mt_r3, text="3v MAX+MPU", command=lambda: self._mtest_preset(5, 807, 8500, 12000, 14000, 1)).pack(side="left", padx=1)
         mt_r4 = ttk.Frame(self.mtest_panel); mt_r4.pack(fill="x", pady=2)
         self.mtest_run_btn = ttk.Button(mt_r4, text="Run Motor Test", command=self._mtest_start)
         self.mtest_run_btn.pack(side="left", padx=2)
@@ -1713,9 +1714,12 @@ class Dashboard:
             self.left_log_frame.configure(text="Continuous data — sensor samples")
         self._update_test_controls()
 
-    def _mtest_preset(self, mode: int, vl: int, vr: int, dur: int, ramp: int):
-        modes = ("0: PWM Step (‰)", "1: Speed PID (PPS)", "2: PWM Ramp (‰)")
+    def _mtest_preset(self, mode: int, vl: int, vr: int, dur: int, ramp: int, wheel: int = 0):
+        modes = ("0: PWM Step (‰)", "1: Speed PID (PPS)", "2: PWM Ramp (‰)",
+                 "3: PID Multi-Step", "4: PWM Up/Down", "5: Straight+MPU")
+        wheels = ("0: Both/Enc", "1: L / +MPU", "2: Right")
         self.mtest_mode.set(modes[mode])
+        self.mtest_wheel.set(wheels[wheel])
         self.mtest_left.set(str(vl))
         self.mtest_right.set(str(vr))
         self.mtest_dur.set(str(dur))
@@ -1745,7 +1749,8 @@ class Dashboard:
         dir_ok = "OK" if (st_l >= 0 and st_r >= 0) or (st_l <= 0 and st_r <= 0) else "NGƯỢC CHIỀU!"
         msg = (
             f"[{d.get('reason', '?')}] Steady L/R: {st_l}/{st_r} pps ({rpm_l:.0f}/{rpm_r:.0f} RPM) | "
-            f"Peak: {pk_l}/{pk_r} | Rise 90%: {d.get('rise_ms_l', -1)}/{d.get('rise_ms_r', -1)} ms | "
+            f"Peak: {pk_l}/{pk_r} | Cnt: {d.get('cnt_l', 0)}/{d.get('cnt_r', 0)} | "
+            f"Yaw max/end: {int(d.get('max_yaw_cd', 0))/100.0:+.2f}°/{int(d.get('end_yaw_cd', 0))/100.0:+.2f}° | "
             f"Cân L/R: {bal:.1f}% | Dir: {dir_ok}"
         )
         if self.mtest_baseline and self.mtest_baseline is not d:

@@ -24,7 +24,8 @@ LC_CAL_KEYS = ('ms','kind','repeat','x100','enc_l','enc_r','L0','R0','L45','R45'
 MAZE_LEGACY_KEYS = ('ms','mode','st','x','y','dir','l0','r0','l90','r90','wl','wr','wf','dl','dr','sp_l','sp_r','pwm_l','pwm_r','yaw_cd','gz_cd','target')
 MAZE_DIAG_IR_KEYS = ('l45','r45')
 MAZE_KEYS = MAZE_LEGACY_KEYS + MAZE_DIAG_IR_KEYS
-MTEST_KEYS = ("t_ms", "pwm_l", "pwm_r", "pps_l", "pps_r", "cnt_l", "cnt_r", "ref_l", "ref_r")
+MTEST_LEGACY_KEYS = ("t_ms", "pwm_l", "pwm_r", "pps_l", "pps_r", "cnt_l", "cnt_r", "ref_l", "ref_r")
+MTEST_KEYS = MTEST_LEGACY_KEYS + ("yaw_cd",)
 DATA_PREFIXES = ("DGC_CSV,", "LC_CAL_CSV,", "MAZE_CSV,", "MTEST,DATA,", "DW_CSV,", "DW,CAL_SAMPLE,", "FA_CSV,", "FA,CAL_SAMPLE,", "TURN_CSV,", "TURN_OBS,", "DIAG_CSV,", "CAL_IR,", "PIVOT_CSV,", "MPU,", "IR,", "ENC,", "ALL,", "ONEBOX_CSV,", "ENC_CSV,", "CSV,", "DATA,", "MW,", "WI,", "WS,")
 MENU_NAVIGATION_PREFIXES = (
     "Mode ", "Selected mode ", "System Test ", "System Test:",
@@ -267,9 +268,11 @@ def sensor_test_csv(line, host_time=None):
             if not sep or k in fields:
                 return None
             fields[k] = v
-        if not all(_DECIMAL.fullmatch(fields.get(k, "")) for k in MTEST_KEYS):
+        if not all(_DECIMAL.fullmatch(fields.get(k, "")) for k in MTEST_LEGACY_KEYS):
             return None
-        return ("MTEST", MTEST_KEYS, tuple(fields[k] for k in MTEST_KEYS))
+        if "yaw_cd" in fields and not _DECIMAL.fullmatch(fields["yaw_cd"]):
+            return None
+        return ("MTEST", MTEST_KEYS, tuple(fields.get(k, "0") for k in MTEST_KEYS))
     if line.startswith(("FA_CSV,", "FA,CAL_SAMPLE,")):
         cal = line.startswith("FA,CAL_SAMPLE,")
         keys = FA_CAL_KEYS if cal else FA_KEYS

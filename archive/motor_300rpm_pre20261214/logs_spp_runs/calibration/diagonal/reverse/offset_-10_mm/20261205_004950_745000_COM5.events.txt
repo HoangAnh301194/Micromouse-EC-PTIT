@@ -1,0 +1,10 @@
+2026-12-05T00:49:50.745 DGC,START,offset_mm=-10,dir=1,repeat=1,target_mm=764,yaw0_cd=5543,locked=1,ir_seq=51
+2026-12-05T00:49:50.754 DGC,PROGRESS,s100=0,target_mm=764,samples=0,drops=0
+2026-12-05T00:49:51.013 DGC,PROGRESS,s100=0,target_mm=764,samples=6,drops=0
+2026-12-05T00:49:51.272 DGC,PROGRESS,s100=0,target_mm=764,samples=13,drops=0
+2026-12-05T00:49:51.485 DGC,PROGRESS,s100=0,target_mm=764,samples=19,drops=0
+2026-12-05T00:49:51.763 DGC,PROGRESS,s100=0,target_mm=764,samples=25,drops=0
+2026-12-05T00:49:51.966 DGC,PROGRESS,s100=4,target_mm=764,samples=31,drops=0
+2026-12-05T00:49:52.276 DGC,PROGRESS,s100=232,target_mm=764,samples=38,drops=0
+2026-12-05T00:49:52.278 DGC,BAD_PUSH,why=YAW,s100=261,yaw_cd=327,lr100=-523
+2026-12-05T00:49:52.281 DGC,END,reason=BAD_PUSH,samples=38,drops=0,max_gap100=108

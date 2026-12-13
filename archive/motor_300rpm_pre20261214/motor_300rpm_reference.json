@@ -1,0 +1,426 @@
+{
+  "motor": "GA12-N20 300 RPM (51:1 gearbox, 1430 PPR, 34.0 mm wheel)",
+  "archived_at": "2026-12-14",
+  "pre_20261214_log_files_archived": 1479,
+  "kinematics_old": {
+    "encoder_ppr": 1430,
+    "wheel_diameter_mm": 34.0,
+    "mm_per_count": 0.074695,
+    "onebox_cell_180mm_counts": 2410,
+    "default_wheel_pid": {
+      "kp": 0.09,
+      "ki": 0.25,
+      "ks_pm": 80.0,
+      "kv_pm_per_pps": 0.098
+    }
+  },
+  "open_loop_pwm_sweep_300rpm": [
+    {
+      "group": "0",
+      "pwm_percent": 10,
+      "wheels_pps": {
+        "L": 74.3,
+        "R": 0.0
+      }
+    },
+    {
+      "group": "0",
+      "pwm_percent": 20,
+      "wheels_pps": {
+        "L": 200.8,
+        "R": 0.0
+      }
+    },
+    {
+      "group": "0",
+      "pwm_percent": 30,
+      "wheels_pps": {
+        "L": 943.9,
+        "R": 0.0
+      }
+    },
+    {
+      "group": "0",
+      "pwm_percent": 40,
+      "wheels_pps": {
+        "L": 381.0,
+        "R": -0.2
+      }
+    },
+    {
+      "group": "0",
+      "pwm_percent": 50,
+      "wheels_pps": {
+        "L": 572.0,
+        "R": 0.0
+      }
+    },
+    {
+      "group": "0",
+      "pwm_percent": 60,
+      "wheels_pps": {
+        "L": 2375.1,
+        "R": 0.0
+      }
+    },
+    {
+      "group": "0",
+      "pwm_percent": 70,
+      "wheels_pps": {
+        "L": 1351.0,
+        "R": 0.0
+      }
+    },
+    {
+      "group": "0",
+      "pwm_percent": 80,
+      "wheels_pps": {
+        "L": 3030.4,
+        "R": 0.0
+      }
+    },
+    {
+      "group": "0",
+      "pwm_percent": 90,
+      "wheels_pps": {
+        "L": 0.0,
+        "R": 0.0
+      }
+    },
+    {
+      "group": "0",
+      "pwm_percent": 100,
+      "wheels_pps": {
+        "L": 0.0,
+        "R": 0.0
+      }
+    },
+    {
+      "group": "1",
+      "pwm_percent": 10,
+      "wheels_pps": {
+        "L": 0.0,
+        "R": 0.0
+      }
+    },
+    {
+      "group": "1",
+      "pwm_percent": 20,
+      "wheels_pps": {
+        "L": 0.0,
+        "R": 40.0
+      }
+    },
+    {
+      "group": "1",
+      "pwm_percent": 30,
+      "wheels_pps": {
+        "L": 0.0,
+        "R": 942.1
+      }
+    },
+    {
+      "group": "1",
+      "pwm_percent": 40,
+      "wheels_pps": {
+        "L": 0.0,
+        "R": 430.4
+      }
+    },
+    {
+      "group": "1",
+      "pwm_percent": 50,
+      "wheels_pps": {
+        "L": 5.7,
+        "R": 592.6
+      }
+    },
+    {
+      "group": "1",
+      "pwm_percent": 60,
+      "wheels_pps": {
+        "L": -1.4,
+        "R": 1982.6
+      }
+    },
+    {
+      "group": "1",
+      "pwm_percent": 70,
+      "wheels_pps": {
+        "L": 0.0,
+        "R": 729.3
+      }
+    },
+    {
+      "group": "1",
+      "pwm_percent": 80,
+      "wheels_pps": {
+        "L": 1.9,
+        "R": 3091.4
+      }
+    },
+    {
+      "group": "1",
+      "pwm_percent": 90,
+      "wheels_pps": {
+        "L": 0.0,
+        "R": 0.0
+      }
+    },
+    {
+      "group": "1",
+      "pwm_percent": 100,
+      "wheels_pps": {
+        "L": 0.0,
+        "R": 0.0
+      }
+    },
+    {
+      "group": "2",
+      "pwm_percent": 10,
+      "wheels_pps": {
+        "L": -2.4,
+        "R": -0.5
+      }
+    },
+    {
+      "group": "2",
+      "pwm_percent": 20,
+      "wheels_pps": {
+        "L": 81.0,
+        "R": 82.0
+      }
+    },
+    {
+      "group": "2",
+      "pwm_percent": 30,
+      "wheels_pps": {
+        "L": 993.3,
+        "R": 996.9
+      }
+    },
+    {
+      "group": "2",
+      "pwm_percent": 40,
+      "wheels_pps": {
+        "L": 484.2,
+        "R": 484.9
+      }
+    },
+    {
+      "group": "2",
+      "pwm_percent": 50,
+      "wheels_pps": {
+        "L": 705.8,
+        "R": 707.3
+      }
+    },
+    {
+      "group": "2",
+      "pwm_percent": 60,
+      "wheels_pps": {
+        "L": 2054.2,
+        "R": 2057.4
+      }
+    },
+    {
+      "group": "2",
+      "pwm_percent": 70,
+      "wheels_pps": {
+        "L": 846.3,
+        "R": 838.2
+      }
+    },
+    {
+      "group": "2",
+      "pwm_percent": 80,
+      "wheels_pps": {
+        "L": 3153.6,
+        "R": 3149.8
+      }
+    },
+    {
+      "group": "2",
+      "pwm_percent": 90,
+      "wheels_pps": {
+        "L": 0.0,
+        "R": 0.0
+      }
+    },
+    {
+      "group": "2",
+      "pwm_percent": 100,
+      "wheels_pps": {
+        "L": 0.0,
+        "R": 0.0
+      }
+    }
+  ],
+  "closed_loop_pid_alpha010_300rpm": [
+    {
+      "wheel": "L",
+      "target_pps": 800,
+      "mean_actual_pps": 788.5,
+      "overshoot_pct": 0.83,
+      "settling_ms": 150.0,
+      "mae_pct": 1.77
+    },
+    {
+      "wheel": "L",
+      "target_pps": 1600,
+      "mean_actual_pps": 1652.4,
+      "overshoot_pct": 6.25,
+      "settling_ms": 150.0,
+      "mae_pct": 3.27
+    },
+    {
+      "wheel": "L",
+      "target_pps": 2400,
+      "mean_actual_pps": 2495.5,
+      "overshoot_pct": 9.03,
+      "settling_ms": 150.0,
+      "mae_pct": 3.98
+    },
+    {
+      "wheel": "R",
+      "target_pps": 800,
+      "mean_actual_pps": 773.5,
+      "overshoot_pct": 0.0,
+      "settling_ms": 150.0,
+      "mae_pct": 3.32
+    },
+    {
+      "wheel": "R",
+      "target_pps": 1600,
+      "mean_actual_pps": 1643.1,
+      "overshoot_pct": 5.21,
+      "settling_ms": 150.0,
+      "mae_pct": 2.69
+    },
+    {
+      "wheel": "R",
+      "target_pps": 2400,
+      "mean_actual_pps": 2490.7,
+      "overshoot_pct": 8.33,
+      "settling_ms": 150.0,
+      "mae_pct": 3.78
+    }
+  ],
+  "overall_alpha010_decision": {
+    "alpha": 0.1,
+    "score": 0.03224,
+    "metrics": {
+      "normalized_mae": 0.03136,
+      "overshoot_fraction": 0.04942,
+      "normalized_variation": 0.00766,
+      "settling_ms": 150
+    },
+    "repeat_scores": [
+      0.03155,
+      0.03218,
+      0.03298
+    ]
+  },
+  "open_loop_steady_curve_300rpm": [
+    {
+      "pwm_pct": 10,
+      "pwm_pm": 100,
+      "pps_l": 717.6,
+      "pps_r": 728.6,
+      "rpm_l": 30.1,
+      "rpm_r": 30.6,
+      "mm_s_l": 53.6,
+      "mm_s_r": 54.4
+    },
+    {
+      "pwm_pct": 20,
+      "pwm_pm": 200,
+      "pps_l": 1714.8,
+      "pps_r": 1720.8,
+      "rpm_l": 71.9,
+      "rpm_r": 72.2,
+      "mm_s_l": 128.1,
+      "mm_s_r": 128.5
+    },
+    {
+      "pwm_pct": 30,
+      "pwm_pm": 300,
+      "pps_l": 2661.1,
+      "pps_r": 2666.6,
+      "rpm_l": 111.7,
+      "rpm_r": 111.9,
+      "mm_s_l": 198.8,
+      "mm_s_r": 199.2
+    },
+    {
+      "pwm_pct": 40,
+      "pwm_pm": 400,
+      "pps_l": 3649.6,
+      "pps_r": 3656.6,
+      "rpm_l": 153.1,
+      "rpm_r": 153.4,
+      "mm_s_l": 272.6,
+      "mm_s_r": 273.1
+    },
+    {
+      "pwm_pct": 50,
+      "pwm_pm": 500,
+      "pps_l": 4618.0,
+      "pps_r": 4625.0,
+      "rpm_l": 193.8,
+      "rpm_r": 194.1,
+      "mm_s_l": 344.9,
+      "mm_s_r": 345.5
+    },
+    {
+      "pwm_pct": 60,
+      "pwm_pm": 600,
+      "pps_l": 5590.7,
+      "pps_r": 5591.3,
+      "rpm_l": 234.6,
+      "rpm_r": 234.6,
+      "mm_s_l": 417.6,
+      "mm_s_r": 417.6
+    },
+    {
+      "pwm_pct": 70,
+      "pwm_pm": 700,
+      "pps_l": 6510.6,
+      "pps_r": 6500.6,
+      "rpm_l": 273.2,
+      "rpm_r": 272.8,
+      "mm_s_l": 486.3,
+      "mm_s_r": 485.6
+    },
+    {
+      "pwm_pct": 80,
+      "pwm_pm": 800,
+      "pps_l": 7442.0,
+      "pps_r": 7438.4,
+      "rpm_l": 312.3,
+      "rpm_r": 312.1,
+      "mm_s_l": 555.9,
+      "mm_s_r": 555.6
+    },
+    {
+      "pwm_pct": 90,
+      "pwm_pm": 900,
+      "pps_l": 8402.3,
+      "pps_r": 8405.7,
+      "rpm_l": 352.5,
+      "rpm_r": 352.7,
+      "mm_s_l": 627.6,
+      "mm_s_r": 627.9
+    },
+    {
+      "pwm_pct": 100,
+      "pwm_pm": 1000,
+      "pps_l": 9299.5,
+      "pps_r": 9323.5,
+      "rpm_l": 390.2,
+      "rpm_r": 391.2,
+      "mm_s_l": 694.6,
+      "mm_s_r": 696.4
+    }
+  ]
+}

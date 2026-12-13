@@ -1,0 +1,21 @@
+{
+  "paths": [
+    "D:\\Micromouse-EC-PTIT\\logs\\spp_runs\\maze_runs\\20261205_050015_190000_COM5.csv"
+  ],
+  "target": null,
+  "report": null,
+  "fault": null,
+  "version": 3,
+  "config": [
+    6,
+    5,
+    5,
+    5,
+    5,
+    2,
+    5000,
+    7500
+  ],
+  "plan": "670842982",
+  "reviews": []
+}

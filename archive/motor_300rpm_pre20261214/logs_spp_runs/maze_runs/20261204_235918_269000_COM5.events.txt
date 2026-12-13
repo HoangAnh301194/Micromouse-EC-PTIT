@@ -1,0 +1,2 @@
+2026-12-04T23:59:18.269 MAZE,START,mode=2,size=6,end_mode=2,speed_pps=5000,pwm_max=1000,pwm_reserve=0,pivot_pwm_max=1000,gx1=5,gy1=5,gx2=5,gy2=5,lr=704,rr=815,fast_pps=7500,arc_safe_pps=8000,arc_speed10=3350
+2026-12-04T23:59:19.276 MAZE,RESULT,reason=WALL_AMBIGUOUS_OR_NOT_STILL,mode=2,ms=1001,steps=0,x=0,y=0,dir=0,solved=0,locked=1,drops=0,ev_drops=0

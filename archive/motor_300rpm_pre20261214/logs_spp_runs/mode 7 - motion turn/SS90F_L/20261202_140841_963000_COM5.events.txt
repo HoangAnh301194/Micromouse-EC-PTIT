@@ -1,0 +1,2 @@
+2026-12-02T14:08:41.963 TURN,START,kind=1,name=SS90F,dir=1,speed_mm_s=230,max_w_dps=380,alpha_dps2=2400,entry_mm=22,exit_mm=4,target_deg=90,max_pwm=1000,feature=0,side=0,landmark10=0,lead10=0,fl_ref=1458,fr_ref=1372
+2026-12-02T14:08:43.401 TURN,RESULT,reason=NO_EVENT,kind=1,name=SS90F,dir=1,ms=1398,yaw_cd=-3,target_cd=9000,err_cd=9003,dist10=0,dl=3833,dr=3847,locked=1,run_dist10=2868,triggered=0

@@ -1,0 +1,4 @@
+2026-12-02T14:14:51.956 TURN,START,kind=1,name=SS90F,dir=-1,speed_mm_s=230,max_w_dps=380,alpha_dps2=2400,entry_mm=22,exit_mm=4,target_deg=-90,max_pwm=1000,feature=0,side=0,landmark10=0,lead10=0,fl_ref=1458,fr_ref=1372
+2026-12-02T14:14:52.971 TURN,EDGE,ms=1071,feature=1,side=-1,event10=2277,trig10=2756
+2026-12-02T14:14:53.255 TURN,TRIGGER,ms=1278,feature=1,side=-1,event10=2277,trig10=2756,run_dist10=2758
+2026-12-02T14:14:54.120 TURN,RESULT,reason=DONE,kind=1,name=SS90F,dir=-1,ms=2068,yaw_cd=-8832,target_cd=-9000,err_cd=-168,dist10=1622,dl=6683,dr=5047,locked=1,run_dist10=4380,triggered=1

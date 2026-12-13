@@ -1,0 +1,16 @@
+2026-12-04T01:55:17.091 MAZE,START,mode=2,size=6,end_mode=2,speed_pps=5000,pwm_max=1000,pwm_reserve=0,pivot_pwm_max=1000,gx1=5,gy1=5,gx2=5,gy2=5,lr=510,rr=783,fast_pps=7500,arc_safe_pps=8000,arc_speed10=3350
+2026-12-04T01:55:17.099 CELL:0,0,E,0
+2026-12-04T01:55:17.102 MAZE,ARC_ARM,ms=36,x=0,y=0,dir=0,cells=1,off=0,armed=0,reason=NO_TURN,tdir=0
+2026-12-04T01:55:17.154 MAZE,SEG,kind=STRAIGHT,x=0,y=0,dir=0,cells=1,base_pps=5000
+2026-12-04T01:55:17.158 MAZE,STEER_SWITCH,ms=41,x=0,y=0,dir=0,mask=3,prev=0,fusion=1,armed=0,u10=2444,yaw_err10=0
+2026-12-04T01:55:17.363 MAZE,STEER_SWITCH,ms=239,x=0,y=0,dir=0,mask=1,prev=3,fusion=1,armed=0,u10=-7000,yaw_err10=26
+2026-12-04T01:55:17.603 CELL:0,1,8,0
+2026-12-04T01:55:17.745 MAZE,ARC_ARM,ms=625,x=0,y=1,dir=0,cells=1,off=0,armed=0,reason=NO_TURN,tdir=0
+2026-12-04T01:55:17.747 MAZE,SEG_DONE,kind=STRAIGHT_CONT,steps=1,x=0,y=1
+2026-12-04T01:55:17.887 MAZE,STEER_SWITCH,ms=784,x=0,y=1,dir=0,mask=3,prev=1,fusion=1,armed=0,u10=4899,yaw_err10=-17
+2026-12-04T01:55:18.033 CELL:0,2,A,0
+2026-12-04T01:55:18.223 MAZE,ARC_ARM,ms=1109,x=0,y=2,dir=0,cells=1,off=0,armed=0,reason=NO_TURN,tdir=0
+2026-12-04T01:55:18.226 MAZE,SEG_DONE,kind=STRAIGHT_CONT,steps=2,x=0,y=2
+2026-12-04T01:55:18.655 CELL:0,3,A,0
+2026-12-04T01:55:18.844 MAZE,SEG_DONE,kind=STRAIGHT,steps=3,x=0,y=3,dl=7285,dr=7263,target=7230
+2026-12-04T01:55:18.846 MAZE,RESULT,reason=FRONT_NOT_OPEN,mode=2,ms=1749,steps=3,x=0,y=3,dir=0,solved=0,locked=1,drops=0,ev_drops=0

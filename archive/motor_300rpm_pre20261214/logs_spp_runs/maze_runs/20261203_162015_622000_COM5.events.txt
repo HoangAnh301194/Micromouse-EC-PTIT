@@ -1,0 +1,7 @@
+2026-12-03T16:20:15.622 MAZE,START,mode=3,size=6,end_mode=0,speed_pps=7000,pwm_max=900,pwm_reserve=100,pivot_pwm_max=950,gx1=5,gy1=5,gx2=5,gy2=5,lr=584,rr=648
+2026-12-03T16:20:15.633 MAZE,PLAN,cells=10,fast_pps=7000
+2026-12-03T16:20:15.879 MAZE,SEG,kind=STRAIGHT,x=0,y=0,dir=0,cells=2,base_pps=7000
+2026-12-03T16:20:16.072 MAZE,LC,step=0,edge=2,side=1,cell=0,dx100=1155,cum100=1155
+2026-12-03T16:20:16.374 MAZE,SEG_DONE,kind=STRAIGHT_CONT,steps=1,x=0,y=1
+2026-12-03T16:20:16.484 MAZE,LC,step=1,edge=3,side=2,cell=1,dx100=-1287,cum100=-131
+2026-12-03T16:20:16.812 MAZE,RESULT,reason=YAW_LIMIT,mode=3,ms=1250,steps=1,x=0,y=1,dir=0,solved=1,locked=1,drops=0

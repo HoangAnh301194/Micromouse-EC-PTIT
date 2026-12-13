@@ -833,7 +833,7 @@ int Main_Runtime(void)
 #if defined(MODE_MENU_ONLY)
     EncoderOneBox_Init(); /* motor remains locked until guarded Start */
     MazeRun_Init();
-    MTEST_Init();
+    MTEST_Init(mpu_status == MPU6050_OK ? &mpu : 0);
     IRC_Init(&ir_calibration);
 #endif
     Control_Start();

@@ -1,0 +1,11 @@
+2026-12-04T01:39:58.650 MAZE,START,mode=3,size=6,end_mode=2,speed_pps=7500,pwm_max=1000,pwm_reserve=0,pivot_pwm_max=1000,gx1=5,gy1=5,gx2=5,gy2=5,lr=510,rr=783,fast_pps=7500,arc_safe_pps=8000,arc_speed10=3350
+2026-12-04T01:39:58.654 MAZE,PLAN,cells=24,fast_pps=7500
+2026-12-04T01:39:58.989 MAZE,ARC_ARM,ms=361,x=0,y=0,dir=0,cells=1,off=0,armed=1,reason=OK,tdir=1
+2026-12-04T01:39:58.994 MAZE,SEG,kind=STRAIGHT,x=0,y=0,dir=0,cells=1,base_pps=7500
+2026-12-04T01:39:59.052 MAZE,BRAKE_DECISION,ms=364,x=0,y=0,dir=0,flags=43,expect=1,armed=1,aborted=0,rem=2410,entry_rem=1164,term_pps=4485,limit_pps=4485
+2026-12-04T01:39:59.057 MAZE,STEER_SWITCH,ms=368,x=0,y=0,dir=0,mask=3,prev=0,fusion=1,armed=1,u10=5498,yaw_err10=0
+2026-12-04T01:39:59.255 MAZE,STEER_SWITCH,ms=599,x=0,y=0,dir=0,mask=3,prev=3,fusion=0,armed=1,u10=-1065,yaw_err10=27
+2026-12-04T01:39:59.353 MAZE,STEER_SWITCH,ms=696,x=0,y=0,dir=0,mask=1,prev=3,fusion=0,armed=1,u10=-827,yaw_err10=22
+2026-12-04T01:39:59.399 MAZE,ARC_DECISION,ms=743,x=0,y=0,dir=0,ok=1,reason=OK,taa_st=0,edge=0,dist10=933,speed10=3303,gz10=25,yaw_err10=19
+2026-12-04T01:39:59.401 MAZE,SEG,kind=ARC,preset=SS90F,x=0,y=0,dir=0,target=1,edge=0,start10=933
+2026-12-04T01:39:59.837 MAZE,RESULT,reason=ARC_YAW_LIMIT,mode=3,ms=1160,steps=0,x=0,y=0,dir=0,solved=1,locked=1,drops=0,ev_drops=0
