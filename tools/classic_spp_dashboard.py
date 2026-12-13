@@ -578,6 +578,43 @@ class Dashboard:
         self.multi_bar=ttk.Progressbar(self.multi_panel,variable=self.multi_progress_value,maximum=100);self.multi_bar.pack(fill="x")
         self.multi_speed.trace_add("write",lambda *_:self._update_test_controls() if hasattr(self,"pid_status_bar") else None)
         self.multi_cells.trace_add("write",lambda *_:self._update_test_controls() if hasattr(self,"pid_status_bar") else None)
+        self.mtest_panel = ttk.LabelFrame(right, text="Motor & Encoder Load Test (1500 RPM)", padding=5)
+        self.mtest_running = False
+        self.mtest_last = None
+        self.mtest_baseline = None
+        self.mtest_mode = tk.StringVar(value="0: PWM Step (‰)")
+        self.mtest_wheel = tk.StringVar(value="0: Both")
+        self.mtest_left = tk.StringVar(value="300")
+        self.mtest_right = tk.StringVar(value="300")
+        self.mtest_dur = tk.StringVar(value="1500")
+        self.mtest_ramp = tk.StringVar(value="0")
+        self.mtest_ppr = tk.StringVar(value="286")
+        self.mtest_summary = tk.StringVar(value="Chọn preset hoặc nhập L/R rồi bấm Run Motor Test (kê bánh khi test không tải).")
+        mt_r1 = ttk.Frame(self.mtest_panel); mt_r1.pack(fill="x", pady=1)
+        ttk.Label(mt_r1, text="Mode:").pack(side="left")
+        ttk.Combobox(mt_r1, textvariable=self.mtest_mode, state="readonly", width=18,
+                     values=("0: PWM Step (‰)", "1: Speed PID (PPS)", "2: PWM Ramp (‰)")).pack(side="left", padx=3)
+        ttk.Label(mt_r1, text="Bánh:").pack(side="left")
+        ttk.Combobox(mt_r1, textvariable=self.mtest_wheel, state="readonly", width=8,
+                     values=("0: Both", "1: Left", "2: Right")).pack(side="left", padx=3)
+        mt_r2 = ttk.Frame(self.mtest_panel); mt_r2.pack(fill="x", pady=2)
+        for lbl, var, w in (("L:", self.mtest_left, 6), ("R:", self.mtest_right, 6),
+                            ("ms:", self.mtest_dur, 5), ("Ramp:", self.mtest_ramp, 5), ("PPR:", self.mtest_ppr, 5)):
+            ttk.Label(mt_r2, text=lbl).pack(side="left")
+            ttk.Entry(mt_r2, textvariable=var, width=w).pack(side="left", padx=2)
+        mt_r3 = ttk.Frame(self.mtest_panel); mt_r3.pack(fill="x", pady=2)
+        ttk.Button(mt_r3, text="No-Load 30%", command=lambda: self._mtest_preset(0, 300, 300, 1500, 0)).pack(side="left", padx=1)
+        ttk.Button(mt_r3, text="No-Load 60%", command=lambda: self._mtest_preset(0, 600, 600, 1500, 0)).pack(side="left", padx=1)
+        ttk.Button(mt_r3, text="PID 3000", command=lambda: self._mtest_preset(1, 3000, 3000, 1500, 0)).pack(side="left", padx=1)
+        ttk.Button(mt_r3, text="PID 6000", command=lambda: self._mtest_preset(1, 6000, 6000, 1500, 0)).pack(side="left", padx=1)
+        ttk.Button(mt_r3, text="Ramp 0→50%", command=lambda: self._mtest_preset(2, 500, 500, 2000, 1000)).pack(side="left", padx=1)
+        mt_r4 = ttk.Frame(self.mtest_panel); mt_r4.pack(fill="x", pady=2)
+        self.mtest_run_btn = ttk.Button(mt_r4, text="Run Motor Test", command=self._mtest_start)
+        self.mtest_run_btn.pack(side="left", padx=2)
+        self.mtest_base_btn = ttk.Button(mt_r4, text="Save No-Load Baseline", command=self._mtest_save_baseline)
+        self.mtest_base_btn.pack(side="left", padx=2)
+        ttk.Button(mt_r4, text="Stop (P)", command=lambda: self.send_menu(b"P")).pack(side="left", padx=2)
+        ttk.Label(self.mtest_panel, textvariable=self.mtest_summary, wraplength=340, justify="left").pack(anchor="w")
         self.pid_panel = ttk.LabelFrame(right, text="Wheel PID (RAM) — PPS / permille", padding=6)
         self.pid_values = [tk.StringVar(value=x) for x in ("0.09", "0.25", "0", "0.09", "0.25", "0")]
         self.pid_ready = False
@@ -1416,6 +1453,17 @@ class Dashboard:
         else:
             self.multi_panel.pack_forget();self.multi_ack=None;self.multi_pending=False
             confirmed=True
+        mtest_visible = self.menu_ready and self.active_test_name in (
+            "Encoder Test", "1 Box Forward", "1 Box Forward + MPU",
+            "Multi Box Forward + MPU", "Multi Box Forward - Encoder Only",
+        )
+        if mtest_visible:
+            if not self.mtest_panel.winfo_manager():
+                self.mtest_panel.pack(fill="x", before=self.pid_status_bar, pady=4)
+            self.mtest_run_btn.configure(state="normal" if (not self.mtest_running and not self.onebox_start_pending) else "disabled")
+        else:
+            self.mtest_panel.pack_forget()
+            self.mtest_running = False
         dw_visible=self.menu_ready and self.active_test_name in ("Double Wall Forward","Double Wall Calibration")
         if dw_visible:
             if not self.dw_panel.winfo_manager():self.dw_panel.pack(fill="x",before=self.pid_status_bar,pady=4)
@@ -1653,6 +1701,7 @@ class Dashboard:
             self.test_stream_running = False
             self.onebox_start_pending = False
             self.reader.motion_lease.clear()
+            self.mtest_running = False
             self.onebox_capable = False
             self.mpu_boot_ok = True
             self.cal_review = self.cal_visible = False
@@ -1663,6 +1712,74 @@ class Dashboard:
             self.data_filter.set("All")
             self.left_log_frame.configure(text="Continuous data — sensor samples")
         self._update_test_controls()
+
+    def _mtest_preset(self, mode: int, vl: int, vr: int, dur: int, ramp: int):
+        modes = ("0: PWM Step (‰)", "1: Speed PID (PPS)", "2: PWM Ramp (‰)")
+        self.mtest_mode.set(modes[mode])
+        self.mtest_left.set(str(vl))
+        self.mtest_right.set(str(vr))
+        self.mtest_dur.set(str(dur))
+        self.mtest_ramp.set(str(ramp))
+
+    def _mtest_save_baseline(self):
+        if not self.mtest_last:
+            self.status.set("Chưa có kết quả Motor Test để lưu làm No-Load baseline.")
+            return
+        self.mtest_baseline = dict(self.mtest_last)
+        self.mtest_summary.set(self._mtest_format_summary(self.mtest_last))
+        self.status.set("Đã lưu No-Load Baseline — đặt xe lên sàn và chạy lại để so sánh tải.")
+
+    def _mtest_format_summary(self, d: dict) -> str:
+        try:
+            ppr = max(1.0, float(self.mtest_ppr.get()))
+        except ValueError:
+            ppr = 286.0
+        st_l = int(d.get("steady_l", 0))
+        st_r = int(d.get("steady_r", 0))
+        pk_l = int(d.get("peak_l", 0))
+        pk_r = int(d.get("peak_r", 0))
+        rpm_l = st_l * 60.0 / ppr
+        rpm_r = st_r * 60.0 / ppr
+        avg_st = (abs(st_l) + abs(st_r)) / 2.0
+        bal = (1.0 - abs(abs(st_l) - abs(st_r)) / avg_st) * 100.0 if avg_st > 1.0 else 0.0
+        dir_ok = "OK" if (st_l >= 0 and st_r >= 0) or (st_l <= 0 and st_r <= 0) else "NGƯỢC CHIỀU!"
+        msg = (
+            f"[{d.get('reason', '?')}] Steady L/R: {st_l}/{st_r} pps ({rpm_l:.0f}/{rpm_r:.0f} RPM) | "
+            f"Peak: {pk_l}/{pk_r} | Rise 90%: {d.get('rise_ms_l', -1)}/{d.get('rise_ms_r', -1)} ms | "
+            f"Cân L/R: {bal:.1f}% | Dir: {dir_ok}"
+        )
+        if self.mtest_baseline and self.mtest_baseline is not d:
+            bl_l = int(self.mtest_baseline.get("steady_l", 0))
+            bl_r = int(self.mtest_baseline.get("steady_r", 0))
+            if abs(bl_l) > 10 and abs(bl_r) > 10:
+                drop_l = (abs(st_l) - abs(bl_l)) * 100.0 / abs(bl_l)
+                drop_r = (abs(st_r) - abs(bl_r)) * 100.0 / abs(bl_r)
+                msg += f"\nSo với No-Load: L {drop_l:+.1f}%, R {drop_r:+.1f}%"
+        return msg
+
+    def _mtest_start(self):
+        if not self.menu_ready or self.active_test_name not in (
+            "Encoder Test", "1 Box Forward", "1 Box Forward + MPU",
+            "Multi Box Forward + MPU", "Multi Box Forward - Encoder Only",
+        ):
+            self.status.set("Hãy vào 7.System Test → Encoder Test → 1 Box Forward (Encoder Only) trước.")
+            return
+        if self._maze_write_busy() or self.mtest_running or self.onebox_start_pending:
+            self.status.set("Đang bận hoặc đang ghi Flash — không thể chạy Motor Test.")
+            return
+        try:
+            mode = int(self.mtest_mode.get().split(":", 1)[0])
+            wheel = int(self.mtest_wheel.get().split(":", 1)[0])
+            vl = int(self.mtest_left.get().strip())
+            vr = int(self.mtest_right.get().strip())
+            dur = int(self.mtest_dur.get().strip())
+            ramp = int(self.mtest_ramp.get().strip())
+        except ValueError:
+            self.status.set("Giá trị L/R/ms/Ramp không hợp lệ.")
+            return
+        cmd = f"v{mode},{vl},{vr},{dur},{ramp},{wheel};".encode("ascii")
+        if self.send_menu(cmd):
+            self.mtest_summary.set(f"Đang gửi {cmd.decode('ascii')} ...")
 
     def send_menu(self, command: bytes):
         if command != b"P":
@@ -2583,6 +2700,25 @@ class Dashboard:
                 self.reader.motion_lease.set()
                 self._update_test_controls()
                 self.status.set(self.active_test_name + " running (profile + synchronization, max 20% PWM).")
+        elif line.startswith("MTEST,START,"):
+            self.mtest_running = True
+            self.reader.motion_lease.set()
+            self._update_test_controls()
+            self.status.set("Motor & Encoder Test running...")
+        elif line.startswith("MTEST,REJECT,"):
+            self.mtest_running = False
+            self.reader.motion_lease.clear()
+            self._update_test_controls()
+            self.mtest_summary.set("Từ chối: " + line)
+            self.status.set(line)
+        elif line.startswith("MTEST,END,"):
+            self.mtest_running = False
+            self.reader.motion_lease.clear()
+            self._update_test_controls()
+            fields = dict(x.split("=", 1) for x in line.split(",")[2:] if "=" in x)
+            self.mtest_last = fields
+            self.mtest_summary.set(self._mtest_format_summary(fields))
+            self.status.set(f"Motor Test xong ({fields.get('reason', '?')})")
         elif line.startswith(("ONEBOX,BUSY,","PIVOT,BUSY,")):
             self.onebox_start_pending=False
             self._update_test_controls()

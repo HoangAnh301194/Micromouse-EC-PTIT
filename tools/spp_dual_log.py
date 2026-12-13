@@ -24,7 +24,8 @@ LC_CAL_KEYS = ('ms','kind','repeat','x100','enc_l','enc_r','L0','R0','L45','R45'
 MAZE_LEGACY_KEYS = ('ms','mode','st','x','y','dir','l0','r0','l90','r90','wl','wr','wf','dl','dr','sp_l','sp_r','pwm_l','pwm_r','yaw_cd','gz_cd','target')
 MAZE_DIAG_IR_KEYS = ('l45','r45')
 MAZE_KEYS = MAZE_LEGACY_KEYS + MAZE_DIAG_IR_KEYS
-DATA_PREFIXES = ("DGC_CSV,", "LC_CAL_CSV,", "MAZE_CSV,", "DW_CSV,", "DW,CAL_SAMPLE,", "FA_CSV,", "FA,CAL_SAMPLE,", "TURN_CSV,", "TURN_OBS,", "DIAG_CSV,", "CAL_IR,", "PIVOT_CSV,", "MPU,", "IR,", "ENC,", "ALL,", "ONEBOX_CSV,", "ENC_CSV,", "CSV,", "DATA,", "MW,", "WI,", "WS,")
+MTEST_KEYS = ("t_ms", "pwm_l", "pwm_r", "pps_l", "pps_r", "cnt_l", "cnt_r", "ref_l", "ref_r")
+DATA_PREFIXES = ("DGC_CSV,", "LC_CAL_CSV,", "MAZE_CSV,", "MTEST,DATA,", "DW_CSV,", "DW,CAL_SAMPLE,", "FA_CSV,", "FA,CAL_SAMPLE,", "TURN_CSV,", "TURN_OBS,", "DIAG_CSV,", "CAL_IR,", "PIVOT_CSV,", "MPU,", "IR,", "ENC,", "ALL,", "ONEBOX_CSV,", "ENC_CSV,", "CSV,", "DATA,", "MW,", "WI,", "WS,")
 MENU_NAVIGATION_PREFIXES = (
     "Mode ", "Selected mode ", "System Test ", "System Test:",
     "Selected test ", "Encoder Test:", "Encoder Test option ",
@@ -49,6 +50,7 @@ def is_menu_navigation_line(line):
         "Front Align:", "Front Align option ", "Selected Front Align option ",
         "TURN,",
         "DIAG,VALUES,", "DIAG,START,", "DIAG,RESULT,", "DIAG,REJECT,",
+        "MTEST,START,", "MTEST,END,", "MTEST,REJECT,",
         "Motion Turn:", "Motion Turn option ", "Selected Motion Turn option ",
     ))
 
@@ -66,7 +68,7 @@ def provisional_wall_threshold(samples, min_samples=20, min_span=40):
     return (p10 + span * 30 // 100, p10 + span * 70 // 100)
 
 
-STATUS_PREFIXES = ("DIAG_REC,", "DIAG,", "MAZE,", "CELL:", "CAL,", "STATUS,", "Mode ", "Selected mode ", "SPP CONNECTED", "W,HELLO",
+STATUS_PREFIXES = ("DIAG_REC,", "DIAG,", "MAZE,", "MTEST,START,", "MTEST,END,", "MTEST,REJECT,", "CELL:", "CAL,", "STATUS,", "Mode ", "Selected mode ", "SPP CONNECTED", "W,HELLO",
                    "W,MENU", "W,WAIT", "W,FATAL", "W,START", "W,END",
                    "W,REJECT", "CALIB ", "CALIB...", "READY CAL", "TEST ",
                    "TEST,", "STOP ", "START ", "MAPCFG", "MAPROW", "MAPEND")
@@ -258,6 +260,16 @@ def sensor_test_csv(line, host_time=None):
         if d is None:
             return None
         return ("DIAG", DIAG_KEYS, tuple(str(d[k]) for k in DIAG_KEYS))
+    if line.startswith("MTEST,DATA,"):
+        fields = {}
+        for item in line.strip().split(",")[2:]:
+            k, sep, v = item.partition("=")
+            if not sep or k in fields:
+                return None
+            fields[k] = v
+        if not all(_DECIMAL.fullmatch(fields.get(k, "")) for k in MTEST_KEYS):
+            return None
+        return ("MTEST", MTEST_KEYS, tuple(fields[k] for k in MTEST_KEYS))
     if line.startswith(("FA_CSV,", "FA,CAL_SAMPLE,")):
         cal = line.startswith("FA,CAL_SAMPLE,")
         keys = FA_CAL_KEYS if cal else FA_KEYS
@@ -487,6 +499,17 @@ class DualSessionLog:
 
     def _observe_status(self, line, host_time=None):
         """Route status and record discrete events for active LC_CAL, Maze and Turn Arc runs."""
+        if line.startswith("MTEST,START,"):
+            self._has_menu_context = True
+            self._close_active()
+            self.active_sensor = "MTEST"
+            self._streaming = True
+            self._open_run("MTEST", MTEST_KEYS, host_time)
+            return
+        if line.startswith("MTEST,END,") and self.active_sensor == "MTEST":
+            self._streaming = False
+            self._close_active()
+            return
         if line.startswith("DGC,START,"):
             f = dict(x.split("=",1) for x in line.split(",")[2:] if "=" in x)
             if f.get("offset_mm") not in ("-10","-5","0","5","10") or f.get("dir") not in ("0","1") or not re.fullmatch(r"[1-9][0-9]*", f.get("repeat","")):
@@ -815,8 +838,10 @@ class DualSessionLog:
             sample = datetime.now()
         stamp = sample.strftime("%Y%m%d_%H%M%S_%f")
 
-        if sensor in ("DGC","LC_CAL","MAZE","DW","DW_CAL","FA","FA_CAL","TURN","DIAG","ENC", "ONEBOX", "HEADING", "CAL","MULTI","MULTI_ENC"):
-            if sensor=="DGC":
+        if sensor in ("DGC","LC_CAL","MAZE","MTEST","DW","DW_CAL","FA","FA_CAL","TURN","DIAG","ENC", "ONEBOX", "HEADING", "CAL","MULTI","MULTI_ENC"):
+            if sensor=="MTEST":
+                folder=self.root/"mode 7 - encoder test - motor load"
+            elif sensor=="DGC":
                 offset,direction,_=self._dgc_label
                 folder=self.root/"calibration"/"diagonal"/("forward" if direction=="0" else "reverse")/("offset_"+offset+"_mm")
             elif sensor=="LC_CAL":

@@ -42,6 +42,7 @@
 #include "front_align.h"
 #include "turn_arc.h"
 #include "diag_straight.h"
+#include "motor_load_test.h"
 #include "flash_storage.h"
 #include "ir_calibration_360.h"
 #include "oled_shared.h"
@@ -832,6 +833,7 @@ int Main_Runtime(void)
 #if defined(MODE_MENU_ONLY)
     EncoderOneBox_Init(); /* motor remains locked until guarded Start */
     MazeRun_Init();
+    MTEST_Init();
     IRC_Init(&ir_calibration);
 #endif
     Control_Start();
@@ -873,7 +875,7 @@ int Main_Runtime(void)
                 else if(command=='O')(void)IRC_ConfirmOpen(&ir_calibration, now);
                 else if(command=='R') CalHub_Retake(&mode_menu,&ir_calibration,mpu_status==MPU6050_OK?&mpu:0,now);
                 else if(command=='G'||mode_menu.active_encoder_option==MENU_CAL_MPU)CalHub_Start(&mode_menu,&ir_calibration,mpu_status==MPU6050_OK?&mpu:0,now);
-            } else if (MazeRun_Consume(command,&mode_menu,mpu_status==MPU6050_OK?&mpu:0,test_resource_mask,now,(DW_Busy() || FA_Busy() || TA_Busy() || DIAG_Busy() || EncoderOneBox_IsRunning() || IRC_IsMotionActive(&ir_calibration))) || DW_Consume(command,&mode_menu,now) || FA_Consume(command,&mode_menu,now) || TA_Consume(command,&mode_menu,now) || DIAG_Consume(command,&mode_menu,now) || MultiMenu_Consume(command,&mode_menu,now) || PidMenu_Consume(command, &mode_menu, now)) {
+            } else if (MazeRun_Consume(command,&mode_menu,mpu_status==MPU6050_OK?&mpu:0,test_resource_mask,now,(DW_Busy() || FA_Busy() || TA_Busy() || DIAG_Busy() || MTEST_Busy() || EncoderOneBox_IsRunning() || IRC_IsMotionActive(&ir_calibration))) || MTEST_Consume(command,&mode_menu,test_resource_mask,now,(DW_Busy() || FA_Busy() || TA_Busy() || DIAG_Busy() || MazeRun_Selected(&mode_menu) || EncoderOneBox_IsRunning() || IRC_IsMotionActive(&ir_calibration))) || DW_Consume(command,&mode_menu,now) || FA_Consume(command,&mode_menu,now) || TA_Consume(command,&mode_menu,now) || DIAG_Consume(command,&mode_menu,now) || MultiMenu_Consume(command,&mode_menu,now) || PidMenu_Consume(command, &mode_menu, now)) {
                 /* gain configuration never enters the single-byte command dispatcher */
             } else if (command == '?') {
                 BT_SendString("SPP CONNECTED\r\n");
@@ -924,6 +926,7 @@ int Main_Runtime(void)
                     if (FA_Busy()) FA_Abort();
                     if (TA_Busy()) TA_Abort();
                     if (DIAG_Busy()) DIAG_Abort();
+                    if (MTEST_Busy()) MTEST_Abort();
                     if (EncoderOneBox_IsRunning()) EncoderOneBox_Abort();
                     remote = ModeMenu_Next(&mode_menu);
                 }
@@ -943,16 +946,18 @@ int Main_Runtime(void)
                     if (FA_Busy()) FA_Abort();
                     if (TA_Busy()) TA_Abort();
                     if (DIAG_Busy()) DIAG_Abort();
+                    if (MTEST_Busy()) MTEST_Abort();
                     if (EncoderOneBox_IsRunning()) EncoderOneBox_Abort();
                     remote = ModeMenu_Select(&mode_menu);
                 }
             } else if (command == 'H') {
-                DW_Ping(); FA_Ping(); TA_Ping(); DIAG_Ping(); EncoderOneBox_HostPing(); /* lease only */
+                DW_Ping(); FA_Ping(); TA_Ping(); DIAG_Ping(); MTEST_HostPing(); EncoderOneBox_HostPing(); /* lease only */
             } else if (command == 'P') {
                 if (DW_Busy()) DW_Abort();
                 else if (FA_Busy()) FA_Abort();
                 else if (TA_Busy()) TA_Abort();
                 else if (DIAG_Busy()) DIAG_Abort();
+                else if (MTEST_Busy()) MTEST_Abort();
                 else if (IRC_IsMotionActive(&ir_calibration)) IRC_Abort(&ir_calibration,"USER_STOP");
                 else if (EncoderOneBox_IsRunning()) EncoderOneBox_Abort();
                 else if (ModeMenu_PauseTest(&mode_menu)) {
@@ -1137,6 +1142,7 @@ int Main_Runtime(void)
                 if (FA_Busy()) FA_Abort();
                 if (TA_Busy()) TA_Abort();
                 if (DIAG_Busy()) DIAG_Abort();
+                if (MTEST_Busy()) MTEST_Abort();
                     if (EncoderOneBox_IsRunning()) EncoderOneBox_Abort();
                 if (event == MODE_MENU_EVENT_TEST_SELECT ||
                     (event == MODE_MENU_EVENT_ENCODER_SELECT &&
@@ -1270,7 +1276,8 @@ int Main_Runtime(void)
             FA_Service(now,mpu_status==MPU6050_OK?&mpu:0);
             TA_Service(now,mpu_status==MPU6050_OK?&mpu:0);
             DIAG_Service(now,mpu_status==MPU6050_OK?&mpu:0);
-            MazeRun_Service(&mode_menu,mpu_status==MPU6050_OK?&mpu:0,test_resource_mask,now,(DW_Busy() || FA_Busy() || TA_Busy() || DIAG_Busy() || EncoderOneBox_IsRunning() || IRC_IsMotionActive(&ir_calibration)));
+            MTEST_Service(now);
+            MazeRun_Service(&mode_menu,mpu_status==MPU6050_OK?&mpu:0,test_resource_mask,now,(DW_Busy() || FA_Busy() || TA_Busy() || DIAG_Busy() || MTEST_Busy() || EncoderOneBox_IsRunning() || IRC_IsMotionActive(&ir_calibration)));
             {
                 static uint32_t maze_oled_ms;
                 if(MazeRun_Selected(&mode_menu) && now-maze_oled_ms>=200U){
