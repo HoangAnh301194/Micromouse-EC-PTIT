@@ -32,9 +32,9 @@ int main(void)
     assert(fabsf(DriveProfile_Ramp(p, 0U, 4828L, 4828L, 7000.0f) - 0.05f) < 1e-5f);
     assert(fabsf(DriveProfile_Ramp(p, 90U, 4828L, 4600L, 7000.0f) - 0.525f) < 1e-4f);
     assert(fabsf(DriveProfile_Ramp(p, 180U, 4828L, 3000L, 7000.0f) - 1.0f) < 1e-6f);
-    /* Cruise-end linear taper over 500 counts down to min_end_pps / base_pps. */
-    assert(fabsf(DriveProfile_Ramp(p, 300U, 4828L, 0L, 7000.0f) - (450.0f / 7000.0f)) < 1e-5f);
-    assert(DriveProfile_Ramp(p, 300U, 4828L, 250L, 7000.0f) > 0.5f);
+    /* Cruise-end linear taper over 95 counts down to min_end_pps (90 PPS) / base_pps. */
+    assert(fabsf(DriveProfile_Ramp(p, 300U, 906L, 0L, 1400.0f) - (90.0f / 1400.0f)) < 1e-5f);
+    assert(DriveProfile_Ramp(p, 300U, 906L, 48L, 1400.0f) > 0.5f);
     assert(DriveProfile_Ramp(NULL, 0U, 1000L, 500L, 7000.0f) == 0.0f);
     assert(DriveProfile_Ramp(p, 0U, 0L, 0L, 7000.0f) == 0.0f);
     assert(DriveProfile_Ramp(p, 0U, 1000L, 500L, NAN) == 0.0f);
@@ -54,13 +54,16 @@ int main(void)
 
     /* 3. Unified wheel pair step forward & bidirectional reset. */
     DriveWheel_Reset(&wheels);
-    DriveWheel_StepForward(&wheels, &DriveWheel_CorridorDefault, 4000.0f, 3000.0f, 0.0f, 0.0f, &pwm_l, &pwm_r);
+    DriveWheel_StepForward(&wheels, &DriveWheel_CorridorDefault, 800.0f, 600.0f, 0.0f, 0.0f, &pwm_l, &pwm_r);
     assert(pwm_l > 0 && pwm_r > 0 && pwm_l > pwm_r && pwm_l <= 1000);
     DriveWheel_StepForward(&wheels, &DriveWheel_CorridorDefault, 0.0f, 0.0f, 100.0f, 100.0f, &pwm_l, &pwm_r);
     assert(pwm_l == 0 && pwm_r == 0 && wheels.left.initialized == 0U && wheels.right.initialized == 0U);
 
     DriveWheel_StepSigned(&wheels, &DriveWheel_CorridorDefault, 800.0f, -800.0f, 0.0f, 0.0f, &pwm_l, &pwm_r);
     assert(pwm_l > 0 && pwm_r < 0 && wheels.left.last_dir == 1 && wheels.right.last_dir == -1);
+    /* 4-quadrant active braking when wheel speed overshoots decelerating reference. */
+    DriveWheel_StepSigned(&wheels, &DriveWheel_CorridorDefault, 400.0f, -400.0f, 1400.0f, -1400.0f, &pwm_l, &pwm_r);
+    assert(pwm_l < 0 && pwm_r > 0);
     DriveWheel_Reset(&wheels);
     assert(wheels.left.last_dir == 0 && wheels.right.last_dir == 0);
 
@@ -83,8 +86,9 @@ int main(void)
     assert(wheels.left.integral==0.0f && wheels.right.integral==0.0f);
     DriveWheel_StepForwardReserve(&wheels,&slow,500.0f,5500,4500,-5000,-5000,&pwm_l,&pwm_r);
     assert(pwm_l==1000 && pwm_r==900);
-    DriveWheel_StepForwardReserve(&wheels,&slow,100.0f,5000,5000,5000,5000,&pwm_l,&pwm_r);
-    assert(pwm_l==520 && pwm_r==520); /* setpoint is not a fixed duty */
+    DriveWheel_Reset(&wheels);
+    DriveWheel_StepForwardReserve(&wheels,&slow,100.0f,4000,4000,4000,4000,&pwm_l,&pwm_r);
+    assert(pwm_l==742 && pwm_r==742); /* setpoint is not a fixed duty */
     DriveWheel_StepForwardReserve(&wheels,&slow,100.0f,NAN,5000,5000,5000,&pwm_l,&pwm_r);
     assert(pwm_l==0 && pwm_r==0);
     puts("PASS Run Slow 90% nominal / 10% differential reserve and anti-windup");

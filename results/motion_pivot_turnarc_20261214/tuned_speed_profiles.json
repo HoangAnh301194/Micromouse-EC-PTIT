@@ -1,0 +1,279 @@
+{
+  "motor": "1500 RPM GA12-N20 (269 PPR, 34mm wheel, 2S LiPo)",
+  "wheel_pid_ff": {
+    "ks_pm": 86.0,
+    "kv_pm_pps": 0.164,
+    "left_pid": {
+      "kp": 4600,
+      "ki": 35000,
+      "kd": 35
+    },
+    "right_pid": {
+      "kp": 4961,
+      "ki": 37745,
+      "kd": 35
+    }
+  },
+  "pivot_modes": {
+    "PIVOT_2500": {
+      "status": "STABLE",
+      "done": "5/6",
+      "mean_ms": 476.5,
+      "min_ms": 336,
+      "max_abs_err_deg": 0.19,
+      "peak_wheel_pps": 1624,
+      "motion_cfg": {
+        "cruise_pps": 2500,
+        "min_pps": 90,
+        "accel_pps2": 24000,
+        "decel_counts": 130,
+        "sync_kp": 9.5,
+        "sync_max_pps": 260,
+        "angle_kp": 30.0,
+        "angle_kd": 1.5,
+        "max_pwm": 950
+      },
+      "wheel_pid_ff": {
+        "ks_pm": 86.0,
+        "kv_pm_pps": 0.164,
+        "left_pid": {
+          "kp": 4600,
+          "ki": 35000,
+          "kd": 35
+        },
+        "right_pid": {
+          "kp": 4961,
+          "ki": 37745,
+          "kd": 35
+        }
+      }
+    },
+    "PIVOT_3500": {
+      "status": "STABLE",
+      "done": "5/6",
+      "mean_ms": 579.5,
+      "min_ms": 525,
+      "max_abs_err_deg": 0.27,
+      "peak_wheel_pps": 1792,
+      "motion_cfg": {
+        "cruise_pps": 3500,
+        "min_pps": 90,
+        "accel_pps2": 34000,
+        "decel_counts": 130,
+        "sync_kp": 9.5,
+        "sync_max_pps": 260,
+        "angle_kp": 42.0,
+        "angle_kd": 1.7,
+        "max_pwm": 950
+      },
+      "wheel_pid_ff": {
+        "ks_pm": 86.0,
+        "kv_pm_pps": 0.164,
+        "left_pid": {
+          "kp": 4600,
+          "ki": 35000,
+          "kd": 35
+        },
+        "right_pid": {
+          "kp": 4961,
+          "ki": 37745,
+          "kd": 35
+        }
+      }
+    },
+    "PIVOT_4500": {
+      "status": "STABLE",
+      "done": "5/6",
+      "mean_ms": 616.8,
+      "min_ms": 601,
+      "max_abs_err_deg": 0.09,
+      "peak_wheel_pps": 2366,
+      "motion_cfg": {
+        "cruise_pps": 4500,
+        "min_pps": 90,
+        "accel_pps2": 42000,
+        "decel_counts": 130,
+        "sync_kp": 9.5,
+        "sync_max_pps": 260,
+        "angle_kp": 56.0,
+        "angle_kd": 2.13,
+        "max_pwm": 950
+      },
+      "wheel_pid_ff": {
+        "ks_pm": 86.0,
+        "kv_pm_pps": 0.164,
+        "left_pid": {
+          "kp": 4600,
+          "ki": 35000,
+          "kd": 35
+        },
+        "right_pid": {
+          "kp": 4961,
+          "ki": 37745,
+          "kd": 35
+        }
+      }
+    },
+    "PIVOT_5500": {
+      "status": "STABLE",
+      "done": "6/6",
+      "mean_ms": 616.7,
+      "min_ms": 517,
+      "max_abs_err_deg": 0.34,
+      "peak_wheel_pps": 1994,
+      "motion_cfg": {
+        "cruise_pps": 5500,
+        "min_pps": 90,
+        "accel_pps2": 48000,
+        "decel_counts": 130,
+        "sync_kp": 9.5,
+        "sync_max_pps": 260,
+        "angle_kp": 55.8,
+        "angle_kd": 2.8,
+        "max_pwm": 950
+      },
+      "wheel_pid_ff": {
+        "ks_pm": 86.0,
+        "kv_pm_pps": 0.164,
+        "left_pid": {
+          "kp": 4600,
+          "ki": 35000,
+          "kd": 35
+        },
+        "right_pid": {
+          "kp": 4961,
+          "ki": 37745,
+          "kd": 35
+        }
+      }
+    }
+  },
+  "turnarc_modes": {
+    "SS90F_550": {
+      "status": "STABLE",
+      "done": "6/6",
+      "mean_ms": 732.5,
+      "max_abs_err_deg": 0.57,
+      "max_dist_mm": 216.6,
+      "turn_arc_cfg": {
+        "speed_mm_s": 550,
+        "max_w_dps": 476.7,
+        "alpha_dps2": 5050,
+        "entry_mm": 8.0,
+        "exit_mm": 2.0,
+        "angle_kp": 11.0,
+        "gyro_rate_kp": 0.95,
+        "heading_kp": 14.0,
+        "max_pwm": 980
+      },
+      "wheel_pid_ff": {
+        "ks_pm": 86.0,
+        "kv_pm_pps": 0.164,
+        "left_pid": {
+          "kp": 4600,
+          "ki": 35000,
+          "kd": 35
+        },
+        "right_pid": {
+          "kp": 4961,
+          "ki": 37745,
+          "kd": 35
+        }
+      }
+    },
+    "SS90F_650": {
+      "status": "STABLE",
+      "done": "6/6",
+      "mean_ms": 723.2,
+      "max_abs_err_deg": 1.13,
+      "max_dist_mm": 221.5,
+      "turn_arc_cfg": {
+        "speed_mm_s": 650,
+        "max_w_dps": 563.4,
+        "alpha_dps2": 5968,
+        "entry_mm": 8.0,
+        "exit_mm": 2.0,
+        "angle_kp": 11.0,
+        "gyro_rate_kp": 0.95,
+        "heading_kp": 14.0,
+        "max_pwm": 980
+      },
+      "wheel_pid_ff": {
+        "ks_pm": 86.0,
+        "kv_pm_pps": 0.164,
+        "left_pid": {
+          "kp": 4600,
+          "ki": 35000,
+          "kd": 35
+        },
+        "right_pid": {
+          "kp": 4961,
+          "ki": 37745,
+          "kd": 35
+        }
+      }
+    },
+    "SS90F_750": {
+      "status": "TRACTION_CEILING",
+      "last_cfg": {
+        "speed_mm_s": 750,
+        "max_w_dps": 815.5,
+        "alpha_dps2": 9108,
+        "entry_mm": 8.0,
+        "exit_mm": 2.0,
+        "angle_kp": 16.0,
+        "gyro_rate_kp": 1.1,
+        "heading_kp": 14.0,
+        "max_pwm": 980
+      },
+      "last_L": {
+        "tag": "TA_750_AT3_L",
+        "reason": "DONE",
+        "ms": 779,
+        "err_deg": -0.12999999999999545,
+        "overshoot_deg": 0.12999999999999545,
+        "dist_mm": 281.9
+      },
+      "last_R": {
+        "tag": "TA_750_AT3_R",
+        "reason": "DONE",
+        "ms": 747,
+        "err_deg": 0.45999999999999375,
+        "overshoot_deg": 0.45999999999999375,
+        "dist_mm": 209.0
+      }
+    },
+    "SS90F_450_baseline": {
+      "status": "STABLE",
+      "done": "6/6",
+      "mean_ms": 724.8,
+      "max_abs_err_deg": 0.61,
+      "max_dist_mm": 192.0,
+      "turn_arc_cfg": {
+        "speed_mm_s": 450,
+        "max_w_dps": 448.0,
+        "alpha_dps2": 5370,
+        "entry_mm": 2.0,
+        "exit_mm": 2.0,
+        "angle_kp": 11.5,
+        "gyro_rate_kp": 0.9,
+        "heading_kp": 14.0,
+        "max_pwm": 980
+      },
+      "wheel_pid_ff": {
+        "ks_pm": 86.0,
+        "kv_pm_pps": 0.164,
+        "left_pid": {
+          "kp": 4600,
+          "ki": 35000,
+          "kd": 35
+        },
+        "right_pid": {
+          "kp": 4961,
+          "ki": 37745,
+          "kd": 35
+        }
+      }
+    }
+  }
+}

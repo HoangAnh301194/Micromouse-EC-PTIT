@@ -36,6 +36,7 @@ uint8_t EncoderOneBox_GetTelemetry(EncoderOneBoxTelemetry *out);
 uint8_t EncoderOneBox_SetMotionConfig(const MotionConfig *config);
 uint8_t EncoderOneBox_SetGains(const OneBoxGains *left, const OneBoxGains *right);
 void EncoderOneBox_GetGains(OneBoxGains *left, OneBoxGains *right);
+uint8_t EncoderOneBox_SetFF(uint32_t ks_x10, uint32_t kv_x10000);
 void EncoderOneBox_Init(void);
 uint8_t EncoderOneBox_StartPivot(MPU6050_Handle_t *mpu, int16_t target);
 uint8_t EncoderOneBox_StartFastPivot(MPU6050_Handle_t *mpu, int16_t target, uint16_t max_pwm);

@@ -126,7 +126,7 @@ class SPPReader:
         return self._enqueue(command)
 
     def send_pid(self, values):
-        limits = (10000, 20000, 1000) * 2
+        limits = (10000, 50000, 1000) * 2
         if len(values) != 6 or any(not isinstance(v, int) or not 0 <= v <= m
                                    for v, m in zip(values, limits)):
             return False
@@ -1264,10 +1264,10 @@ class Dashboard:
             v=[Decimal(x.get().strip())*(100 if i in (4,6,7,8,9) else 1) for i,x in enumerate(self.motion_values)]
             if any(not x.is_finite() or x!=x.to_integral_value() for x in v): raise ValueError
             vals=list(map(int,v))
-            lo=(350,100,500,100,0,0,500,0,0,0); hi=(1100,1100,4000,1200,1000,400,10000,1000,10000,1000)
+            lo=(80,20,100,20,0,0,100,0,0,0); hi=(6000,6000,50000,600,3000,1200,8000,3000,10000,1000)
             if any(not a<=x<=b for x,a,b in zip(vals,lo,hi)) or vals[1]>vals[0]: raise ValueError
         except (ValueError,InvalidOperation,OverflowError):
-            self.motion_note.set("Invalid tuning values; cruise 350–1100 PPS, min <= cruise.")
+            self.motion_note.set("Invalid tuning values; cruise 80–6000 PPS, min <= cruise.")
             return
         if self.reader.send_motion(vals):
             self.motion_pending=True
@@ -1356,8 +1356,8 @@ class Dashboard:
     def ta_values(self):
         try:
             v=[float(x.get()) for x in self.ta_vars]
-            speed_limit = 250 if self.ta_trigger_supported else 650
-            lo=(80,60,200,0,0,1,0,0.5,200); hi=(speed_limit,720,6000,120,120,20,5,20,1000)
+            speed_limit = 1000
+            lo=(80,60,200,0,0,1,0,0.5,200); hi=(speed_limit,1200,15000,120,120,20,5,20,1000)
             if any(not a<=x<=b for x,a,b in zip(v,lo,hi)) or v[8]!=int(v[8]):return None
             arc = (
                 self.ta_kind_idx,
@@ -1385,7 +1385,7 @@ class Dashboard:
     def apply_ta(self):
         v=self.ta_values()
         if v is None:
-            self.ta_note.set("Thông số ngoài giới hạn (Speed 80..250, Mốc+Đi tiếp <= 420mm)")
+            self.ta_note.set("Thông số ngoài giới hạn (Speed 80..1000, Mốc+Đi tiếp <= 420mm)")
             return
         if self.ta_pending or self.test_stream_running or self.onebox_start_pending or not self.menu_ready or not (self.active_test_name or "").startswith("Motion Turn ") or self.active_test_name=="Motion Turn DIAG":return
         if self.reader._enqueue(("a"+"".join(f"{x:06d}" for x in v)+";").encode("ascii")):

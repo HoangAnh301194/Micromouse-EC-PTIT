@@ -16,7 +16,7 @@ TURN_NAMES = ("SS90E", "SS90F", "SS180", "SD45", "DS45", "SD135", "DS135", "DD90
 DIAG_KEYS = ("ms", "hcells", "yaw_cd", "err_cd", "gz_cd", "l45", "r45", "steer_h", "steer_p", "u", "ref_l", "ref_r", "sp_l", "sp_r", "pwm_l", "pwm_r", "dl", "dr", "rem", "imu")
 DIAG_META = ("speed_pps", "hkp100", "gkd100", "cap", "post_en", "post_th", "pkp100")
 ONEBOX_CELL_MM = 180.0
-ONEBOX_CELL_COUNTS = 2410
+ONEBOX_CELL_COUNTS = 453
 ONEBOX_MM_PER_COUNT = ONEBOX_CELL_MM / ONEBOX_CELL_COUNTS
 
 DGC_KEYS = ('ms','offset_mm','dir','repeat','s100','enc_l','enc_r','yaw_cd','gz_cd','scan','L0','R0','L45','R45','L90','R90','l0','r0','l45','r45','l90','r90')

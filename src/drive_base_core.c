@@ -4,15 +4,15 @@
 
 const DriveProfile_Config DriveProfile_CorridorDefault = {
     180U,   /* ramp_ticks */
-    500L,   /* decel_counts */
-    150L,   /* min_decel_win */
+    95L,    /* decel_counts (~38 mm at 269 PPR) */
+    28L,    /* min_decel_win (~11 mm at 269 PPR) */
     0.05f,  /* min_start_frac */
-    450.0f  /* min_end_pps */
+    90.0f   /* min_end_pps */
 };
 
 const DriveWheel_Config DriveWheel_CorridorDefault = {
     {ONEBOX_DEFAULT_P, ONEBOX_DEFAULT_I, ONEBOX_DEFAULT_D},
-    {95.0f, 0.085f},
+    {ONEBOX_KS_PM, ONEBOX_KV_PM_PER_PPS},
     1000.0f
 };
 

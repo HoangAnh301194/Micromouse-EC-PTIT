@@ -150,12 +150,19 @@ static uint8_t PidMenu_Consume(char c, const ModeMenu *menu, uint32_t now)
             else BT_SendString("MOTION,REJECT,INVALID_OR_NOT_IDLE\r\n");
             return 1U;
         }
-        if (!pid_rx_bad && pid_rx_count == 30U &&
-            menu->page == MODE_MENU_PAGE_ENCODER &&
-            menu->active_encoder_option == MODE_MENU_ENCODER_PID &&
-            EncoderOneBox_SetGains(&l, &r)) PidMenu_ReportGains("APPLIED");
+        if (!pid_rx_bad && (pid_rx_count == 30U || pid_rx_count == 40U) &&
+            ((menu->page == MODE_MENU_PAGE_ENCODER && menu->active_encoder_option == MODE_MENU_ENCODER_PID) ||
+             (menu->page == MODE_MENU_PAGE_MPU && menu->active_encoder_option == MODE_MENU_MPU_PID)) &&
+            (pid_rx_count == 30U || EncoderOneBox_SetFF(pid_rx_values[6], pid_rx_values[7])) &&
+            EncoderOneBox_SetGains(&l, &r)) {
+            PidMenu_ReportGains("APPLIED");
+            if (pid_rx_count == 40U) {
+                BT_Printf("FF,APPLIED,ks10=%lu,kv10000=%lu\r\n",
+                          (unsigned long)pid_rx_values[6], (unsigned long)pid_rx_values[7]);
+            }
+        }
         else BT_SendString("PID,REJECT,INVALID_OR_NOT_IDLE\r\n");
-    } else if (c >= '0' && c <= '9' && pid_rx_count < (pid_rx_motion?50U:30U)) {
+    } else if (c >= '0' && c <= '9' && pid_rx_count < (pid_rx_motion?50U:40U)) {
         uint8_t slot = pid_rx_count / 5U;
         pid_rx_values[slot] = pid_rx_values[slot] * 10U + (uint32_t)(c - '0');
         ++pid_rx_count;

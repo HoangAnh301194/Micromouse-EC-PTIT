@@ -29,14 +29,15 @@ static MPU6050_Handle_t *pivot_mpu;
 static int16_t pivot_target;
 static int32_t pivot_ref_pps;
 static uint16_t pivot_pwm_cap = ONEBOX_MAX_PWM;
-#define CAL_PIVOT_SPEED_PPS 800
+#define CAL_PIVOT_SPEED_PPS 160
 static float pivot_previous_yaw, pivot_angle;
 static uint16_t stall_l, stall_r;
 static float motion_base, motion_ref_l, motion_ref_r;
 static uint8_t motion_stage;
 static float sync_rate;
 static uint8_t hold_enabled, hold_only, correcting, multi_cells;
-static uint16_t hold_age, stable_ticks, no_progress_ticks;
+static uint8_t pivot_settling;
+static uint16_t hold_age, stable_ticks, no_progress_ticks, pivot_settle_ticks, pivot_inband_ticks;
 static float best_error, pd_p, pd_d, pd_limited;
 static float hold_yaw;
 static int32_t hold_l,hold_r;
@@ -71,8 +72,12 @@ static void ApplyMotion(float desired, float limit, int32_t sync, int sl, int sr
     motion_stage=desired<limit-1.0f && motion_base>=desired-1.0f ? MOTION_DEC :
                  motion_base<limit-1.0f ? MOTION_ACC : MOTION_CRUISE;
     float rate=sl*Encoder_GetLeftSpeedPPS()-sr*Encoder_GetRightSpeedPPS();
-    sync_rate+=0.08f*(rate-sync_rate);
-    Motion_SyncPD(motion_base,sync,sync_rate,heading_correction,&l,&r);
+    sync_rate+=0.20f*(rate-sync_rate);
+    if (pivot_target) {
+        Motion_SyncSymmetric(motion_base,limit,sync,sync_rate,&l,&r);
+    } else {
+        Motion_SyncPD(motion_base,sync,sync_rate,heading_correction,&l,&r);
+    }
     motion_ref_l=sl*l; motion_ref_r=sr*r;
     if (pivot_target && pivot_pwm_cap > ONEBOX_MAX_PWM) {
         static const WheelFF fast_ff = {120.0f, 0.145f};
@@ -124,6 +129,17 @@ void EncoderOneBox_GetGains(OneBoxGains *left, OneBoxGains *right)
     uint32_t irq = Lock();
     *left = gains_l; *right = gains_r;
     Unlock(irq);
+}
+uint8_t EncoderOneBox_SetFF(uint32_t ks_x10, uint32_t kv_x10000)
+{
+    uint32_t irq;
+    if (ks_x10 > 2500U || kv_x10000 < 100U || kv_x10000 > 5000U) return 0U;
+    irq = Lock();
+    if (phase != 0U || !Motor_OutputsLocked()) { Unlock(irq); return 0U; }
+    motion_ff_l.ks = motion_ff_r.ks = (float)ks_x10 / 10.0f;
+    motion_ff_l.kv = motion_ff_r.kv = (float)kv_x10000 / 10000.0f;
+    Unlock(irq);
+    return 1U;
 }
 static uint8_t IsSevere(uint8_t reason)
 {
@@ -196,6 +212,8 @@ static uint8_t StartMotion(MPU6050_Handle_t *mpu, int16_t target, int32_t speed_
     pd_p=pd_d=pd_limited=0;
     motion_stage=MOTION_ACC;
     stall_l = stall_r = 0U;
+    pivot_settling = 0U;
+    pivot_settle_ticks = pivot_inband_ticks = 0U;
     Motor_Stop();
     started_at_ms = millis();
     multi_cells=cells;
@@ -241,12 +259,12 @@ uint8_t EncoderOneBox_Start(void) { return StartMotion(0,0,ONEBOX_SPEED_PPS,0U);
 uint8_t EncoderOneBox_StartPivot(MPU6050_Handle_t *mpu, int16_t target) {
     if (target!=90 && target!=-90 && target!=180 && target!=-180) return 0U;
     pivot_pwm_cap = ONEBOX_MAX_PWM;
-    return StartMotion(mpu,target,ONEBOX_SPEED_PPS,0U);
+    return StartMotion(mpu,target,(int32_t)motion_config.cruise,0U);
 }
 uint8_t EncoderOneBox_StartFastPivot(MPU6050_Handle_t *mpu, int16_t target, uint16_t max_pwm) {
     if (target!=90 && target!=-90 && target!=180 && target!=-180) return 0U;
     pivot_pwm_cap = (max_pwm > ONEBOX_MAX_PWM && max_pwm <= 1000U) ? max_pwm : ONEBOX_MAX_PWM;
-    return StartMotion(mpu,target,6000,0U);
+    return StartMotion(mpu,target,1200,0U);
 }
 uint8_t EncoderOneBox_StartCalibrationPivot(MPU6050_Handle_t *mpu, int16_t target) {
     if (target!=90 && target!=-90) return 0U;
@@ -394,31 +412,87 @@ void EncoderOneBox_ControlTick(void)
         if (core.ticks>=ONEBOX_MAX_TICKS) { Finish(ONEBOX_REASON_TIMEOUT); return; }
         if (!MPU6050_GetSnapshot(pivot_mpu,&snap) || !snap.valid ||
             (uint32_t)(micros()-snap.completed_us)>3000U) { Finish(ONEBOX_REASON_IMU); return; }
-        int32_t min_rev = (pivot_pwm_cap > ONEBOX_MAX_PWM) ? -80L : -30L;
-        int32_t max_div = (pivot_pwm_cap > ONEBOX_MAX_PWM) ? 600L : 250L;
-        if (dl < min_rev || dr < min_rev || dl > 3000 || dr > 3000 ||
-            (dl+dr>600 && (dl-dr>max_div || dr-dl>max_div))) { Finish(ONEBOX_REASON_ENCODER); return; }
-        if (stall_l>=ONEBOX_STALL_TICKS || stall_r>=ONEBOX_STALL_TICKS) { Finish(ONEBOX_REASON_STALL); return; }
+        int32_t min_rev = (pivot_pwm_cap > ONEBOX_MAX_PWM) ? -15L : (pivot_settling ? -45L : -10L);
+        int32_t max_div = (pivot_pwm_cap > ONEBOX_MAX_PWM) ? 115L : 80L;
+        if (dl < min_rev || dr < min_rev || dl > 650 || dr > 650 ||
+            (dl+dr>120 && (dl-dr>max_div || dr-dl>max_div))) { Finish(ONEBOX_REASON_ENCODER); return; }
+        if (!pivot_settling && (stall_l>=ONEBOX_STALL_TICKS || stall_r>=ONEBOX_STALL_TICKS)) { Finish(ONEBOX_REASON_STALL); return; }
         pivot_angle += RelativeYaw(snap.yaw_deg, pivot_previous_yaw);
         pivot_previous_yaw = snap.yaw_deg;
         float angle = pivot_angle * sign;
-        if (angle < -5.0f) { Finish(ONEBOX_REASON_IMU); return; }
+        if (angle < -8.0f) { Finish(ONEBOX_REASON_IMU); return; }
         float remaining=pivot_target*sign-angle;
-        /* Stop together before the endpoint; compensate high-speed brake coasting. */
-        float stop_tol = (pivot_pwm_cap > ONEBOX_MAX_PWM) ? 16.5f : 0.35f;
-        if (remaining <= stop_tol) { Finish(ONEBOX_REASON_DONE); return; }
-        float limit=(pivot_pwm_cap>ONEBOX_MAX_PWM)?(float)pivot_ref_pps:(pivot_ref_pps<((float)motion_config.cruise)?pivot_ref_pps:((float)motion_config.cruise));
-        pd_p=sign*((float)motion_config.angle_p_x100/100.0f)*remaining;
-        pd_d=-((float)motion_config.angle_d_x100/100.0f)*snap.gyro_z_dps;
-        float desired;
+        float limit=(pivot_pwm_cap>ONEBOX_MAX_PWM)?(float)pivot_ref_pps:(float)motion_config.cruise;
         if (pivot_pwm_cap > ONEBOX_MAX_PWM) {
-            desired = (remaining > 75.0f) ? limit : (48.0f * remaining - 2.2f * (sign * snap.gyro_z_dps));
-            if (desired < 150.0f) desired = 150.0f;
+            if (remaining <= 16.5f) { Finish(ONEBOX_REASON_DONE); return; }
+            pd_p=sign*((float)motion_config.angle_p_x100/100.0f)*remaining;
+            pd_d=-((float)motion_config.angle_d_x100/100.0f)*snap.gyro_z_dps;
+            float desired = (remaining > 75.0f) ? limit : (9.0f * remaining - 0.40f * (sign * snap.gyro_z_dps));
+            if (desired < 35.0f) desired = 35.0f;
             if (desired > limit) desired = limit;
-        } else {
-            desired = Motion_AngleDesired(remaining, sign * snap.gyro_z_dps);
+            pd_limited=sign*(desired<limit?desired:limit);
+            ApplyMotion(desired,limit,dl-dr,sl,sr,0.0f);
+            return;
         }
-        pd_limited=sign*(desired<limit?desired:limit);
+        /* Active 4-quadrant heading + axle-center position settle before ending motion: */
+        if (pivot_settling || remaining <= 3.5f) {
+            pivot_settling = 1U;
+            float rate = sl * Encoder_GetLeftSpeedPPS() - sr * Encoder_GetRightSpeedPPS();
+            sync_rate += 0.25f * (rate - sync_rate);
+            if (AbsF(remaining) <= 0.65f && AbsF(snap.gyro_z_dps) <= 6.0f &&
+                AbsF((float)(dl - dr)) <= 6.0f) {
+                Motor_Brake();
+                motion_ref_l = motion_ref_r = 0.0f;
+                pd_p = pd_d = pd_limited = 0.0f;
+                if (++pivot_inband_ticks >= 12U) {
+                    Finish(ONEBOX_REASON_DONE);
+                    brake_ticks = 12U;
+                }
+                return;
+            }
+            pivot_inband_ticks = 0U;
+            if (++pivot_settle_ticks >= 320U) {
+                Finish(ONEBOX_REASON_DONE);
+                brake_ticks = 20U;
+                return;
+            }
+            float kp_settle = 26.0f;
+            float kd_settle = 1.65f;
+            pd_p = sign * kp_settle * remaining;
+            pd_d = -kd_settle * snap.gyro_z_dps;
+            float u_ang = kp_settle * remaining - kd_settle * (sign * snap.gyro_z_dps);
+            if (AbsF(remaining) > 0.65f && AbsF(u_ang) < 85.0f && AbsF(snap.gyro_z_dps) < 25.0f) {
+                u_ang = (remaining > 0.0f) ? 85.0f : -85.0f;
+            }
+            if (u_ang > 320.0f) u_ang = 320.0f;
+            if (u_ang < -320.0f) u_ang = -320.0f;
+            if (AbsF(remaining) <= 0.50f && AbsF(snap.gyro_z_dps) <= 5.0f) u_ang = 0.0f;
+            float u_pos = ((float)motion_config.sync_p_x100 / 100.0f) * (float)(dl - dr)
+                        + MOTION_SYNC_KD * sync_rate;
+            if (u_pos > 140.0f) u_pos = 140.0f;
+            if (u_pos < -140.0f) u_pos = -140.0f;
+            if (AbsF((float)(dl - dr)) <= 3.0f && AbsF(sync_rate) <= 30.0f) u_pos = 0.0f;
+            float cmd_l = sl * (u_ang - 0.5f * u_pos);
+            float cmd_r = sr * (u_ang + 0.5f * u_pos);
+            motion_ref_l = cmd_l;
+            motion_ref_r = cmd_r;
+            motion_stage = MOTION_DEC;
+            pd_limited = sign * u_ang;
+            Motor_SetPairPermille(
+                OneBoxSpeedPid_StepSignedFFCap(&pid_l, &gains_l, &motion_ff_l, cmd_l, Encoder_GetLeftSpeedPPS(), (float)ONEBOX_MAX_PWM),
+                OneBoxSpeedPid_StepSignedFFCap(&pid_r, &gains_r, &motion_ff_r, cmd_r, Encoder_GetRightSpeedPPS(), (float)ONEBOX_MAX_PWM));
+            return;
+        }
+        /* Square-root kinematic braking envelope: 145*sqrt(rem) PPS with 0.65*Kd damping
+         * keeps fast approach without overshooting or 90-PPS crawl. */
+        float kd_a = (float)motion_config.angle_d_x100 / 100.0f;
+        float env_pps = (remaining > 0.0f) ? (145.0f * __builtin_sqrtf(remaining)) : 0.0f;
+        float desired = env_pps - 0.65f * kd_a * (sign * snap.gyro_z_dps);
+        if (desired < 120.0f) desired = 120.0f;
+        if (desired > limit) desired = limit;
+        pd_p = sign * env_pps;
+        pd_d = -0.35f * kd_a * snap.gyro_z_dps;
+        pd_limited = sign * desired;
         ApplyMotion(desired,limit,dl-dr,sl,sr,0.0f);
         return;
     }

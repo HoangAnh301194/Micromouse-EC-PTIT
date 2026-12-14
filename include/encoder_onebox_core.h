@@ -4,32 +4,27 @@
 #include <stdint.h>
 
 /* Standard 180.0 mm one-cell (post-to-post center-to-center) wheel increments.
- * Kinematics (34.0 mm wheels, 1430 PPR -> pi*34/1430 = 0.0746952 mm/count):
- * 180.0 mm = 2409.79 -> 2410 counts (consistent with 2026-11-25 passive mean
- * L=2413.9 and 2026-12-02 12-pass hand-push mean L=2404.8 counts).
- * These are only initial travel targets; motor-driven braking needs tuning.
+ * Kinematics (34.0 mm wheels, 269 PPR -> pi*34/269 = 0.397079 mm/count):
+ * 180.0 mm = 453.31 -> 453 counts (1500 RPM GA12-N20 ~9.6:1 gearbox).
  */
 #define ONEBOX_CELL_MM  180.0f
-#define ONEBOX_TARGET_L 2410L
+#define ONEBOX_TARGET_L 453L
 #define ONEBOX_TARGET_R ONEBOX_TARGET_L
-/* First motor-on one-cell trial: deliberately limited to 20% duty.
- * Duty is NOT wheel speed; a stall at low duty is detected and aborted.
- * Do not raise PWM without a supervised lifted-wheel test. */
-#define ONEBOX_MAX_PWM 200
-#define ONEBOX_SPEED_PPS 1100
-/* Conservative initial tuning, not yet bench validated. PPS, counts, degrees. */
-#define MOTION_CRUISE_PPS 850.0f
-#define MOTION_MIN_PPS 220.0f
-#define MOTION_ACCEL_PPS_S 2200.0f
-#define MOTION_DECEL_COUNTS 450.0f
-#define MOTION_SYNC_KP 3.0f
-#define MOTION_SYNC_MAX_PPS 220.0f
-#define MOTION_ANGLE_KP 40.0f
-#define MOTION_ANGLE_KD 2.0f
+#define ONEBOX_MAX_PWM 950
+#define ONEBOX_SPEED_PPS 900
+/* Tuned for 269 PPR (1500 RPM). PPS, counts, degrees. */
+#define MOTION_CRUISE_PPS 5500.0f
+#define MOTION_MIN_PPS 90.0f
+#define MOTION_ACCEL_PPS_S 48000.0f
+#define MOTION_DECEL_COUNTS 130.0f
+#define MOTION_SYNC_KP 9.5f
+#define MOTION_SYNC_MAX_PPS 260.0f
+#define MOTION_ANGLE_KP 28.0f
+#define MOTION_ANGLE_KD 2.45f
 #define MOTION_ANGLE_TOL 1.0f
 #define MOTION_GYRO_TOL 3.0f
-#define MOTION_COUNT_TOL 20L
-#define MOTION_STOP_COUNTS 5L
+#define MOTION_COUNT_TOL 4L
+#define MOTION_STOP_COUNTS 2L
 enum { MOTION_ACC=1, MOTION_CRUISE=2, MOTION_DEC=3, MOTION_SETTLE=4, MOTION_END=5 };
 /* RAM-only tuning: integer wire units, gains in hundredths. */
 typedef struct {
@@ -45,23 +40,25 @@ float Motion_AngleDesired(float remaining, float gyro);
 void Motion_Sync(float base, int32_t error, float *left, float *right);
 void Motion_SyncPD(float base, int32_t error, float rate, float heading_correction,
                    float *left, float *right);
-#define MOTION_SYNC_KD 0.18f
-#define MOTION_HEADING_KP 35.0f
-#define MOTION_HEADING_KD 2.0f
+void Motion_SyncSymmetric(float base, float limit, int32_t error, float rate,
+                          float *left, float *right);
+#define MOTION_SYNC_KD 0.45f
+#define MOTION_HEADING_KP 7.0f
+#define MOTION_HEADING_KD 0.40f
 #define MOTION_HEADING_TOL 1.0f
 #define MOTION_MM_PER_COUNT (ONEBOX_CELL_MM / (float)ONEBOX_TARGET_L)
 typedef struct { float ks, kv; } WheelFF;
-extern const WheelFF motion_ff_l, motion_ff_r;
-#define ONEBOX_KS_PM 80.0f
-#define ONEBOX_KV_PM_PER_PPS 0.098f
+extern WheelFF motion_ff_l, motion_ff_r;
+#define ONEBOX_KS_PM 86.0f
+#define ONEBOX_KV_PM_PER_PPS 0.164f
 #define ONEBOX_INTEGRAL_LIMIT 3000.0f
 #define ONEBOX_PID_DT_S 0.001f
-#define ONEBOX_DEFAULT_P 900U
-#define ONEBOX_DEFAULT_I 2500U
-#define ONEBOX_DEFAULT_D 0U
+#define ONEBOX_DEFAULT_P 4600U
+#define ONEBOX_DEFAULT_I 35000U
+#define ONEBOX_DEFAULT_D 35U
 #define ONEBOX_GAIN_SCALE 10000U
 #define ONEBOX_PID_P_MAX 10000U
-#define ONEBOX_PID_I_MAX 20000U
+#define ONEBOX_PID_I_MAX 50000U
 #define ONEBOX_PID_D_MAX 1000U
 
 /* Separate state and gains for each wheel; coefficients use PPS and permille. */
@@ -80,7 +77,7 @@ int16_t OneBoxSpeedPid_StepSignedFFCap(OneBoxSpeedPid *s, const OneBoxGains *g,
 #define ONEBOX_MAX_TICKS 6500U      /* hard 6.5 s one-shot limit */
 #define ONEBOX_STALL_TICKS 900U      /* no encoder movement */
 #define ONEBOX_LEASE_TICKS 1000U     /* require host heartbeat <1000ms */
-#define ONEBOX_DIVERGENCE_COUNT 250L
+#define ONEBOX_DIVERGENCE_COUNT 47L
 
 enum {
     ONEBOX_REASON_NONE = 0,

@@ -5,17 +5,17 @@ static float ClampF(float v, float lo, float hi)
 {
     return v < lo ? lo : (v > hi ? hi : v);
 }
-float motion_heading_kp=35.0f, motion_heading_kd=2.0f;
-MotionConfig motion_config = {850,220,2200,450,300,220,4000,200};
+float motion_heading_kp=7.0f, motion_heading_kd=0.40f;
+MotionConfig motion_config = {5500,90,48000,130,950,260,2800,245};
 uint8_t MotionConfig_Valid(const MotionConfig *c)
 {
-    return c && c->cruise>=350 && c->cruise<=1100 &&
-           c->minimum>=100 && c->minimum<=c->cruise &&
-           c->acceleration>=500 && c->acceleration<=4000 &&
-           c->decel_counts>=100 && c->decel_counts<=1200 &&
-           c->sync_p_x100<=1000 && c->sync_max<=400 &&
-           c->angle_p_x100>=500 && c->angle_p_x100<=10000 &&
-           c->angle_d_x100<=1000;
+    return c && c->cruise>=80 && c->cruise<=6000 &&
+           c->minimum>=20 && c->minimum<=c->cruise &&
+           c->acceleration>=100 && c->acceleration<=50000 &&
+           c->decel_counts>=20 && c->decel_counts<=600 &&
+           c->sync_p_x100<=3000 && c->sync_max<=1200 &&
+           c->angle_p_x100>=100 && c->angle_p_x100<=8000 &&
+           c->angle_d_x100<=3000;
 }
 float Motion_Base(float previous, float desired, float limit)
 {
@@ -30,7 +30,7 @@ float Motion_AngleDesired(float remaining, float gyro)
 {
     return ClampF(((float)motion_config.angle_p_x100/100.0f)*remaining-((float)motion_config.angle_d_x100/100.0f)*gyro, ((float)motion_config.minimum), ((float)motion_config.cruise));
 }
-const WheelFF motion_ff_l={70.0f,0.093f}, motion_ff_r={65.0f,0.088f};
+WheelFF motion_ff_l={86.0f,0.164f}, motion_ff_r={86.0f,0.164f};
 void Motion_SyncPD(float base, int32_t error, float rate, float heading_correction,
                    float *left, float *right)
 {
@@ -41,6 +41,21 @@ void Motion_SyncPD(float base, int32_t error, float rate, float heading_correcti
     u=ClampF(u,-cap,cap);
     *left=base-(u>0.0f?u:0.0f);
     *right=base+(u<0.0f?u:0.0f);
+}
+void Motion_SyncSymmetric(float base, float limit, int32_t error, float rate,
+                          float *left, float *right)
+{
+    /* Push-pull symmetric wheel synchronization for Pivot on high-headroom
+     * 1500 RPM motors: boost the lagging wheel while trimming the leading wheel
+     * equally so mean angular rate stays at base and neither wheel stalls/catches up late. */
+    float u = ((float)motion_config.sync_p_x100 / 100.0f) * (float)error + MOTION_SYNC_KD * rate;
+    float cap = (float)motion_config.sync_max;
+    if (cap > base * 0.70f) cap = base * 0.70f;
+    u = ClampF(u, -cap, cap);
+    float max_ref = limit + 0.5f * (float)motion_config.sync_max;
+    float min_ref = base * 0.35f;
+    *left  = ClampF(base - 0.5f * u, min_ref, max_ref);
+    *right = ClampF(base + 0.5f * u, min_ref, max_ref);
 }
 void Motion_Sync(float base, int32_t error, float *left, float *right)
 {
@@ -73,16 +88,21 @@ int16_t OneBoxSpeedPid_StepFFCap(OneBoxSpeedPid *s, const OneBoxGains *g,
     s->previous_speed = measured;
     s->initialized = 1U;
     s->last_dir = 1;
+    /* 4-quadrant active braking for low-friction 1500 RPM (9.6:1) gearboxes:
+     * TB6612 PWM=0 is Hi-Z freewheel coast, so when actual wheel speed exceeds
+     * the decelerating reference by >50 PPS (and wheel is still moving >90 PPS),
+     * allow reverse braking torque down to -75% max_pwm without reversing past stop. */
+    float min_out = (measured > reference + 50.0f && measured > 90.0f) ? (-0.75f * max_pwm) : 0.0f;
     /* Do not let leftover negative deceleration integral fight breakaway at rest. */
-    if (s->integral < 0.0f && measured <= 30.0f && error > 0.0f) s->integral = 0.0f;
+    if (s->integral < 0.0f && measured <= 40.0f && error >= -10.0f) s->integral = 0.0f;
     candidate = ki > 0.0f ? ClampF(s->integral + error * ONEBOX_PID_DT_S,
                                  -ONEBOX_INTEGRAL_LIMIT, ONEBOX_INTEGRAL_LIMIT) : 0.0f;
     output = ff + p + ki * candidate + d;
     /* Conditional integration against the FINAL actuator saturation. */
     if (!((output > max_pwm && error > 0.0f) ||
-          (output < 0.0f && error < 0.0f))) s->integral = candidate;
-    output = ff + p + ki * s->integral + d;
-    return (int16_t)(ClampF(output, 0.0f, max_pwm) + 0.5f);
+          (output < min_out && error < 0.0f))) s->integral = candidate;
+    output = ClampF(ff + p + ki * s->integral + d, min_out, max_pwm);
+    return (int16_t)(output >= 0.0f ? (output + 0.5f) : (output - 0.5f));
 }
 
 int16_t OneBoxSpeedPid_StepSignedFFCap(OneBoxSpeedPid *s, const OneBoxGains *g,
@@ -138,7 +158,7 @@ void OneBoxCore_Start(OneBoxCore *s, int32_t left, int32_t right)
 }
 uint8_t OneBoxCore_StartCells(OneBoxCore *s, int32_t left, int32_t right, uint8_t cells, uint32_t cruise)
 {
-    if (!s || cells<1U || cells>15U || cruise<350U || cruise>1100U) return 0U;
+    if (!s || cells<1U || cells>15U || cruise<350U || cruise>3500U) return 0U;
     OneBoxCore_Start(s,left,right);
     s->target_counts=ONEBOX_TARGET_L*(int32_t)cells;
     /* Conservative twice nominal travel plus startup/brake allowance. */

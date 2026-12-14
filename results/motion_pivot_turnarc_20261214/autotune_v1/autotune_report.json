@@ -1,0 +1,218 @@
+{
+  "wheel_pid": {
+    "kp_l": 4500,
+    "ki_l": 35000,
+    "kp_r": 4954,
+    "ki_r": 38532,
+    "early_l": 120,
+    "early_r": 109
+  },
+  "pivot_tuning": [
+    {
+      "iter": 1,
+      "ang_kp": 26.0,
+      "ang_kd": 1.55,
+      "mean_overshoot": 1.115,
+      "max_abs_overshoot": 1.47,
+      "avg_ms": 535.0,
+      "done": "1/2"
+    },
+    {
+      "iter": 2,
+      "ang_kp": 24.44,
+      "ang_kd": 1.8,
+      "mean_overshoot": 0.945,
+      "max_abs_overshoot": 1.21,
+      "avg_ms": 598.0,
+      "done": "1/2"
+    },
+    {
+      "iter": 3,
+      "ang_kp": 23.12,
+      "ang_kd": 2.0,
+      "mean_overshoot": 1.005,
+      "max_abs_overshoot": 1.06,
+      "avg_ms": 620.5,
+      "done": "1/2"
+    },
+    {
+      "iter": 4,
+      "ang_kp": 21.71,
+      "ang_kd": 2.0,
+      "mean_overshoot": 0.815,
+      "max_abs_overshoot": 0.95,
+      "avg_ms": 629.0,
+      "done": "2/2"
+    }
+  ],
+  "pivot_best_validation": [
+    {
+      "tag": "S2_VAL_L90_rep1",
+      "reason": "DONE",
+      "ms": 626,
+      "err_deg": -0.5,
+      "overshoot_deg": 0.5,
+      "peak_pps": 785,
+      "max_sync": 7,
+      "early_dl": 53,
+      "early_dr": 50
+    },
+    {
+      "tag": "S2_VAL_R90_rep1",
+      "reason": "TOLERANCE",
+      "ms": 650,
+      "err_deg": 1.18,
+      "overshoot_deg": 1.1800000000000068,
+      "peak_pps": 829,
+      "max_sync": 2,
+      "early_dl": 51,
+      "early_dr": 49
+    },
+    {
+      "tag": "S2_VAL_L90_rep2",
+      "reason": "DONE",
+      "ms": 615,
+      "err_deg": -0.61,
+      "overshoot_deg": 0.6099999999999994,
+      "peak_pps": 799,
+      "max_sync": 7,
+      "early_dl": 53,
+      "early_dr": 50
+    },
+    {
+      "tag": "S2_VAL_R90_rep2",
+      "reason": "TOLERANCE",
+      "ms": 659,
+      "err_deg": 1.17,
+      "overshoot_deg": 1.1700000000000017,
+      "peak_pps": 759,
+      "max_sync": 2,
+      "early_dl": 49,
+      "early_dr": 48
+    },
+    {
+      "tag": "S2_VAL_L90_rep3",
+      "reason": "DONE",
+      "ms": 619,
+      "err_deg": -0.41,
+      "overshoot_deg": 0.4099999999999966,
+      "peak_pps": 828,
+      "max_sync": 6,
+      "early_dl": 53,
+      "early_dr": 50
+    },
+    {
+      "tag": "S2_VAL_R90_rep3",
+      "reason": "TOLERANCE",
+      "ms": 663,
+      "err_deg": 1.08,
+      "overshoot_deg": 1.0799999999999983,
+      "peak_pps": 763,
+      "max_sync": 3,
+      "early_dl": 51,
+      "early_dr": 48
+    }
+  ],
+  "turnarc_tuning": [
+    {
+      "speed": 420,
+      "attempt": 1,
+      "cfg": {
+        "speed_mm_s": 420,
+        "max_w_dps": 420.0,
+        "alpha_dps2": 6500,
+        "entry_mm": 4.0,
+        "exit_mm": 6.0,
+        "angle_kp": 10.8,
+        "gyro_rate_kp": 0.8,
+        "heading_kp": 14.0,
+        "max_pwm": 950
+      },
+      "L": {
+        "tag": "S3_420_AT1_L",
+        "reason": "EXIT_YAW",
+        "ms": 462,
+        "err_deg": -11.689999999999998,
+        "overshoot_deg": 11.689999999999998,
+        "entry_yaw_deg": -1.47,
+        "dist_mm": 181.0
+      },
+      "R": {
+        "tag": "S3_420_AT1_R",
+        "reason": "ARC_YAW_LIMIT",
+        "ms": 435,
+        "err_deg": 17.930000000000007,
+        "overshoot_deg": 17.930000000000007,
+        "entry_yaw_deg": 1.44,
+        "dist_mm": 166.5
+      }
+    },
+    {
+      "speed": 420,
+      "attempt": 2,
+      "cfg": {
+        "speed_mm_s": 420,
+        "max_w_dps": 420.0,
+        "alpha_dps2": 7900,
+        "entry_mm": 4.0,
+        "exit_mm": 4.0,
+        "angle_kp": 10.8,
+        "gyro_rate_kp": 0.94,
+        "heading_kp": 14.0,
+        "max_pwm": 950
+      },
+      "L": {
+        "tag": "S3_420_AT2_L",
+        "reason": "EXIT_YAW",
+        "ms": 454,
+        "err_deg": -18.099999999999994,
+        "overshoot_deg": 18.099999999999994,
+        "entry_yaw_deg": -1.39,
+        "dist_mm": 177.4
+      },
+      "R": {
+        "tag": "S3_420_AT2_R",
+        "reason": "ARC_YAW_LIMIT",
+        "ms": 430,
+        "err_deg": 23.739999999999995,
+        "overshoot_deg": 23.739999999999995,
+        "entry_yaw_deg": 1.54,
+        "dist_mm": 165.3
+      }
+    },
+    {
+      "speed": 420,
+      "attempt": 3,
+      "cfg": {
+        "speed_mm_s": 420,
+        "max_w_dps": 420.0,
+        "alpha_dps2": 9300,
+        "entry_mm": 4.0,
+        "exit_mm": 3.0,
+        "angle_kp": 10.8,
+        "gyro_rate_kp": 1.08,
+        "heading_kp": 14.0,
+        "max_pwm": 950
+      },
+      "L": {
+        "tag": "S3_420_AT3_L",
+        "reason": "EXIT_YAW",
+        "ms": 454,
+        "err_deg": -23.64,
+        "overshoot_deg": 23.64,
+        "entry_yaw_deg": -1.38,
+        "dist_mm": 176.0
+      },
+      "R": {
+        "tag": "S3_420_AT3_R",
+        "reason": "ARC_YAW_LIMIT",
+        "ms": 434,
+        "err_deg": 26.409999999999997,
+        "overshoot_deg": 26.409999999999997,
+        "entry_yaw_deg": 1.48,
+        "dist_mm": 164.5
+      }
+    }
+  ],
+  "turnarc_validated": {}
+}

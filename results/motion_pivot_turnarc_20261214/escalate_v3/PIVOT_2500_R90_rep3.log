@@ -1,0 +1,16 @@
+TEST,MPU,READY,START_ON_PC,cal_ms=0,bias_mdps=-1535,prev_mdps=-1535,retries=0,blocks=0,max_std_mdps=0,span_mdps=0,mean_span_mdps=0
+PIVOT,START,target=-90,ref_pps=2500,pwm_max=950
+PIVOT_CSV,ms=89349,valid=1,age_us=707,yaw_cd=22586,angle_cd=0,gz_cd=0,target=-90,left=-144,right=187,pwm_l=0,pwm_r=0,ref_l=0,ref_r=0,speed_l=0,speed_r=0,dl=0,dr=0,sync=0,remain=-9000,phase=1,p=0,d=0,u=0
+PIVOT_CSV,ms=89389,valid=1,age_us=445,yaw_cd=22457,angle_cd=-129,gz_cd=-13505,target=-90,left=-137,right=182,pwm_l=480,pwm_r=-530,ref_l=943,ref_r=-976,speed_l=280,speed_r=-208,dl=7,dr=-5,sync=2,remain=-8870,phase=1,p=-2661,d=202,u=-2458
+PIVOT_CSV,ms=89429,valid=1,age_us=445,yaw_cd=21146,angle_cd=-1439,gz_cd=-52643,target=-90,left=-104,right=146,pwm_l=721,pwm_r=-704,ref_l=1505,ref_r=-1451,speed_l=1125,speed_r=-1272,dl=40,dr=-41,sync=-1,remain=-7560,phase=3,p=-2268,d=789,u=-1478
+PIVOT_CSV,ms=89469,valid=1,age_us=447,yaw_cd=18315,angle_cd=-4270,gz_cd=-76358,target=-90,left=-49,right=93,pwm_l=0,pwm_r=0,ref_l=242,ref_r=-304,speed_l=1272,speed_r=-1103,dl=95,dr=-94,sync=1,remain=-4729,phase=3,p=-1418,d=1145,u=-273
+PIVOT_CSV,ms=89509,valid=1,age_us=445,yaw_cd=15555,angle_cd=-7030,gz_cd=-58038,target=-90,left=-6,right=55,pwm_l=-230,pwm_r=270,ref_l=58,ref_r=-121,speed_l=914,speed_r=-724,dl=138,dr=-132,sync=6,remain=-1969,phase=3,p=-590,d=870,u=-90
+PIVOT_CSV,ms=89549,valid=1,age_us=413,yaw_cd=14188,angle_cd=-8397,gz_cd=-17547,target=-90,left=11,right=40,pwm_l=-46,pwm_r=0,ref_l=58,ref_r=-121,speed_l=321,speed_r=-371,dl=155,dr=-147,sync=8,remain=-602,phase=3,p=-180,d=263,u=-90
+PIVOT_CSV,ms=89589,valid=1,age_us=443,yaw_cd=13795,angle_cd=-8790,gz_cd=-523,target=-90,left=14,right=34,pwm_l=0,pwm_r=0,ref_l=46,ref_r=-63,speed_l=19,speed_r=-68,dl=158,dr=-153,sync=5,remain=-209,phase=3,p=-62,d=7,u=-54
+PIVOT_CSV,ms=89629,valid=1,age_us=444,yaw_cd=13832,angle_cd=-8753,gz_cd=731,target=-90,left=15,right=33,pwm_l=126,pwm_r=-163,ref_l=60,ref_r=-109,speed_l=53,speed_r=-73,dl=159,dr=-154,sync=5,remain=-246,phase=3,p=-73,d=-10,u=-84
+PIVOT_CSV,ms=89669,valid=1,age_us=441,yaw_cd=13721,angle_cd=-8864,gz_cd=-3827,target=-90,left=16,right=31,pwm_l=0,pwm_r=-61,ref_l=-33,ref_r=0,speed_l=12,speed_r=-21,dl=160,dr=-156,sync=4,remain=-135,phase=3,p=-40,d=57,u=16
+PIVOT_CSV,ms=89709,valid=1,age_us=761,yaw_cd=13651,angle_cd=-8935,gz_cd=692,target=-90,left=16,right=29,pwm_l=0,pwm_r=-96,ref_l=32,ref_r=-26,speed_l=0,speed_r=-67,dl=160,dr=-158,sync=2,remain=-64,phase=3,p=-19,d=-10,u=-29
+PIVOT_CSV,ms=89749,valid=1,age_us=730,yaw_cd=13612,angle_cd=-8973,gz_cd=-1059,target=-90,left=17,right=28,pwm_l=-40,pwm_r=0,ref_l=-8,ref_r=8,speed_l=67,speed_r=-19,dl=161,dr=-159,sync=2,remain=-26,phase=3,p=-7,d=15,u=8
+PIVOT_CSV,ms=89789,valid=1,age_us=773,yaw_cd=13603,angle_cd=-8982,gz_cd=215,target=-90,left=17,right=28,pwm_l=0,pwm_r=0,ref_l=0,ref_r=0,speed_l=35,speed_r=0,dl=161,dr=-159,sync=2,remain=-17,phase=4,p=0,d=0,u=0
+PIVOT_CSV,ms=89798,valid=1,age_us=717,yaw_cd=13605,angle_cd=-8981,gz_cd=114,target=-90,left=17,right=28,pwm_l=0,pwm_r=0,ref_l=0,ref_r=0,speed_l=12,speed_r=0,dl=161,dr=-159,sync=2,remain=-18,phase=5,p=0,d=0,u=0
+PIVOT,RESULT,reason=DONE,L=161,R=-159,ms=435,locked=1

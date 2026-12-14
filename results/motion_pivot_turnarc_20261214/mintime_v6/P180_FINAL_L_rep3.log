@@ -1,0 +1,2 @@
+TEST,MPU,READY,START_ON_PC,cal_ms=0,bias_mdps=-1535,prev_mdps=-1535,retries=0,blocks=0,max_std_mdps=0,span_mdps=0,mean_span_mdps=0
+PIVOT,REJECT,reason=MPU_NOT_STILL,mask=14,required=14,valid=1,age_us=613,gz_cd=-538

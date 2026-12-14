@@ -22,7 +22,7 @@
 
 enum { TA_IDLE, TA_APPROACH, TA_ARC, TA_BRAKE };
 #define TA_APPROACH_TIMEOUT_MS 6000U
-#define TA_SPEED_LIMIT_MM_S 250.0f
+#define TA_SPEED_LIMIT_MM_S 1000.0f
 #define TA_STALL_MS 150U
 #define TA_LOG_MS 50U
 #define TA_EXIT_TOLERANCE_DEG 5.0f
@@ -57,9 +57,9 @@ static volatile uint8_t key_latch, result_pending, edge_pending, trigger_pending
 static const char *reason;
 static uint32_t started, lease, ticks, last_log, edge_ms, trigger_ms;
 static int32_t start_l, start_r, last_l, last_r, dl, dr;
-static uint16_t stall_l, stall_r;
+static uint16_t stall_l, stall_r, brake_settle_ticks;
 static uint8_t front_near, arc_started;
-static float start_yaw, previous_yaw, arc_start_mm;
+static float start_yaw, previous_yaw, arc_start_mm, brake_target_counts;
 
 static uint32_t lock(void) { uint32_t x = __get_PRIMASK(); __disable_irq(); return x; }
 static void unlock(uint32_t x) { if (!x) __enable_irq(); }
@@ -145,12 +145,27 @@ static void stop(const char *why, uint8_t brake)
     arc.w_cmd_dps = 0.0f;
     arc.left_ref_pps = 0.0f;
     arc.right_ref_pps = 0.0f;
-    DriveBase_ResetWheels(&ta_wheels);
     if (brake) {
-        Motor_Brake();
-        phase = TA_BRAKE;
-        ticks = 0U;
+        if (strcmp(why, "DONE") == 0 && sample.imu) {
+            /* Closed-loop active stop: decelerate smoothly to a target stop position
+             * while locking exit heading at target_angle_deg (no freewheel coast!). */
+            float v_mm_s = 0.5f * (sample.sp_l + sample.sp_r) / TURN_ARC_COUNTS_PER_MM;
+            if (v_mm_s < 0.0f) v_mm_s = 0.0f;
+            float stop_mm = (v_mm_s * v_mm_s) / (2.0f * 5200.0f);
+            if (stop_mm < 8.0f) stop_mm = 8.0f;
+            if (stop_mm > 70.0f) stop_mm = 70.0f;
+            brake_target_counts = 0.5f * (float)(dl + dr) + stop_mm * TURN_ARC_COUNTS_PER_MM;
+            brake_settle_ticks = 0U;
+            phase = TA_BRAKE;
+            ticks = 0U;
+        } else {
+            DriveBase_ResetWheels(&ta_wheels);
+            Motor_Brake();
+            phase = TA_BRAKE;
+            ticks = 0U;
+        }
     } else {
+        DriveBase_ResetWheels(&ta_wheels);
         Motor_LockOutputs();
         phase = TA_IDLE;
         result_pending = 1U;
@@ -390,15 +405,60 @@ void TA_Tick(void)
     dl = l - start_l;
     dr = r - start_r;
     if (phase == TA_BRAKE) {
-        if (++ticks >= 100U) {
-            if (strcmp(reason, "DONE") == 0 && (!sample.imu ||
-                fabsf(arc.target_angle_deg - sample.yaw) > TA_EXIT_TOLERANCE_DEG)) {
-                reason = sample.imu ? "EXIT_YAW" : "MPU_STALE";
+        if (strcmp(reason, "DONE") != 0 || !sample.imu) {
+            if (++ticks >= 100U) {
+                if (strcmp(reason, "DONE") == 0 && !sample.imu) reason = "MPU_STALE";
+                Motor_LockOutputs();
+                phase = TA_IDLE;
+                result_pending = 1U;
             }
+            return;
+        }
+        /* Active closed-loop position + heading hold until robot comes to rest on target! */
+        float pos_counts = 0.5f * (float)(dl + dr);
+        float pos_err = brake_target_counts - pos_counts;
+        float v_meas = 0.5f * (sample.sp_l + sample.sp_r);
+        float yaw_err = arc.target_angle_deg - sample.yaw;
+        if (fabsf(pos_err) <= 8.0f && fabsf(v_meas) <= 50.0f &&
+            fabsf(yaw_err) <= 1.2f && fabsf(sample.gz) <= 10.0f) {
+            Motor_Brake();
+            arc.left_ref_pps = arc.right_ref_pps = 0.0f;
+            if (++brake_settle_ticks >= 15U) {
+                Motor_LockOutputs();
+                phase = TA_IDLE;
+                result_pending = 1U;
+            }
+            return;
+        }
+        brake_settle_ticks = 0U;
+        if (++ticks >= 480U) {
+            if (fabsf(yaw_err) > TA_EXIT_TOLERANCE_DEG) reason = "EXIT_YAW";
             Motor_LockOutputs();
             phase = TA_IDLE;
             result_pending = 1U;
+            return;
         }
+        float max_v_pps = cfg.speed_mm_s * TURN_ARC_COUNTS_PER_MM;
+        float v_cmd_pps = 7.5f * pos_err - 0.30f * v_meas;
+        if (v_cmd_pps > max_v_pps) v_cmd_pps = max_v_pps;
+        if (v_cmd_pps < -380.0f) v_cmd_pps = -380.0f;
+        if (fabsf(pos_err) <= 4.0f && fabsf(v_meas) <= 35.0f) v_cmd_pps = 0.0f;
+
+        float w_cmd_dps = 10.0f * yaw_err - 0.90f * sample.gz;
+        if (w_cmd_dps > 360.0f) w_cmd_dps = 360.0f;
+        if (w_cmd_dps < -360.0f) w_cmd_dps = -360.0f;
+        if (fabsf(yaw_err) <= 0.65f && fabsf(sample.gz) <= 7.0f) w_cmd_dps = 0.0f;
+
+        float diff_pps = (w_cmd_dps / TA_PPS_TO_DPS) * 0.5f;
+        arc.left_ref_pps = v_cmd_pps - diff_pps;
+        arc.right_ref_pps = v_cmd_pps + diff_pps;
+        OneBoxGains gl, gr;
+        EncoderOneBox_GetGains(&gl, &gr);
+        int16_t b_pwm_l = OneBoxSpeedPid_StepSignedFFCap(&ta_wheels.left, &gl, &motion_ff_l,
+                                                         arc.left_ref_pps, sample.sp_l, (float)cfg.max_pwm);
+        int16_t b_pwm_r = OneBoxSpeedPid_StepSignedFFCap(&ta_wheels.right, &gr, &motion_ff_r,
+                                                         arc.right_ref_pps, sample.sp_r, (float)cfg.max_pwm);
+        Motor_SetPairPermille(b_pwm_l, b_pwm_r);
         return;
     }
     if (!sample.imu) { stop("MPU_STALE", 1U); return; }
@@ -419,20 +479,19 @@ void TA_Tick(void)
             return;
         }
         if (arc.timed_out) { stop("TIMEOUT", 1U); return; }
-        if (cfg.dir * arc.rel_yaw_deg < -8.0f || cfg.dir * arc.angle_error_deg < -8.0f) {
+        if (cfg.dir * arc.rel_yaw_deg < -12.0f || cfg.dir * arc.angle_error_deg < -24.0f) {
             stop("ARC_YAW_LIMIT", 1U);
             return;
         }
         if (arc.done) { stop("DONE", 1U); return; }
     }
 
-    DriveWheel_Config wcfg = DriveWheel_CorridorDefault;
-    wcfg.max_pwm = (float)cfg.max_pwm;
-    int16_t pwm_l = 0, pwm_r = 0;
-    DriveWheel_StepSigned(&ta_wheels, &wcfg,
-                          arc.left_ref_pps, arc.right_ref_pps,
-                          sample.sp_l, sample.sp_r,
-                          &pwm_l, &pwm_r);
+    OneBoxGains gl, gr;
+    EncoderOneBox_GetGains(&gl, &gr);
+    int16_t pwm_l = OneBoxSpeedPid_StepSignedFFCap(&ta_wheels.left, &gl, &motion_ff_l,
+                                                   arc.left_ref_pps, sample.sp_l, (float)cfg.max_pwm);
+    int16_t pwm_r = OneBoxSpeedPid_StepSignedFFCap(&ta_wheels.right, &gr, &motion_ff_r,
+                                                   arc.right_ref_pps, sample.sp_r, (float)cfg.max_pwm);
     Motor_SetPairPermille(pwm_l, pwm_r);
 }
 

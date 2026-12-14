@@ -1,0 +1,17 @@
+ENC_LIVE,left=12249,right=9750,speed_l=0,speed_r=0,pwm_l=0,pwm_r=0
+TURN,START,kind=1,name=SS90F,dir=1,speed_mm_s=400,max_w_dps=500,alpha_dps2=5600,entry_mm=34,exit_mm=8,target_deg=90,max_pwm=850,feature=0,side=0,landmark10=0,lead10=0,fl_ref=767,fr_ref=713
+TURN_CSV,ms=50,kind=1,dir=1,phase=1,target_cd=9000,yaw_cd=-139,err_cd=9139,gz_cd=-9327,dist10=32,v10=4000,w10=692,ref_l=878,ref_r=1134,sp_l=506,sp_r=0,pwm_l=439,pwm_r=400,dl=16,dr=0,imu=1
+TURN_OBS,ms=50,stage=2,run_dist10=32,l0=266,r0=10,l45=0,r45=4,l90=1,r90=0,scan=50913,ir=1,gyro_enc_cd=-13720,peak_resid_cd=7816,peak_dgz_cd=414,front_pk_l=1,front_pk_r=0,event=0,side=0,mark10=0,trig10=0
+ENC_LIVE,left=12278,right=9762,speed_l=615,speed_r=681,pwm_l=423,pwm_r=637
+TURN_CSV,ms=100,kind=1,dir=1,phase=1,target_cd=9000,yaw_cd=-674,err_cd=9674,gz_cd=-8133,dist10=193,v10=4000,w10=686,ref_l=879,ref_r=1133,sp_l=837,sp_r=1086,pwm_l=356,pwm_r=480,dl=52,dr=45,imu=1
+TURN_OBS,ms=100,stage=2,run_dist10=193,l0=267,r0=16,l45=0,r45=2,l90=1,r90=0,scan=50963,ir=1,gyro_enc_cd=6733,peak_resid_cd=23883,peak_dgz_cd=338,front_pk_l=2,front_pk_r=7,event=0,side=0,mark10=0,trig10=0
+TURN_CSV,ms=150,kind=1,dir=1,phase=0,target_cd=9000,yaw_cd=-953,err_cd=9953,gz_cd=-3082,dist10=344,v10=0,w10=0,ref_l=0,ref_r=0,sp_l=644,sp_r=632,pwm_l=0,pwm_r=0,dl=89,dr=84,imu=1
+TURN_OBS,ms=150,stage=3,run_dist10=344,l0=268,r0=12,l45=1,r45=9,l90=2,r90=0,scan=51013,ir=1,gyro_enc_cd=-318,peak_resid_cd=16873,peak_dgz_cd=361,front_pk_l=2,front_pk_r=4,event=0,side=0,mark10=0,trig10=0
+ENC_LIVE,left=12351,right=9844,speed_l=598,speed_r=485,pwm_l=0,pwm_r=0
+TURN_CSV,ms=200,kind=1,dir=1,phase=0,target_cd=9000,yaw_cd=-1084,err_cd=10084,gz_cd=-1752,dist10=443,v10=0,w10=0,ref_l=0,ref_r=0,sp_l=459,sp_r=454,pwm_l=0,pwm_r=0,dl=116,dr=107,imu=1
+TURN_OBS,ms=200,stage=3,run_dist10=443,l0=265,r0=11,l45=1,r45=8,l90=2,r90=0,scan=51063,ir=1,gyro_enc_cd=-136,peak_resid_cd=2502,peak_dgz_cd=223,front_pk_l=2,front_pk_r=7,event=0,side=0,mark10=0,trig10=0
+TURN_CSV,ms=216,kind=1,dir=1,phase=0,target_cd=9000,yaw_cd=-1114,err_cd=10114,gz_cd=-2346,dist10=463,v10=0,w10=0,ref_l=0,ref_r=0,sp_l=376,sp_r=277,pwm_l=0,pwm_r=0,dl=122,dr=111,imu=1
+TURN_OBS,ms=216,stage=3,run_dist10=463,l0=261,r0=10,l45=0,r45=8,l90=1,r90=0,scan=51079,ir=1,gyro_enc_cd=-2697,peak_resid_cd=2253,peak_dgz_cd=151,front_pk_l=1,front_pk_r=1,event=0,side=0,mark10=0,trig10=0
+TURN,RESULT,reason=ARC_YAW_LIMIT,kind=1,name=SS90F,dir=1,ms=216,yaw_cd=-1114,target_cd=9000,err_cd=10114,dist10=463,dl=122,dr=111,locked=1,run_dist10=463,triggered=1
+ENC_LIVE,left=12386,right=9876,speed_l=195,speed_r=217,pwm_l=0,pwm_r=0
+ENC_LIVE,left=12394,right=9884,speed_l=4,speed_r=1,pwm_l=0,pwm_r=0

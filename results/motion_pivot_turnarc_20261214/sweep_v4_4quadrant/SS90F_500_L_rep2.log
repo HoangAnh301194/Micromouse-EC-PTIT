@@ -1,0 +1,13 @@
+TURN,START,kind=1,name=SS90F,dir=1,speed_mm_s=500,max_w_dps=680,alpha_dps2=8500,entry_mm=16,exit_mm=8,target_deg=90,max_pwm=850,feature=0,side=0,landmark10=0,lead10=0,fl_ref=767,fr_ref=713
+ENC_LIVE,left=3644,right=2695,speed_l=257,speed_r=-43,pwm_l=600,pwm_r=40
+TURN_CSV,ms=50,kind=1,dir=1,phase=1,target_cd=9000,yaw_cd=-141,err_cd=9141,gz_cd=-10013,dist10=38,v10=5000,w10=722,ref_l=1125,ref_r=1391,sp_l=751,sp_r=66,pwm_l=544,pwm_r=400,dl=19,dr=0,imu=1
+TURN_OBS,ms=50,stage=2,run_dist10=38,l0=268,r0=10,l45=0,r45=4,l90=2,r90=0,scan=15096,ir=1,gyro_enc_cd=-18565,peak_resid_cd=9441,peak_dgz_cd=523,front_pk_l=2,front_pk_r=0,event=0,side=0,mark10=0,trig10=0
+TURN_CSV,ms=100,kind=1,dir=1,phase=0,target_cd=9000,yaw_cd=-894,err_cd=9894,gz_cd=-14736,dist10=221,v10=0,w10=0,ref_l=0,ref_r=0,sp_l=911,sp_r=1036,pwm_l=0,pwm_r=0,dl=63,dr=48,imu=1
+TURN_OBS,ms=100,stage=3,run_dist10=221,l0=268,r0=8,l45=0,r45=5,l90=0,r90=0,scan=15146,ir=1,gyro_enc_cd=3381,peak_resid_cd=29531,peak_dgz_cd=554,front_pk_l=2,front_pk_r=1,event=0,side=0,mark10=0,trig10=0
+ENC_LIVE,left=3724,right=2758,speed_l=731,speed_r=455,pwm_l=0,pwm_r=0
+TURN_CSV,ms=150,kind=1,dir=1,phase=0,target_cd=9000,yaw_cd=-1385,err_cd=10385,gz_cd=-7333,dist10=330,v10=0,w10=0,ref_l=0,ref_r=0,sp_l=586,sp_r=418,pwm_l=0,pwm_r=0,dl=97,dr=69,imu=1
+TURN_OBS,ms=150,stage=3,run_dist10=330,l0=266,r0=6,l45=2,r45=7,l90=2,r90=6,scan=15196,ir=1,gyro_enc_cd=-4546,peak_resid_cd=19977,peak_dgz_cd=512,front_pk_l=3,front_pk_r=5,event=0,side=0,mark10=0,trig10=0
+TURN_CSV,ms=195,kind=1,dir=1,phase=0,target_cd=9000,yaw_cd=-1647,err_cd=10647,gz_cd=-4757,dist10=399,v10=0,w10=0,ref_l=0,ref_r=0,sp_l=380,sp_r=224,pwm_l=0,pwm_r=0,dl=119,dr=82,imu=1
+TURN_OBS,ms=195,stage=3,run_dist10=399,l0=268,r0=8,l45=3,r45=9,l90=3,r90=7,scan=15241,ir=1,gyro_enc_cd=-4211,peak_resid_cd=2576,peak_dgz_cd=248,front_pk_l=4,front_pk_r=7,event=0,side=0,mark10=0,trig10=0
+TURN,RESULT,reason=ARC_YAW_LIMIT,kind=1,name=SS90F,dir=1,ms=195,yaw_cd=-1647,target_cd=9000,err_cd=10647,dist10=399,dl=119,dr=82,locked=1,run_dist10=399,triggered=1
+ENC_LIVE,left=3770,right=2785,speed_l=326,speed_r=149,pwm_l=0,pwm_r=0

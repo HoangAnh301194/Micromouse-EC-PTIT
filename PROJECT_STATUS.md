@@ -1,8 +1,26 @@
 # PROJECT_STATUS — Micromouse STM32F411CEU6
 
-**Ngày cập nhật:** 09/12/2026 (UTC+7). **Nhánh làm việc:** `giomuadongbac` (nền log gốc `5241d3a` / firmware `c552fcb`). Đây là hồ sơ ngữ cảnh dự án để agent/chat mới tiếp tục mà không cần đọc toàn bộ lịch sử.
+**Ngày cập nhật:** 14/12/2026 (UTC+7). **Nhánh làm việc:** `enc-269` (nâng cấp motor GA12-N20 1500 RPM, encoder `269 PPR`). Đây là hồ sơ ngữ cảnh dự án để agent/chat mới tiếp tục mà không cần đọc toàn bộ lịch sử.
 
 **Nguyên tắc:** trạng thái *đã bàn giao* chỉ áp dụng trong phạm vi đã kiểm tra; CI PASS không thay thế phép đo trên MCU và encoder có xung không chứng minh đã đo được điện áp/dòng điện. Khi có kết quả mới, cập nhật hồ sơ này và giữ nguyên các log gốc.
+
+## Đồng bộ 269 PPR & Tune Pivot / TurnArc trên 1500 RPM (14/12/2026 — `enc-269`)
+
+- **Đồng bộ encoder & động cơ (`include/pinout.h`, `include/encoder_onebox_core.h`, `tools/spp_dual_log.py`):**
+  - Cập nhật `ENCODER_PPR = 269` (`ONEBOX_TARGET_L = 453` xung/180 mm, `0.397079 mm/xung`).
+  - Nhận dạng thực tế có tải trên sàn: `ks = 86.0‰`, `kv = 0.1640 ‰/PPS`, `Kp = 4600`, `Ki = 35000`, `Kd = 35`.
+- **Điều khiển 2 tầng & Chống trôi cuối motion (`src/encoder_onebox.c`, `src/encoder_onebox_core.c`, `src/turn_arc.c`, `src/turn_arc_core.c`):**
+  - Bật **phanh chủ động 4 góc phần tư** trong `OneBoxSpeedPid_StepFFCap` (cho phép mô-men phanh ngược tới `-75% max_pwm` khi vượt `reference + 50 PPS`).
+  - Thêm **`Motion_SyncSymmetric`** (đẩy–kéo đối xứng 2 bánh khi Pivot), đường bao phanh `145 * sqrt(remaining) - 0.65 * Kd * gz`, và **giữ Position + Heading đóng vòng** ở cuối cả Pivot (`pivot_settling`) và TurnArc (`TA_BRAKE`) thay vì thả trôi Hi-Z.
+  - Mở rộng frame `p...;` (40 chữ số) trong `src/main_runtime.c` để RAM-tune được `ks, kv` qua SPP.
+  - Mặc định chốt trên nhánh: **Pivot `5500 PPS`** (`accel = 48000`, `angle_kp = 28.0`, `angle_kd = 2.45`, `sync_kp = 9.5`), **TurnArc `SS90F = 550 mm/s`** (`max_w = 476.7`, `alpha = 6200`, `entry = 8`, `exit = 8`, `akp = 10.5`, `gkp = 0.95`, `hkp = 14.0`).
+- **Trạng thái xác minh tách bạch (14/12/2026):**
+  - *Biên dịch PlatformIO (`PASS`):* `mode_menu_96m` (`47.9%` RAM `62,720 B` / `67.5%` Flash `176,872 B`) **SUCCESS**.
+  - *Regression Native C (`PASS`):* `encoder_onebox_native_test.py`, `drive_base_native_test.py`, `turn_arc_native_test.py`, `mode_menu_native_test.py` đều **PASS**.
+  - *Nghiệm thu trên STM32 + sàn thật (`results/motion_pivot_turnarc_20261214/`):*
+    - Leo thang đạt trần ổn định **TurnArc `SS90F` tới `650 mm/s`** (`6/6 DONE`, `723 ms`, `dist <= 221.5 mm`; `750 mm/s` chạm ngưỡng trượt lốp); chọn **`550 mm/s`** làm mặc định.
+    - Tối ưu thời gian/sai số xác lập ([mintime_report.json](results/motion_pivot_turnarc_20261214/mintime_v6/mintime_report.json), [tuned_speed_profiles.md](results/motion_pivot_turnarc_20261214/tuned_speed_profiles.md)): **Pivot 90° (`5500 PPS`)** `5/6 DONE` (`611–658 ms`, `|err| <= 0.43°`); **Pivot 180° (`5500 PPS`)** `4/6 DONE` (`795–838 ms`, `+0.06°..+0.27°`, 1 `TOLERANCE`, 1 `ENCODER`); **TurnArc `SS90F @ 550 mm/s`** `5/5` lượt nhận được đều `DONE` (`610–809 ms`, `-0.03°..+1.14°`, `194–225 mm`).
+    - *Chưa test:* chạy mê cung khép kín với tường thật (`Mode 2..5` + IR).
 
 ## Tối giản Export/Import ASCII Map — Phương án C (`MAP1` + `w...;`, 10/12/2026 — `giomuadongbac`)
 

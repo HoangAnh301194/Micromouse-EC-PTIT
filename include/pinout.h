@@ -211,6 +211,6 @@ typedef enum {
 
 #define WHEEL_DIAMETER_MM       34.0f
 #define WHEEL_BASE_MM           84.0f
-#define ENCODER_PPR             1430
+#define ENCODER_PPR             269
 
 #endif /* PINOUT_H */

@@ -1,0 +1,11 @@
+PIVOT,START,target=-180,ref_pps=3500,pwm_max=950
+PIVOT_CSV,ms=118329,valid=1,age_us=323,yaw_cd=-5009,angle_cd=0,gz_cd=0,target=-180,left=911,right=1057,pwm_l=0,pwm_r=0,ref_l=0,ref_r=0,speed_l=0,speed_r=0,dl=0,dr=0,sync=0,remain=-18000,phase=1,p=0,d=0,u=0
+PIVOT_CSV,ms=118369,valid=1,age_us=762,yaw_cd=-5076,angle_cd=-66,gz_cd=-6244,target=-180,left=917,right=1056,pwm_l=550,pwm_r=-220,ref_l=1306,ref_r=-1413,speed_l=261,speed_r=-53,dl=6,dr=-1,sync=5,remain=-17933,phase=1,p=-7532,d=106,u=-3500
+PIVOT_CSV,ms=118409,valid=1,age_us=761,yaw_cd=-5950,angle_cd=-940,gz_cd=-41866,target=-180,left=961,right=1034,pwm_l=950,pwm_r=-950,ref_l=2590,ref_r=-2850,speed_l=1553,speed_r=-971,dl=50,dr=-23,sync=27,remain=-17059,phase=1,p=-7164,d=711,u=-3500
+PIVOT_CSV,ms=118449,valid=1,age_us=758,yaw_cd=-8821,angle_cd=-3811,gz_cd=-97580,target=-180,left=1054,right=956,pwm_l=950,pwm_r=-950,ref_l=3370,ref_r=-3630,speed_l=2539,speed_r=-2398,dl=143,dr=-101,sync=42,remain=-14188,phase=2,p=-5959,d=1658,u=-3500
+PIVOT_CSV,ms=118489,valid=1,age_us=762,yaw_cd=-13831,angle_cd=-8821,gz_cd=-148031,target=-180,left=1168,right=846,pwm_l=262,pwm_r=-330,ref_l=1208,ref_r=-1468,speed_l=2823,speed_r=-2641,dl=257,dr=-211,sync=46,remain=-9178,phase=3,p=-3854,d=2516,u=-1338
+PIVOT_CSV,ms=118529,valid=1,age_us=762,yaw_cd=-19694,angle_cd=-14684,gz_cd=-140730,target=-180,left=1271,right=751,pwm_l=-40,pwm_r=0,ref_l=58,ref_r=-121,speed_l=2610,speed_r=-2333,dl=360,dr=-306,sync=54,remain=-3315,phase=3,p=-1392,d=2392,u=-90
+PIVOT_CSV,ms=118569,valid=1,age_us=761,yaw_cd=-24653,angle_cd=-19643,gz_cd=-96571,target=-180,left=1328,right=698,pwm_l=-746,pwm_r=800,ref_l=-2365,ref_r=2185,speed_l=877,speed_r=-635,dl=417,dr=-359,sync=58,remain=1643,phase=3,p=690,d=1641,u=2275
+PIVOT_CSV,ms=118609,valid=1,age_us=760,yaw_cd=-26936,angle_cd=-21927,gz_cd=-19184,target=-180,left=1326,right=722,pwm_l=-950,pwm_r=875,ref_l=-2065,ref_r=1885,speed_l=-106,speed_r=948,dl=415,dr=-335,sync=80,remain=3927,phase=3,p=1649,d=326,u=1975
+PIVOT_CSV,ms=118610,valid=1,age_us=722,yaw_cd=-26970,angle_cd=-21960,gz_cd=-16391,target=-180,left=1324,right=725,pwm_l=0,pwm_r=0,ref_l=0,ref_r=0,speed_l=-276,speed_r=1058,dl=413,dr=-332,sync=81,remain=3960,phase=5,p=0,d=0,u=0
+PIVOT,RESULT,reason=ENCODER,L=413,R=-332,ms=282,locked=1

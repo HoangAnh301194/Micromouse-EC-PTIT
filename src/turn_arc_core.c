@@ -46,17 +46,20 @@ void TurnArc_GetPreset(uint8_t kind, int8_t dir, TurnArc_Config *out)
     out->kind = kind;
     out->dir = (dir < 0) ? -1 : 1;
     out->angle_kp = 6.5f;
-    out->gyro_rate_kp = 0.35f;
+    out->gyro_rate_kp = 0.58f;
     out->heading_kp = 6.0f;
     out->max_pwm = 1000U;
 
     switch (kind) {
     case TURN_ARC_SS90F:
-        out->speed_mm_s = 230.0f;
-        out->max_w_dps = 380.0f;
-        out->alpha_dps2 = 2400.0f;
-        out->entry_mm = 22.0f;
-        out->exit_mm = 4.0f;
+        out->angle_kp = 10.5f;
+        out->speed_mm_s = 550.0f;
+        out->max_w_dps = 476.7f;
+        out->alpha_dps2 = 6200.0f;
+        out->entry_mm = 8.0f;
+        out->exit_mm = 8.0f;
+        out->gyro_rate_kp = 0.95f;
+        out->heading_kp = 14.0f;
         break;
     case TURN_ARC_SS180:
         out->speed_mm_s = 215.0f;
@@ -107,9 +110,9 @@ uint8_t TurnArc_ConfigValid(const TurnArc_Config *c)
     return c &&
            c->kind < TURN_ARC_KIND_COUNT &&
            (c->dir == 1 || c->dir == -1) &&
-           isfinite(c->speed_mm_s) && c->speed_mm_s >= 80.0f && c->speed_mm_s <= 650.0f &&
-           isfinite(c->max_w_dps) && c->max_w_dps >= 60.0f && c->max_w_dps <= 720.0f &&
-           isfinite(c->alpha_dps2) && c->alpha_dps2 >= 200.0f && c->alpha_dps2 <= 6000.0f &&
+           isfinite(c->speed_mm_s) && c->speed_mm_s >= 80.0f && c->speed_mm_s <= 1000.0f &&
+           isfinite(c->max_w_dps) && c->max_w_dps >= 60.0f && c->max_w_dps <= 1200.0f &&
+           isfinite(c->alpha_dps2) && c->alpha_dps2 >= 200.0f && c->alpha_dps2 <= 15000.0f &&
            isfinite(c->entry_mm) && c->entry_mm >= 0.0f && c->entry_mm <= 120.0f &&
            isfinite(c->exit_mm) && c->exit_mm >= 0.0f && c->exit_mm <= 120.0f &&
            isfinite(c->angle_kp) && c->angle_kp >= 1.0f && c->angle_kp <= 20.0f &&

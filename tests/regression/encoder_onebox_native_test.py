@@ -20,7 +20,7 @@ static void CheckTargets(void) {
     assert(s.running && !s.ticks);
     for (i=0; i<100; ++i) {
         if (i%40==0) OneBoxCore_HostPing(&s);
-        o=OneBoxCore_Step(&s,123 + i*24,456+i*24);
+        o=OneBoxCore_Step(&s,123 + i*4,456+i*4);
         assert(o.reason == ONEBOX_REASON_NONE);
         assert(o.pwm_l>=0 && o.pwm_l<=ONEBOX_MAX_PWM);
         assert(o.pwm_r>=0 && o.pwm_r<=ONEBOX_MAX_PWM);
@@ -36,7 +36,7 @@ static void CheckHostLoss(void) {
     OneBoxCore s; OneBoxOutput o={0,0,0}; uint32_t i;
     OneBoxCore_Start(&s,0,0);
     for (i=0;i<ONEBOX_LEASE_TICKS;i++) {
-        o=OneBoxCore_Step(&s,i/2,i/2);
+        o=OneBoxCore_Step(&s,i/4,i/4);
     }
     assert(o.reason==ONEBOX_REASON_HOST_LOST);
     assert(!s.running);
@@ -68,8 +68,8 @@ static void CheckTimeout(void) {
     OneBoxCore_Start(&s,0,0);
     for (i=0;i<ONEBOX_MAX_TICKS;i++) {
         if (i%80U==0U) OneBoxCore_HostPing(&s);
-        /* Move slowly enough to remain below target, but no stall. */
-        o=OneBoxCore_Step(&s,(int32_t)(i/4U),(int32_t)(i/4U));
+        /* Move slowly enough to remain below 453 target, but no stall (<900 ticks). */
+        o=OneBoxCore_Step(&s,(int32_t)(i/20U),(int32_t)(i/20U));
     }
     assert(o.reason==ONEBOX_REASON_TIMEOUT);
     assert(!s.running);
@@ -86,33 +86,35 @@ static void CheckSpeedPid(void) {
     OneBoxSpeedPid_Reset(&a);OneBoxSpeedPid_Reset(&b);
     assert(OneBoxGains_Valid(&l) && !OneBoxGains_Valid(&bad));
     assert(OneBoxSpeedPid_Step(&a,&l,1100,1000)>OneBoxSpeedPid_Step(&b,&r,1100,1000));
-    assert(OneBoxSpeedPid_Step(&a,&l,1100,0)==ONEBOX_MAX_PWM);
+    assert(OneBoxSpeedPid_Step(&a,&l,5000,0)==ONEBOX_MAX_PWM);
     OneBoxSpeedPid_Reset(&a);
-    assert(OneBoxSpeedPid_Step(&a,&l,1100,1100)==188);
-    assert(ONEBOX_DEFAULT_P==900U && ONEBOX_DEFAULT_I==2500U);
+    assert(OneBoxSpeedPid_Step(&a,&l,1100,1100)==266);
+    assert(ONEBOX_DEFAULT_P==4600U && ONEBOX_DEFAULT_I==35000U);
     assert(ONEBOX_PID_DT_S==0.001f);
     assert(OneBoxSpeedPid_Step(&a,&l,0,1000)==0 && !a.initialized);
 }
 static void CheckSharedArrival(void) {
     OneBoxCore s; OneBoxOutput o; float l,r;
     OneBoxCore_Start(&s,0,0);
-    o=OneBoxCore_Step(&s,ONEBOX_TARGET_L,ONEBOX_TARGET_R-50);
+    o=OneBoxCore_Step(&s,ONEBOX_TARGET_L,ONEBOX_TARGET_R-20);
     assert(o.reason==ONEBOX_REASON_NONE && o.pwm_l>0 && o.pwm_r>0);
-    o=OneBoxCore_Step(&s,ONEBOX_TARGET_L+25,ONEBOX_TARGET_R-25);
+    o=OneBoxCore_Step(&s,ONEBOX_TARGET_L+10,ONEBOX_TARGET_R-10);
     assert(o.reason==ONEBOX_REASON_DONE && o.pwm_l==0 && o.pwm_r==0);
-    MotionConfig good={850,220,2200,450,300,220,4000,200};
+    MotionConfig good={900,90,8000,130,800,180,1800,115};
     assert(MotionConfig_Valid(&good));
-    good.cruise=1200; assert(!MotionConfig_Valid(&good));
+    good.cruise=6001; assert(!MotionConfig_Valid(&good));
     Motion_Sync(600,100,&l,&r); assert(l<r && r==600 && l>0);
     Motion_Sync(600,-100,&l,&r); assert(r<l && l==600 && r>0);
     Motion_SyncPD(600,0,100,0,&l,&r); assert(l<r && r==600);
     Motion_SyncPD(600,0,0,-100,&l,&r); assert(r<l && l==600);
+    Motion_SyncSymmetric(600,900,20,0,&l,&r); assert(l<600 && r>600 && (int)(l+r+0.5f)==1200);
+    Motion_SyncSymmetric(600,900,-20,0,&l,&r); assert(l>600 && r<600 && (int)(l+r+0.5f)==1200);
     OneBoxSpeedPid a,b; OneBoxGains g={0,0,0};
     OneBoxSpeedPid_Reset(&a); OneBoxSpeedPid_Reset(&b);
-    assert(OneBoxSpeedPid_StepFF(&a,&g,&motion_ff_l,850,850)>
+    assert(OneBoxSpeedPid_StepFF(&a,&g,&motion_ff_l,850,850)==
            OneBoxSpeedPid_StepFF(&b,&g,&motion_ff_r,850,850));
-    assert(Motion_Base(0,850,850)>0 && Motion_Base(0,850,850)<10);
-    assert(Motion_DistanceDesired(10)<Motion_DistanceDesired(450));
+    assert(Motion_Base(0,850,850)>0 && Motion_Base(0,850,850)<=50);
+    assert(Motion_DistanceDesired(10)<Motion_DistanceDesired(130));
     assert(Motion_AngleDesired(5,80)<Motion_AngleDesired(40,0));
 }
 static void CheckMulti(void) {
@@ -120,17 +122,17 @@ static void CheckMulti(void) {
     assert(!OneBoxCore_StartCells(&s,0,0,0,850));
     assert(!OneBoxCore_StartCells(&s,0,0,16,850));
     assert(OneBoxCore_StartCells(&s,0,0,5,850));
-    assert(s.target_counts==12050 && s.timeout_ticks>6500);
-    o=OneBoxCore_Step(&s,2410,2410);assert(!o.reason);
-    o=OneBoxCore_Step(&s,12050,12050);assert(o.reason==ONEBOX_REASON_DONE);
+    assert(s.target_counts==5*ONEBOX_TARGET_L && s.timeout_ticks>6500);
+    o=OneBoxCore_Step(&s,ONEBOX_TARGET_L,ONEBOX_TARGET_L);assert(!o.reason);
+    o=OneBoxCore_Step(&s,5*ONEBOX_TARGET_L,5*ONEBOX_TARGET_L);assert(o.reason==ONEBOX_REASON_DONE);
     assert(OneBoxCore_StartCells(&s,0,0,15,350));
-    assert(s.target_counts==36150 && s.timeout_ticks>100000);
+    assert(s.target_counts==15*ONEBOX_TARGET_L && s.timeout_ticks>20000);
 }
 int main(void) {
     CheckMulti();
     CheckSharedArrival();
     CheckSpeedPid();
-    assert(ONEBOX_CELL_MM==180.0f && ONEBOX_TARGET_L==2410L && ONEBOX_TARGET_R==2410L);
+    assert(ONEBOX_CELL_MM==180.0f && ONEBOX_TARGET_L==453L && ONEBOX_TARGET_R==453L);
     CheckTargets();CheckHostLoss();CheckReverse();
     CheckDivergence();CheckStall();CheckTimeout();CheckExternalStop();
     puts("encoder_onebox_native_test: PASS");

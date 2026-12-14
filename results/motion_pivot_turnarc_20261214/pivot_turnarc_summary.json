@@ -1,0 +1,396 @@
+{
+  "pivot": {
+    "PIVOT_300PPS": [
+      {
+        "rep": 1,
+        "side": "L90",
+        "reason": "TOLERANCE",
+        "ms": 1601,
+        "final_deg": 91.51,
+        "overshoot_deg": 1.52,
+        "peak_gz_dps": 202.9,
+        "L": -165,
+        "R": 156
+      },
+      {
+        "rep": 1,
+        "side": "R90",
+        "reason": "STALL",
+        "ms": 1922,
+        "final_deg": -82.41,
+        "overshoot_deg": 0.0,
+        "peak_gz_dps": 208.0,
+        "L": 147,
+        "R": -141
+      },
+      {
+        "rep": 2,
+        "side": "L90",
+        "reason": "TOLERANCE",
+        "ms": 1780,
+        "final_deg": 92.68,
+        "overshoot_deg": 2.77,
+        "peak_gz_dps": 218.5,
+        "L": -166,
+        "R": 157
+      },
+      {
+        "rep": 2,
+        "side": "R90",
+        "reason": "TOLERANCE",
+        "ms": 1543,
+        "final_deg": -92.59,
+        "overshoot_deg": 2.69,
+        "peak_gz_dps": 185.4,
+        "L": 165,
+        "R": -158
+      },
+      {
+        "rep": 3,
+        "side": "L90",
+        "reason": "STALL",
+        "ms": 1811,
+        "final_deg": 83.68,
+        "overshoot_deg": 0.0,
+        "peak_gz_dps": 220.5,
+        "L": -149,
+        "R": 144
+      },
+      {
+        "rep": 3,
+        "side": "R90",
+        "reason": "STALL",
+        "ms": 2170,
+        "final_deg": -83.59,
+        "overshoot_deg": 0.0,
+        "peak_gz_dps": 206.5,
+        "L": 150,
+        "R": -143
+      }
+    ],
+    "PIVOT_600PPS": [
+      {
+        "rep": 1,
+        "side": "L90",
+        "reason": "TOLERANCE",
+        "ms": 1178,
+        "final_deg": 91.49,
+        "overshoot_deg": 1.62,
+        "peak_gz_dps": 219.6,
+        "L": -163,
+        "R": 156
+      },
+      {
+        "rep": 1,
+        "side": "R90",
+        "reason": "TOLERANCE",
+        "ms": 1292,
+        "final_deg": -91.62,
+        "overshoot_deg": 1.77,
+        "peak_gz_dps": 210.8,
+        "L": 163,
+        "R": -156
+      },
+      {
+        "rep": 2,
+        "side": "L90",
+        "reason": "TOLERANCE",
+        "ms": 1226,
+        "final_deg": 91.19,
+        "overshoot_deg": 1.43,
+        "peak_gz_dps": 236.6,
+        "L": -163,
+        "R": 154
+      },
+      {
+        "rep": 2,
+        "side": "R90",
+        "reason": "DONE",
+        "ms": 1137,
+        "final_deg": -90.64,
+        "overshoot_deg": 0.66,
+        "peak_gz_dps": 209.0,
+        "L": 161,
+        "R": -156
+      },
+      {
+        "rep": 3,
+        "side": "L90",
+        "reason": "TOLERANCE",
+        "ms": 1178,
+        "final_deg": 91.18,
+        "overshoot_deg": 1.22,
+        "peak_gz_dps": 208.8,
+        "L": -164,
+        "R": 156
+      },
+      {
+        "rep": 3,
+        "side": "R90",
+        "reason": "DONE",
+        "ms": 1118,
+        "final_deg": -90.19,
+        "overshoot_deg": 0.24,
+        "peak_gz_dps": 199.1,
+        "L": 161,
+        "R": -156
+      }
+    ],
+    "PIVOT_900PPS": [
+      {
+        "rep": 1,
+        "side": "L90",
+        "reason": "DONE",
+        "ms": 849,
+        "final_deg": 90.37,
+        "overshoot_deg": 0.47,
+        "peak_gz_dps": 204.3,
+        "L": -161,
+        "R": 156
+      },
+      {
+        "rep": 1,
+        "side": "R90",
+        "reason": "DONE",
+        "ms": 997,
+        "final_deg": -90.18,
+        "overshoot_deg": 0.26,
+        "peak_gz_dps": 196.2,
+        "L": 161,
+        "R": -156
+      },
+      {
+        "rep": 2,
+        "side": "L90",
+        "reason": "DONE",
+        "ms": 1053,
+        "final_deg": 90.9,
+        "overshoot_deg": 0.9,
+        "peak_gz_dps": 207.5,
+        "L": -163,
+        "R": 155
+      },
+      {
+        "rep": 2,
+        "side": "R90",
+        "reason": "DONE",
+        "ms": 840,
+        "final_deg": -89.54,
+        "overshoot_deg": 0.0,
+        "peak_gz_dps": 195.2,
+        "L": 159,
+        "R": -154
+      },
+      {
+        "rep": 3,
+        "side": "L90",
+        "reason": "DONE",
+        "ms": 875,
+        "final_deg": 90.25,
+        "overshoot_deg": 0.26,
+        "peak_gz_dps": 209.9,
+        "L": -163,
+        "R": 153
+      },
+      {
+        "rep": 3,
+        "side": "R90",
+        "reason": "TOLERANCE",
+        "ms": 1343,
+        "final_deg": -91.29,
+        "overshoot_deg": 1.66,
+        "peak_gz_dps": 189.8,
+        "L": 163,
+        "R": -157
+      }
+    ]
+  },
+  "turnarc": {
+    "SS90E_180": [
+      {
+        "rep": 1,
+        "side": "L",
+        "reason": "DONE",
+        "ms": 727,
+        "final_deg": 92.55,
+        "err_deg": -2.55,
+        "peak_gz_dps": 344.8,
+        "samples": 15
+      },
+      {
+        "rep": 1,
+        "side": "R",
+        "reason": "DONE",
+        "ms": 723,
+        "final_deg": -91.47,
+        "err_deg": 1.47,
+        "peak_gz_dps": 340.3,
+        "samples": 15
+      },
+      {
+        "rep": 2,
+        "side": "L",
+        "reason": "DONE",
+        "ms": 724,
+        "final_deg": 90.56,
+        "err_deg": -0.56,
+        "peak_gz_dps": 364.8,
+        "samples": 15
+      },
+      {
+        "rep": 2,
+        "side": "R",
+        "reason": "DONE",
+        "ms": 726,
+        "final_deg": -91.44,
+        "err_deg": 1.44,
+        "peak_gz_dps": 347.6,
+        "samples": 15
+      },
+      {
+        "rep": 3,
+        "side": "L",
+        "reason": "DONE",
+        "ms": 724,
+        "final_deg": 91.38,
+        "err_deg": -1.38,
+        "peak_gz_dps": 366.2,
+        "samples": 15
+      },
+      {
+        "rep": 3,
+        "side": "R",
+        "reason": "DONE",
+        "ms": 722,
+        "final_deg": -92.68,
+        "err_deg": 2.68,
+        "peak_gz_dps": 357.5,
+        "samples": 15
+      }
+    ],
+    "SS90F_230": [
+      {
+        "rep": 1,
+        "side": "L",
+        "reason": "DONE",
+        "ms": 694,
+        "final_deg": 93.96,
+        "err_deg": -3.96,
+        "peak_gz_dps": 462.7,
+        "samples": 14
+      },
+      {
+        "rep": 1,
+        "side": "R",
+        "reason": "EXIT_YAW",
+        "ms": 689,
+        "final_deg": -95.24,
+        "err_deg": 5.24,
+        "peak_gz_dps": 456.6,
+        "samples": 14
+      },
+      {
+        "rep": 2,
+        "side": "L",
+        "reason": "FRONT_NEAR",
+        "ms": 556,
+        "final_deg": 73.46,
+        "err_deg": 16.54,
+        "peak_gz_dps": 444.7,
+        "samples": 12
+      },
+      {
+        "rep": 2,
+        "side": "R",
+        "reason": "FRONT_NEAR",
+        "ms": 417,
+        "final_deg": -5.54,
+        "err_deg": -84.46,
+        "peak_gz_dps": 82.0,
+        "samples": 9
+      },
+      {
+        "rep": 3,
+        "side": "L",
+        "reason": "TURN,REJECT,reason=MPU_NOT_STILL",
+        "ms": 0,
+        "final_deg": 0.0,
+        "err_deg": 0.0,
+        "peak_gz_dps": 0.0,
+        "samples": 0
+      },
+      {
+        "rep": 3,
+        "side": "R",
+        "reason": "TURN,REJECT,reason=MPU_NOT_STILL",
+        "ms": 0,
+        "final_deg": 0.0,
+        "err_deg": 0.0,
+        "peak_gz_dps": 0.0,
+        "samples": 0
+      }
+    ],
+    "SS90F_250": [
+      {
+        "rep": 1,
+        "side": "L",
+        "reason": "ARC_YAW_LIMIT",
+        "ms": 627,
+        "final_deg": 100.63,
+        "err_deg": -10.63,
+        "peak_gz_dps": 527.7,
+        "samples": 13
+      },
+      {
+        "rep": 1,
+        "side": "R",
+        "reason": "ARC_YAW_LIMIT",
+        "ms": 607,
+        "final_deg": -113.88,
+        "err_deg": 23.88,
+        "peak_gz_dps": 538.7,
+        "samples": 13
+      },
+      {
+        "rep": 2,
+        "side": "L",
+        "reason": "ARC_YAW_LIMIT",
+        "ms": 630,
+        "final_deg": 100.88,
+        "err_deg": -10.88,
+        "peak_gz_dps": 522.2,
+        "samples": 13
+      },
+      {
+        "rep": 2,
+        "side": "R",
+        "reason": "ARC_YAW_LIMIT",
+        "ms": 620,
+        "final_deg": -104.06,
+        "err_deg": 14.06,
+        "peak_gz_dps": 521.8,
+        "samples": 13
+      },
+      {
+        "rep": 3,
+        "side": "L",
+        "reason": "DONE",
+        "ms": 1049,
+        "final_deg": 88.73,
+        "err_deg": 1.27,
+        "peak_gz_dps": 474.9,
+        "samples": 21
+      },
+      {
+        "rep": 3,
+        "side": "R",
+        "reason": "TURN,REJECT,reason=MPU_NOT_STILL",
+        "ms": 0,
+        "final_deg": 0.0,
+        "err_deg": 0.0,
+        "peak_gz_dps": 0.0,
+        "samples": 0
+      }
+    ]
+  }
+}
