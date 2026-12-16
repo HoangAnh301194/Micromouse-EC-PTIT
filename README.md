@@ -438,6 +438,35 @@ The 104529 Motor-ON endurance phase passed 33 software stages with zero TIM11 ga
 
 **Handover status:** PA9 TX DMA and PA10 RX command/PING are **qualified for controlled debug use with 115200 8N1, 60 Hz recommended**, packet-dependent and with queue/error monitoring. **Not yet qualified:** combined motor-power electrical behavior / EMI, stress UART at 80 Hz with motor energized, all packet sizes, lifetime endurance, or safety-critical communication. Keep these scopes distinct.
 
+## Motor Physics Model v1.0 (`GA12-N20 1500 RPM + TB6612FNG`, nhánh `phys-modeling`)
+
+Mô hình vật lý hộp xám (**Block 02 & 03**) của hai cụm động cơ truyền động được nhận dạng từ thực nghiệm `1 kHz` (`94` file CSV không tải, bánh nhấc khỏi sàn, `PA7` đo `VM` `1 kHz`, encoder bánh `269 PPR`, $D = 34\text{ mm}$):
+
+- **Tài liệu kỹ thuật đầy đủ & dẫn xuất toán học:** [docs/modeling/MODEL_SPEC.md](docs/modeling/MODEL_SPEC.md)
+- **Hướng dẫn sử dụng nhanh (Quick Start):** [docs/modeling/MOTOR_PHYSICS_MODEL_V1.md](docs/modeling/MOTOR_PHYSICS_MODEL_V1.md)
+- **Truy vết bằng chứng tham số:** [docs/modeling/evidence_index.md](docs/modeling/evidence_index.md)
+- **Bộ tham số chuẩn hóa duy nhất:** [motor_parameters.json](results/motor_system_identification_phase1_1/motor_parameters.json)
+- **Module mô phỏng Forward/Inverse & Driver:** [tools/motor_physics_model_v1.py](tools/motor_physics_model_v1.py) (`TB6612DriverModel` + `MotorPhysicsModelV1` hỗ trợ `STICK/SLIP`, `HIZ_COAST`, `SHORT_BRAKE` lý tưởng chưa validation, `external_load_torque_Nm`, và `feedforward_voltage()`).
+
+| Tham số quy về trục bánh (`269 PPR`) | Motor Trái (`L`) | Motor Phải (`R`) | Trạng thái |
+|---|---:|---:|---|
+| $R$ | `12.2 Ω` | `12.2 Ω` | `MEASURED` |
+| $L$ | `Not identified` | `Not identified` | `NOT IDENTIFIED` ($\tau_e \ll 1\text{ ms}$) |
+| $N_{\text{nom}}$ / $N_{\text{enc}}$ (`269/28`) | `9.6` / `9.607` | `9.6` / `9.607` | `ASSUMED` / `DERIVED` |
+| $a$ / $b$ / $c$ (Powered) | `678.45` / `23.808` / `158.67` | `668.96` / `23.473` / `137.16` | `IDENTIFIED` |
+| $p$ / $q$ (Hi-Z Coast) | `1.3203` / `151.50` | `1.3011` / `156.75` | `IDENTIFIED` |
+| $V_{\text{breakaway}}$ (3/3) | `0.9651 V` (`125‰`) | `0.9650 V` (`125‰`) | `MEASURED` |
+| $K_{e,w} (= K_{t,w})$ / $J_0$ | `0.03315 V·s/rad` / `4.004e-6 kg·m²` | `0.03314 V·s/rad` / `4.061e-6 kg·m²` | `DERIVED` ($K_t=K_e$) |
+| $k_S$ / $k_V$ / $k_A$ | `0.2339 V` / `0.03509` / `0.001474` | `0.2050 V` / `0.03509` / `0.001495` | `DERIVED` |
+
+- **Kiểm chứng không tải (`validation_all_94_files.csv`):** `Dataset_A (T1..T4)`: `mean NRMSE = 0.647%`; `Slew Sweep (SR_5..1000)`: `mean NRMSE = 0.729%`; `Coast Multi`: `mean NRMSE = 1.030%` (`stop_err = -1..-23 ms`); `Breakaway` (`60` lượt): `88.3%` (`7/60` ca lệch rơi vào vùng chuyển tiếp ngẫu nhiên `75–100‰`).
+- **Tái lập & Regression Test:**
+  ```powershell
+  python tests/regression/motor_physics_model_v1_test.py
+  python tools/validate_motor_physics_model_v1.py
+  python tools/motor_physics_model_v1.py --side L --pwm 1000 --vbat 7.85
+  ```
+
 ## MPU6050 / I2C1 module — handed over
 
 The MPU6050 gyro, asynchronous temperature measurement and I2C1 driver are maintained as one logical module without relocating validated source files. Public include: [`mpu6050_i2c_module.h`](include/mpu6050_i2c_module.h). The **[module README](docs/mpu_i2c_rc2/README.md)** records integration, measured acceptance (STILL, SHADOW and 80–100% motor LIVE), constraints and future optimization. Raw evidence in `results/` is retained unchanged. The completed MPU 180-second test pipeline has been retired; other modules' motor/UART/clock tools remain available.

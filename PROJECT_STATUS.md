@@ -20,7 +20,46 @@
 - **Trạng thái xác minh tách bạch (16/12/2026):**
   - *Biên dịch PlatformIO (`PASS`):* `genericSTM32F411CE` (`5.7%` RAM `7,436 B` / `19.5%` Flash `51,248 B`) và `mode_menu_96m` (`47.9%` RAM `62,744 B` / `67.8%` Flash `177,744 B`) đều **SUCCESS**.
   - *Regression Native C & Python (`PASS`):* `ir_sensor_native_test.py` (kiểm tra `PA7` Analog, `JSQR`, `IR_VbatRawToMv(3333) ≈ 8400 mV`, `IR_SampleVbat()` lúc idle và `IR_CompleteDma()` lúc quét IR), `ir_filter_native_test.py`, `ir_wall_signal_native_test.py`, `mode_menu_native_test.py`, `spp_dual_log_test.py`, `classic_spp_protocol_test.py` (`10/10`), `py_compile` và Tkinter smoke test `Dashboard` (`VM` badge + `MTEST` summary) đều **PASS**.
-  - *Nghiệm thu trên STM32 thật (`ĐẠT phần VM & IR L90/R45`, 16/12/2026):* đã nạp `mode_menu_96m` (`** Verified OK **`), đối chiếu `VM` trên Classic SPP Dashboard với đồng hồ vạn năng khớp (`8.00 V` đồng hồ vs `8.007 V` app, lệch `7 mV` / `< 0.09%`), xác nhận các nút điều khiển hoạt động bình thường và đã nghiệm thu `L90 + R45` phát/thu qua chân chung `PA11` ([log Mode 7 All Sensors](logs/spp_runs/Mode%207%20-%20All%20Sensors%20Test%20-%2020261216_221447_935000_COM5/continuous_data.csv)). *Còn chờ:* test `MTEST` có tải motor kèm log `vbat_mv`, và hiệu chuẩn lại IR Mode 1 nếu dòng phát `L90/R45` thay đổi sau khi nối chung `PA11`.
+  - *Nghiệm thu trên STM32 thật (`ĐẠT phần VM & IR L90/R45`, 16/12/2026):* đã nạp `mode_menu_96m` (`** Verified OK **`), đối chiếu `VM` trên Classic SPP Dashboard với đồng hồ vạn năng khớp (`8.00 V` đồng hồ vs `8.007 V` app, lệch `7 mV` / `< 0.09%`), xác nhận các nút điều khiển hoạt động bình thường và đã nghiệm thu `L90 + R45` phát/thu qua chân chung `PA11` ([log Mode 7 All Sensors](logs/spp_runs/Mode%207%20-%20All%20Sensors%20Test%20-%2020261216_221447_935000_COM5/continuous_data.csv)). *Còn chờ:* hiệu chuẩn lại IR Mode 1 nếu dòng phát `L90/R45` thay đổi sau khi nối chung `PA11`.
+
+- **Motor Physics Model v1.0 — Nghiệm thu & Đóng gói Release (`17/12/2026` — `phys-modeling`):**
+  - *Sửa lỗi ma sát tĩnh (`STICK/SLIP`):* Thay điều kiện `and` cũ trong `tools/motor_physics_model_v1.py` bằng máy trạng thái `STICK/SLIP` theo tổng mô-men (`tau_em - tau_ext` vs `tau_static`); dải `30–100‰` ở `7.72 V` từ đứng yên giữ đúng `0 PPS`, `125‰` (`0.965 V`) khởi động khớp `BRK_125`.
+  - *Interface tải ngoài (`external_load_torque_Nm`) & Inverse Model:* Bổ sung vào `MotorPhysicsModelV1.step()` và `MotorParams.feedforward_voltage()` (kiểm chứng synthetic PASS cho tải cản/trợ lực/biến thiên/tách stick đứng yên; đánh dấu **chưa xác thực thực nghiệm trên sàn**).
+  - *Chuẩn hóa nguồn tham số & Driver Audit:* Mọi tham số đọc từ nguồn duy nhất [motor_parameters.json](results/motor_system_identification_phase1_1/motor_parameters.json) (tách riêng `tau_c_powered_Nm`, `tau_c_coast_Nm`, `tau_static_equivalent_Nm`, `MEASURED/IDENTIFIED/DERIVED/ASSUMED/NOT_IDENTIFIED`); `TB6612DriverModel` đối khớp `src/motor.c` (slew `20/30`, guard khởi động `1 ms`, `30 ms` đảo chiều kể cả qua `0` hoặc `stop_hiz`, `short_brake` lý tưởng chưa validation + guard `2 ms`).
+  - *Tài liệu & Validation 94 file (`104` lượt):* Xuất [MODEL_SPEC.md](docs/modeling/MODEL_SPEC.md), [evidence_index.md](docs/modeling/evidence_index.md), [validation_all_94_files.csv](results/motor_system_identification_phase1_1/validation_all_94_files.csv) (`Dataset_A` `0.647%`, `Slew_Sweep` `0.729%`, `Coast_Multi` `1.030%`, `Breakaway` `88.3%`), cập nhật [README.md](README.md) và đóng gói [Motor_Physics_Model_v1.0.zip](results/Motor_Physics_Model_v1.0.zip).
+
+## Nhận dạng mô hình vật lý động cơ Phase 1 & Phase 1.1 (`17/12/2026` — `phys-modeling`)
+
+- **Phase 1.1 — Giải quyết mâu thuẫn `c` vs `q` & Ma sát tốc độ thấp (`results/motor_system_identification_phase1_1/report.md`):**
+  - *TASK 1:* Chứng minh `c = 0` ở Phase 1 là do cộng tuyến trên step đơn biên độ (`corr(a, c) = 0.902`), còn khi dùng `c = q` trên cùng Hi-Z Coast, sai số encoder trên `SR_5`, `T3`, `T4` giảm **3.5× – 19×**.
+  - *TASK 2 (`results/vm_friction_1khz_20261217/`):* Thu mới ở `1 kHz` qua `COM4` gồm 16 bài cầu thang `10..400‰` (L/R, `+/-`, tăng/giảm), 60 lượt step-từ-đứng-yên (`50..150‰`, 3 lần lặp), và 8 bài Coast-down đa tốc độ (`250..850‰` về `0`).
+  - *Đặc tính ma sát (không tải):* Breakaway tin cậy `125‰` (`0.965 V`), ngưỡng chuyển tiếp `75–100‰` (`0.58–0.77 V`), min running `~0.58–0.77 V`, mô hình phù hợp nhất là **Static–Coulomb–Viscous**.
+  - *Tái nhận dạng đa biên độ (`c` tự do):* `L: a=678.45, b=23.808, c=158.67, p=1.320, q=151.50` (`kS=0.2339 V, kV=0.03509, kA=0.001474`); `R: a=668.96, b=23.473, c=137.16, p=1.301, q=156.75` (`kS=0.2050 V, kV=0.03509, kA=0.001495`). Kiểm chứng độc lập đạt `NRMSE = 0.53% – 1.04%` trên `T2`, `SR_*`, `STAIR_MID_DESC`, `T3` và `T4` (`8.9–16.9 cnt` trên `T4`).
+  - *Công cụ mới:* `MTEST_MODE_HR_STAIR = 14` trong `src/motor_load_test.c` và `tools/motor_system_id_phase1_1.py`.
+
+- **Audit firmware & dữ liệu (`results/motor_system_identification_20261217/data_audit.md`):**
+  - Toàn bộ `10` file CSV (`8400` mẫu `1 kHz` từ `vm_1khz_debug_20261216/` và `vm_slew_sweep_20261216/`) không mất/trùng mẫu, `dt = 1 ms` chuẩn xác.
+  - Phát hiện quan trọng: `pps_l/r` có bộ lọc EMA `alpha = 0.10` (`tau ≈ 9.5 ms`), còn `cnt_l/r` là xung thô không lọc; `Motor_Stop()` là Hi-Z thực sự (`IN1=IN2=LOW, CCR=ARR+1`); khi đang chạy PWM ở chế độ Drive/Short-Brake; `T3` có `30 ms` Hi-Z dead-time khi đảo chiều.
+- **Công cụ nhận dạng & Unit Test (`tools/motor_system_identification.py`, `tests/regression/motor_system_id_test.py`):**
+  - Nhận dạng Coast (`p, q`) và Powered (`a, b, c`) bằng Output-Error trên vị trí góc tích lũy $\theta(t)$ (Integral LS + Levenberg-Marquardt).
+  - **Mô hình `M3` (Hybrid Powered/Coast Coulomb–Viscous, quy đổi trục bánh `269 PPR`, bánh nhấc khỏi sàn):**
+    - Motor Trái (`L`): `a = 660.74`, `b = 23.829`, `p = 1.300`, `q = 156.02`, `Ke = 0.03410 V·s/rad`, `J_w = 4.230e-6 kg·m²`, `τ_m = 42.0 ms`.
+    - Motor Phải (`R`): `a = 659.51`, `b = 23.782`, `p = 1.296`, `q = 156.40`, `Ke = 0.03410 V·s/rad`, `J_w = 4.237e-6 kg·m²`, `τ_m = 42.0 ms` (sai khác Trái/Phải `< 0.3%`).
+    - Điện cảm $L$ không thể nhận dạng ở `1 kHz` không cảm biến dòng; hằng số Feedforward không tải: `kV = 0.03606 V·s/rad`, `kA = 0.001513 V·s²/rad`, `kS ≈ 0..0.224 V`.
+- **Trạng thái xác minh tách bạch (17/12/2026):**
+  - *Unit Test tổng hợp (`PASS`):* `motor_system_id_test.py` khôi phục tham số từ dữ liệu lượng tử hóa `269 PPR` với sai số `< 0.05%`.
+  - *Validation trên dữ liệu thực nghiệm (`PASS`):* `NRMSE = 0.518% (L) / 0.497% (R)` trên `T2`, **`0.51% – 0.94%`** trên toàn bộ 6 mức `Slew Sweep` độc lập (`SR_1000..SR_5`), `1.12%` trên đảo chiều `T3`, `1.51% – 1.96%` trên 4Q PID `T4`. Báo cáo đầy đủ và 15 biểu đồ tại [results/motor_system_identification_20261217/report.md](results/motor_system_identification_20261217/report.md).
+
+## Debug biến thiên `VM` ở tần số `1 kHz` (`1 ms/mẫu`) khi chạy động cơ (17/12/2026 — `phys-modeling`)
+
+- **Firmware (`include/ir_sensor.h`, `src/ir_sensor.c`, `src/motor_load_test.c`):**
+  - Bổ sung `IR_GetVbatInstantMv()` (giá trị `VM` tức thời chưa qua EMA) và 4 mode `MTEST` tốc độ cao `1 kHz` lưu đệm RAM (`hr_buf[1200]`, xả qua `BT_TrySendData()` sau khi dừng motor, đảm bảo `MTEST,END` chỉ xóa `done_pending` khi được queue TX chấp nhận).
+  - Tự động khôi phục `Motor_SetSlewRates(20U, 30U)` trong `MTEST_Init()` và `FinishISR()`.
+- **Tool Python & Biểu đồ (`tools/vm_1khz_debug.py`):** thu thập `1200/1200` mẫu (`1199` bước `1 ms` chuẩn xác) qua SPP `COM4` (bánh nhấc khỏi sàn) và xuất 2 biểu đồ tại [results/vm_1khz_debug_20261216/](results/vm_1khz_debug_20261216/):
+  - `T1_INSTANT_STEP_COAST` (`0 → 1000‰` tức thì): `VM` `7.881 V → min 7.473 V` (`Δ = -408 mV` tại `t = 11 ms`), hồi `7.831 V` lúc steady, bật về `7.877 V` khi nhả Hi-Z (`600 ms`).
+  - `T2_SLEW20_STEP_COAST` (`0 → 1000‰`, `slew = 20‰/ms`): `VM` `7.887 V → min 7.576 V` (`Δ = -311 mV` tại `t = 53 ms`, giảm `97 mV` sụt áp đỉnh so với `T1`).
+  - `T3_INSTANT_REVERSAL` (`+700‰ → -700‰`): ghi nhận rõ khoảng chết Hi-Z `30 ms` (`500..530 ms`) và cú sụt áp cộng pha Back-EMF xuống `7.526 V` (`Δ = -353 mV` tại `t = 542 ms`).
+  - `T4_PID_TRANSITION` (`2500 → 6500 → 2500 → -2500 PPS`): `VM` sụt `7.622 V` khi tăng tốc và vọt nhẹ lên `7.907 V` (`+28 mV` so với tĩnh) lúc phanh 4Q `6500 → 2500 PPS`.
 
 ## Đồng bộ 269 PPR & Tune Pivot / TurnArc trên 1500 RPM (14/12/2026 — `enc-269`)
 

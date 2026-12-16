@@ -41,6 +41,7 @@ static volatile uint32_t scan_started_us = 0U;
 static volatile uint32_t dma_started_us = 0U;
 static volatile uint16_t vbat_raw = 0U;
 static volatile uint16_t vbat_mv = 0U;
+static volatile uint16_t vbat_instant_mv = 0U;
 static volatile uint8_t vbat_valid = 0U;
 static uint32_t vbat_ema_x256 = 0U;
 #if defined(INTEGRATION_DIAG) || defined(IR_FILTER_DIAG)
@@ -106,6 +107,7 @@ static void Vbat_RecordRaw(uint16_t raw)
         vbat_ema_x256 = (uint32_t)((int32_t)vbat_ema_x256 + (diff / 4));
     }
     filtered_raw = (uint16_t)((vbat_ema_x256 + 128U) >> 8);
+    vbat_instant_mv = IR_VbatRawToMv(clamped);
     vbat_raw = filtered_raw;
     vbat_mv = IR_VbatRawToMv(filtered_raw);
     vbat_valid = 1U;
@@ -351,6 +353,7 @@ void IR_Init(void)
     completed_us = 0U;
     vbat_raw = 0U;
     vbat_mv = 0U;
+    vbat_instant_mv = 0U;
     vbat_valid = 0U;
     vbat_ema_x256 = 0U;
 #if defined(INTEGRATION_DIAG) || defined(IR_FILTER_DIAG)
@@ -485,6 +488,16 @@ uint16_t IR_GetVbatMv(void)
 {
     uint16_t mv = 0U;
     return IR_GetVbatSnapshot(&mv, 0) ? mv : 0U;
+}
+
+uint16_t IR_GetVbatInstantMv(void)
+{
+    uint32_t primask = __get_PRIMASK();
+    uint16_t mv;
+    __disable_irq();
+    mv = vbat_valid ? vbat_instant_mv : 0U;
+    if (!primask) __enable_irq();
+    return mv;
 }
 
 #if defined(INTEGRATION_DIAG) || defined(IR_FILTER_DIAG)

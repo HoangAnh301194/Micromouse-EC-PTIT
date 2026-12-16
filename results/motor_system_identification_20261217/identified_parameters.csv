@@ -1,0 +1,16 @@
+parameter,unit,left_wheel,right_wheel,diff_pct,status,confidence
+R,Ohm,12.2,12.2,+0.00%,Measured,High
+L,H,Not identifiable,Not identifiable,-,Not identifiable,Low
+a,rad/(s^2*V),660.738,659.515,+0.19%,Identified,High
+b,1/s,23.8291,23.7825,+0.20%,Identified,High
+c,rad/s^2,0,0,+0.00%,Identified,Medium
+p,1/s,1.30005,1.29625,+0.29%,Identified,High
+q,rad/s^2,156.024,156.401,-0.24%,Identified,High
+Ke,V*s/rad,0.0340967,0.0340951,+0.00%,Derived under assumptions,High
+Kt,N*m/A,0.0340967,0.0340951,+0.00%,Derived under assumptions (Kt=Ke),Medium
+J,kg*m^2,4.22984e-06,4.23748e-06,-0.18%,"Derived under assumptions (R,Kt=Ke)",Medium
+B,N*m*s/rad,5.499e-06,5.49284e-06,+0.11%,Derived under assumptions,Medium
+tau_c,N*m,0.000659956,0.000662746,-0.42%,Derived under assumptions,Medium
+kS,V,0,0,+0.00%,Derived (c/a),Medium
+kV,V*s/rad,0.0360643,0.0360606,+0.01%,Derived (b/a),High
+kA,V*s^2/rad,0.00151346,0.00151627,-0.19%,Derived (1/a),High

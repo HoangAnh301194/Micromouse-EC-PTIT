@@ -1,0 +1,11 @@
+dataset,test_name,samples,t_start_ms,t_end_ms,dt_min_ms,dt_max_ms,jitter_ms,missing_samples,duplicate_samples,nan_count,first_nonzero_pwm_ms,last_nonzero_pwm_ms,reversal_hiz_gap_ms,cnt_l_end,cnt_r_end,vm_min_mv,vm_max_mv
+Dataset_A,T1_INSTANT_STEP_COAST,1200,1,1200,1,1,0,0,0,0,2,600,0,8067,8067,7473,7887
+Dataset_A,T2_SLEW20_STEP_COAST,1200,1,1200,1,1,0,0,0,0,2,600,0,7862,7862,7576,7887
+Dataset_A,T3_INSTANT_REVERSAL,1200,1,1200,1,1,0,0,0,0,2,1200,30,-639,-640,7526,7881
+Dataset_A,T4_PID_TRANSITION,1200,1,1200,1,1,0,0,0,0,30,1200,0,2850,2850,7622,7907
+Dataset_B_SlewSweep,SR_10,600,1,600,1,1,0,0,0,0,2,600,0,4682,4681,7619,7841
+Dataset_B_SlewSweep,SR_100,600,1,600,1,1,0,0,0,0,2,600,0,5095,5093,7453,7846
+Dataset_B_SlewSweep,SR_1000,600,1,600,1,1,0,0,0,0,2,600,0,5132,5133,7443,7841
+Dataset_B_SlewSweep,SR_20,600,1,600,1,1,0,0,0,0,2,600,0,4868,4868,7544,7839
+Dataset_B_SlewSweep,SR_5,600,1,600,1,1,0,0,0,0,2,600,0,4186,4186,7692,7839
+Dataset_B_SlewSweep,SR_50,600,1,600,1,1,0,0,0,0,2,600,0,5064,5064,7483,7841

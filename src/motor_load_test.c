@@ -1,6 +1,7 @@
 #include "motor_load_test.h"
 #if defined(MODE_MENU_ONLY)
 #include <math.h>
+#include <stdio.h>
 #include "board.h"
 #include "bt_debug.h"
 #include "encoder.h"
@@ -18,6 +19,15 @@
 #define MTEST_MODE_PID_TRANSITION 3U
 #define MTEST_MODE_PWM_UPDOWN     4U
 #define MTEST_MODE_STRAIGHT_HOLD  5U
+/* 1 kHz RAM-buffered high-rate modes (dumped after motor stops) */
+#define MTEST_MODE_HR_BASE        10U
+#define MTEST_MODE_HR_STEP_COAST  10U
+#define MTEST_MODE_HR_REVERSE     11U
+#define MTEST_MODE_HR_PID_TRANS   12U
+#define MTEST_MODE_HR_PWM_UPDOWN  13U
+#define MTEST_MODE_HR_STAIR       14U
+#define MTEST_MODE_HR_MAX         14U
+#define MTEST_HR_CAP              1200U
 
 #define MTEST_MIN_DUR_MS          200U
 #define MTEST_MAX_DUR_MS          4000U
@@ -46,6 +56,26 @@ typedef struct {
     int16_t yaw_cd;
     uint16_t vbat_mv;
 } MTestSample;
+
+typedef struct {
+    uint16_t t_ms;
+    int16_t pwm_l;
+    int16_t pwm_r;
+    int16_t pps_l;
+    int16_t pps_r;
+    int32_t cnt_l;
+    int32_t cnt_r;
+    int16_t ref_l;
+    int16_t ref_r;
+    int16_t yaw_cd;
+    uint16_t vbat_mv;
+} MTestHRSample;
+
+static MTestHRSample hr_buf[MTEST_HR_CAP];
+static volatile uint16_t hr_count = 0U;
+static volatile uint16_t hr_dump_idx = 0U;
+static volatile uint8_t hr_dumping = 0U;
+static volatile uint8_t hr_coasting = 0U;
 
 static MPU6050_Handle_t *mtest_mpu = 0;
 static volatile uint8_t active = 0U;
@@ -138,11 +168,17 @@ static void FinishISR(uint8_t reason)
 {
     Motor_Stop();
     Motor_LockOutputs();
+    Motor_SetSlewRates(20U, 30U);
     end_cnt_l = Encoder_GetLeftCount() - start_cnt_l;
     end_cnt_r = Encoder_GetRightCount() - start_cnt_r;
     end_yaw_cd = (int16_t)(ClampF(rel_yaw_deg * 100.0f, -32000.0f, 32000.0f));
     end_reason = reason;
     active = 0U;
+    hr_coasting = 0U;
+    if (test_mode >= MTEST_MODE_HR_BASE && hr_count > 0U) {
+        hr_dump_idx = 0U;
+        hr_dumping = 1U;
+    }
     done_pending = 1U;
 }
 
@@ -168,11 +204,16 @@ void MTEST_Init(MPU6050_Handle_t *mpu)
     done_pending = 0U;
     start_pending = 0U;
     q_head = q_tail = 0U;
+    hr_count = 0U;
+    hr_dump_idx = 0U;
+    hr_dumping = 0U;
+    hr_coasting = 0U;
     rx_active = 0U;
+    Motor_SetSlewRates(20U, 30U);
     UnlockIRQ(p);
 }
 
-uint8_t MTEST_Busy(void) { return active ? 1U : 0U; }
+uint8_t MTEST_Busy(void) { return (active || hr_dumping) ? 1U : 0U; }
 
 void MTEST_HostPing(void)
 {
@@ -185,6 +226,10 @@ void MTEST_Abort(void)
 {
     uint32_t p = LockIRQ();
     if (active) FinishISR(2U);
+    else if (hr_dumping) {
+        hr_dumping = 0U;
+        done_pending = 1U;
+    }
     UnlockIRQ(p);
 }
 
@@ -194,7 +239,8 @@ static uint8_t StartRun(uint8_t mode, int32_t vl, int32_t vr,
     uint32_t p;
     float init_yaw = 0.0f;
 
-    if (mode > MTEST_MODE_STRAIGHT_HOLD) return 0U;
+    if (mode > MTEST_MODE_STRAIGHT_HOLD &&
+        (mode < MTEST_MODE_HR_BASE || mode > MTEST_MODE_HR_MAX)) return 0U;
 
     if (mode == MTEST_MODE_STRAIGHT_HOLD) {
         /* vl=target_counts, vr=cruise_pps, p3=accel_pps2, p4=decel_pps2, wheel=use_mpu(0|1) */
@@ -216,17 +262,20 @@ static uint8_t StartRun(uint8_t mode, int32_t vl, int32_t vr,
         }
     } else {
         MPU6050_Snapshot_t snap;
-        if (wheel > 2U || p3 < MTEST_MIN_DUR_MS || p3 > MTEST_MAX_DUR_MS || p4 > MTEST_MAX_RAMP_MS) {
+        uint16_t max_dur = (mode >= MTEST_MODE_HR_BASE) ? MTEST_HR_CAP : MTEST_MAX_DUR_MS;
+        uint8_t max_wheel = (mode >= MTEST_MODE_HR_BASE) ? 250U : 2U;
+        if (wheel > max_wheel || p3 < MTEST_MIN_DUR_MS || p3 > max_dur || p4 > MTEST_MAX_RAMP_MS) {
             return 0U;
         }
-        if (mode == MTEST_MODE_SPEED_PID || mode == MTEST_MODE_PID_TRANSITION) {
+        if (mode == MTEST_MODE_SPEED_PID || mode == MTEST_MODE_PID_TRANSITION ||
+            mode == MTEST_MODE_HR_PID_TRANS) {
             if (vl < -MTEST_MAX_PPS || vl > MTEST_MAX_PPS ||
                 vr < -MTEST_MAX_PPS || vr > MTEST_MAX_PPS) return 0U;
         } else {
             if (vl < -MTEST_MAX_PWM_PM || vl > MTEST_MAX_PWM_PM ||
                 vr < -MTEST_MAX_PWM_PM || vr > MTEST_MAX_PWM_PM) return 0U;
         }
-        if (mode != MTEST_MODE_PID_TRANSITION) {
+        if (mode < MTEST_MODE_HR_BASE && mode != MTEST_MODE_PID_TRANSITION) {
             if (wheel == 1U) vr = 0;
             if (wheel == 2U) vl = 0;
         }
@@ -237,9 +286,17 @@ static uint8_t StartRun(uint8_t mode, int32_t vl, int32_t vr,
     }
 
     p = LockIRQ();
-    if (active || !Motor_OneBoxUnlockOutputs()) {
+    if (active || hr_dumping || !Motor_OneBoxUnlockOutputs()) {
         UnlockIRQ(p);
         return 0U;
+    }
+    if (mode == MTEST_MODE_HR_STAIR) {
+        Motor_SetSlewRates(1000U, 1000U);
+    } else if ((mode == MTEST_MODE_HR_STEP_COAST || mode == MTEST_MODE_HR_REVERSE) && wheel >= 1U) {
+        uint16_t sr = (wheel == 1U) ? 1000U : (uint16_t)wheel;
+        Motor_SetSlewRates(sr, sr);
+    } else {
+        Motor_SetSlewRates(20U, 30U);
     }
     OneBoxSpeedPid_Reset(&pid_l);
     OneBoxSpeedPid_Reset(&pid_r);
@@ -267,10 +324,15 @@ static uint8_t StartRun(uint8_t mode, int32_t vl, int32_t vr,
     end_cnt_l = end_cnt_r = 0;
     max_abs_yaw_cd = 0;
     end_yaw_cd = 0;
-    last_vbat_mv = IR_GetVbatMv();
+    last_vbat_mv = IR_GetVbatInstantMv();
+    if (last_vbat_mv == 0U) last_vbat_mv = IR_GetVbatMv();
     min_vbat_mv = last_vbat_mv;
     end_reason = 0U;
     q_head = q_tail = 0U;
+    hr_count = 0U;
+    hr_dump_idx = 0U;
+    hr_dumping = 0U;
+    hr_coasting = 0U;
     done_pending = 0U;
     start_pending = 1U;
     active = 1U;
@@ -369,7 +431,7 @@ void MTEST_Tick(void)
 
     if (!active) return;
 
-    cur_vbat_mv = IR_GetVbatMv();
+    cur_vbat_mv = (test_mode >= MTEST_MODE_HR_BASE) ? IR_GetVbatInstantMv() : IR_GetVbatMv();
     if (cur_vbat_mv > 0U) {
         last_vbat_mv = cur_vbat_mv;
         if (min_vbat_mv == 0U || cur_vbat_mv < min_vbat_mv) min_vbat_mv = cur_vbat_mv;
@@ -531,16 +593,17 @@ void MTEST_Tick(void)
         return;
     }
 
-    if (test_mode == MTEST_MODE_SPEED_PID || test_mode == MTEST_MODE_PID_TRANSITION) {
-        if (test_mode == MTEST_MODE_PID_TRANSITION) {
+    if (test_mode == MTEST_MODE_SPEED_PID || test_mode == MTEST_MODE_PID_TRANSITION ||
+        test_mode == MTEST_MODE_HR_PID_TRANS) {
+        if (test_mode == MTEST_MODE_PID_TRANSITION || test_mode == MTEST_MODE_HR_PID_TRANS) {
             uint16_t q = (uint16_t)(dur_ms / 4U);
             int32_t cmd_pps;
             if (q == 0U || tick_ms <= q) cmd_pps = target_l;
             else if (tick_ms <= (uint16_t)(2U * q)) cmd_pps = target_r;
             else if (tick_ms <= (uint16_t)(3U * q)) cmd_pps = target_l;
             else cmd_pps = -target_l;
-            ref_l = (test_wheel == 2U) ? 0 : cmd_pps;
-            ref_r = (test_wheel == 1U) ? 0 : cmd_pps;
+            ref_l = (test_mode == MTEST_MODE_PID_TRANSITION && test_wheel == 2U) ? 0 : cmd_pps;
+            ref_r = (test_mode == MTEST_MODE_PID_TRANSITION && test_wheel == 1U) ? 0 : cmd_pps;
         } else {
             ref_l = target_l;
             ref_r = target_r;
@@ -562,7 +625,7 @@ void MTEST_Tick(void)
              (ref_r < 0 && pps_r <= (ref_r * 9L) / 10L))) {
             rise_ms_r = (int16_t)tick_ms;
         }
-    } else if (test_mode == MTEST_MODE_PWM_UPDOWN) {
+    } else if (test_mode == MTEST_MODE_PWM_UPDOWN || test_mode == MTEST_MODE_HR_PWM_UPDOWN) {
         uint16_t half = (uint16_t)(dur_ms / 2U);
         if (half == 0U) half = 1U;
         if (tick_ms <= half) {
@@ -573,6 +636,38 @@ void MTEST_Tick(void)
             pwm_l = (int16_t)((target_l * (int32_t)rem_t) / (int32_t)half);
             pwm_r = (int16_t)((target_r * (int32_t)rem_t) / (int32_t)half);
         }
+        ref_l = pwm_l;
+        ref_r = pwm_r;
+    } else if (test_mode == MTEST_MODE_HR_STEP_COAST && ramp_ms > 0U && tick_ms > ramp_ms) {
+        if (!hr_coasting) {
+            hr_coasting = 1U;
+            Motor_Stop();
+        }
+        pwm_l = 0;
+        pwm_r = 0;
+        ref_l = 0;
+        ref_r = 0;
+    } else if (test_mode == MTEST_MODE_HR_REVERSE && ramp_ms > 0U && tick_ms > ramp_ms) {
+        pwm_l = (int16_t)(-target_l);
+        pwm_r = (int16_t)(-target_r);
+        ref_l = pwm_l;
+        ref_r = pwm_r;
+    } else if (test_mode == MTEST_MODE_HR_STAIR) {
+        static const int16_t low_asc[6]  = {10, 20, 30, 40, 50, 75};
+        static const int16_t mid_asc[5]  = {100, 150, 200, 300, 400};
+        static const int16_t low_desc[6] = {75, 50, 40, 30, 20, 10};
+        static const int16_t mid_desc[5] = {400, 300, 200, 150, 100};
+        uint16_t step_ms = (ramp_ms >= 20U) ? ramp_ms : 200U;
+        uint16_t idx = (uint16_t)((tick_ms - 1U) / step_ms);
+        int16_t mag = 0;
+        int16_t sgn = (target_r < 0) ? -1 : 1;
+        if (target_l == 1) mag = low_asc[idx < 6U ? idx : 5U];
+        else if (target_l == 2) mag = mid_asc[idx < 5U ? idx : 4U];
+        else if (target_l == 3) mag = low_desc[idx < 6U ? idx : 5U];
+        else if (target_l == 4) mag = mid_desc[idx < 5U ? idx : 4U];
+        mag = (int16_t)(mag * sgn);
+        pwm_l = (test_wheel == 2U) ? 0 : mag;
+        pwm_r = (test_wheel == 1U) ? 0 : mag;
         ref_l = pwm_l;
         ref_r = pwm_r;
     } else if (test_mode == MTEST_MODE_PWM_RAMP && ramp_ms > 0U && tick_ms < ramp_ms) {
@@ -587,7 +682,9 @@ void MTEST_Tick(void)
         ref_r = pwm_r;
     }
 
-    Motor_SetPairPermille(pwm_l, pwm_r);
+    if (!hr_coasting) {
+        Motor_SetPairPermille(pwm_l, pwm_r);
+    }
 
     if ((uint32_t)tick_ms * 10UL >= (uint32_t)dur_ms * 7UL) {
         steady_sum_l += pps_l;
@@ -595,14 +692,33 @@ void MTEST_Tick(void)
         steady_n++;
     }
 
-    if (Abs32(pwm_l) >= 250L && Abs32(cl - last_cnt_l) < 3L) {
-        if (++stall_ticks_l >= MTEST_STALL_TICKS) { FinishISR(3U); return; }
-    } else { stall_ticks_l = 0U; last_cnt_l = cl; }
-    if (Abs32(pwm_r) >= 250L && Abs32(cr - last_cnt_r) < 3L) {
-        if (++stall_ticks_r >= MTEST_STALL_TICKS) { FinishISR(3U); return; }
-    } else { stall_ticks_r = 0U; last_cnt_r = cr; }
+    if (!hr_coasting) {
+        if (Abs32(pwm_l) >= 250L && Abs32(cl - last_cnt_l) < 3L) {
+            if (++stall_ticks_l >= MTEST_STALL_TICKS) { FinishISR(3U); return; }
+        } else { stall_ticks_l = 0U; last_cnt_l = cl; }
+        if (Abs32(pwm_r) >= 250L && Abs32(cr - last_cnt_r) < 3L) {
+            if (++stall_ticks_r >= MTEST_STALL_TICKS) { FinishISR(3U); return; }
+        } else { stall_ticks_r = 0U; last_cnt_r = cr; }
+    }
 
-    if (tick_ms == 1U || (tick_ms % MTEST_SAMPLE_PERIOD) == 0U || tick_ms >= dur_ms) {
+    if (test_mode >= MTEST_MODE_HR_BASE) {
+        if (hr_count < MTEST_HR_CAP) {
+            int16_t app_l = 0, app_r = 0;
+            MTestHRSample *hs = &hr_buf[hr_count++];
+            Motor_GetAppliedPairPermille(&app_l, &app_r);
+            hs->t_ms = tick_ms;
+            hs->pwm_l = app_l;
+            hs->pwm_r = app_r;
+            hs->pps_l = (int16_t)ClampF(sl_f, -32000.0f, 32000.0f);
+            hs->pps_r = (int16_t)ClampF(sr_f, -32000.0f, 32000.0f);
+            hs->cnt_l = dl;
+            hs->cnt_r = dr;
+            hs->ref_l = (int16_t)ClampF((float)ref_l, -32000.0f, 32000.0f);
+            hs->ref_r = (int16_t)ClampF((float)ref_r, -32000.0f, 32000.0f);
+            hs->yaw_cd = yaw_cd;
+            hs->vbat_mv = cur_vbat_mv;
+        }
+    } else if (tick_ms == 1U || (tick_ms % MTEST_SAMPLE_PERIOD) == 0U || tick_ms >= dur_ms) {
         MTestSample s = {tick_ms, pwm_l, pwm_r, pps_l, pps_r, dl, dr, ref_l, ref_r, yaw_cd, cur_vbat_mv};
         QueuePushFromISR(&s);
     }
@@ -634,18 +750,47 @@ void MTEST_Service(uint32_t now_ms)
                   (long)s.ref_l, (long)s.ref_r,
                   (int)s.yaw_cd, (unsigned)s.vbat_mv);
     }
-    if (done_pending) {
+    while (hr_dumping && hr_dump_idx < hr_count) {
+        char line_buf[160];
+        const MTestHRSample *hs = &hr_buf[hr_dump_idx];
+        int n = snprintf(
+            line_buf, sizeof(line_buf),
+            "MTEST,DATA,t_ms=%u,pwm_l=%d,pwm_r=%d,pps_l=%d,pps_r=%d,cnt_l=%ld,cnt_r=%ld,ref_l=%d,ref_r=%d,yaw_cd=%d,vbat_mv=%u\r\n",
+            (unsigned)hs->t_ms, (int)hs->pwm_l, (int)hs->pwm_r,
+            (int)hs->pps_l, (int)hs->pps_r,
+            (long)hs->cnt_l, (long)hs->cnt_r,
+            (int)hs->ref_l, (int)hs->ref_r,
+            (int)hs->yaw_cd, (unsigned)hs->vbat_mv);
+        if (n <= 0 || (size_t)n >= sizeof(line_buf)) {
+            hr_dump_idx++;
+            continue;
+        }
+        if (!BT_TrySendData((const uint8_t *)line_buf, (uint16_t)n)) {
+            break;
+        }
+        hr_dump_idx++;
+    }
+    if (hr_dumping && hr_dump_idx >= hr_count) {
+        hr_dumping = 0U;
+    }
+    if (done_pending && !hr_dumping) {
         int32_t st_l = steady_n ? (int32_t)(steady_sum_l / (int64_t)steady_n) : 0;
         int32_t st_r = steady_n ? (int32_t)(steady_sum_r / (int64_t)steady_n) : 0;
-        done_pending = 0U;
-        BT_Printf("MTEST,END,reason=%s,t_ms=%u,peak_l=%ld,peak_r=%ld,steady_l=%ld,steady_r=%ld,rise_ms_l=%d,rise_ms_r=%d,cnt_l=%ld,cnt_r=%ld,max_yaw_cd=%d,end_yaw_cd=%d,vbat_mv=%u,vbat_min_mv=%u\r\n",
-                  ReasonName(end_reason), (unsigned)tick_ms,
-                  (long)peak_pps_l, (long)peak_pps_r,
-                  (long)st_l, (long)st_r,
-                  (int)rise_ms_l, (int)rise_ms_r,
-                  (long)end_cnt_l, (long)end_cnt_r,
-                  (int)max_abs_yaw_cd, (int)end_yaw_cd,
-                  (unsigned)last_vbat_mv, (unsigned)min_vbat_mv);
+        char end_buf[224];
+        int n = snprintf(
+            end_buf, sizeof(end_buf),
+            "MTEST,END,reason=%s,t_ms=%u,peak_l=%ld,peak_r=%ld,steady_l=%ld,steady_r=%ld,rise_ms_l=%d,rise_ms_r=%d,cnt_l=%ld,cnt_r=%ld,max_yaw_cd=%d,end_yaw_cd=%d,vbat_mv=%u,vbat_min_mv=%u\r\n",
+            ReasonName(end_reason), (unsigned)tick_ms,
+            (long)peak_pps_l, (long)peak_pps_r,
+            (long)st_l, (long)st_r,
+            (int)rise_ms_l, (int)rise_ms_r,
+            (long)end_cnt_l, (long)end_cnt_r,
+            (int)max_abs_yaw_cd, (int)end_yaw_cd,
+            (unsigned)last_vbat_mv, (unsigned)min_vbat_mv);
+        if (n <= 0 || (size_t)n >= sizeof(end_buf) ||
+            BT_TrySendData((const uint8_t *)end_buf, (uint16_t)n)) {
+            done_pending = 0U;
+        }
     }
 }
 #endif

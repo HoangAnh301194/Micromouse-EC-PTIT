@@ -1,0 +1,11 @@
+side,model_label,eval_test,rmse_omega_rad_s,nrmse_pct,nrmse_ema_pct,rmse_theta_rad,aic,bic
+L,M0_Linear,T2_VAL,81.757,37.169,36.439,20.0548,7200.3,7210.5
+L,M3_Constrained_T1,T2_VAL,1.208,0.549,0.553,0.4435,-1941.2,-1915.7
+L,M3_Unconstrained_T1,T2_VAL,1.218,0.554,0.595,0.3207,-2719.0,-2693.6
+L,M4_BrushDrop_T1,T2_VAL,1.192,0.542,0.567,0.3507,-2502.9,-2472.4
+L,M3_Unconstrained_T1T2,T2_VAL,1.14,0.518,0.535,0.1788,-4120.9,-4095.5
+R,M0_Linear,T2_VAL,81.753,37.447,36.703,20.0455,7199.2,7209.4
+R,M3_Constrained_T1,T2_VAL,1.149,0.526,0.547,0.4429,-1944.6,-1919.1
+R,M3_Unconstrained_T1,T2_VAL,1.152,0.528,0.584,0.3199,-2725.4,-2700.0
+R,M4_BrushDrop_T1,T2_VAL,1.13,0.518,0.558,0.3484,-2518.7,-2488.2
+R,M3_Unconstrained_T1T2,T2_VAL,1.085,0.497,0.524,0.1814,-4086.6,-4061.2
