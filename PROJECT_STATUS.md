@@ -1,8 +1,26 @@
 # PROJECT_STATUS — Micromouse STM32F411CEU6
 
-**Ngày cập nhật:** 14/12/2026 (UTC+7). **Nhánh làm việc:** `enc-269` (nâng cấp motor GA12-N20 1500 RPM, encoder `269 PPR`). Đây là hồ sơ ngữ cảnh dự án để agent/chat mới tiếp tục mà không cần đọc toàn bộ lịch sử.
+**Ngày cập nhật:** 16/12/2026 (UTC+7). **Nhánh làm việc:** `phys-modeling` (tách từ `enc-269`: mô hình hóa vật lý hệ thống GA12-N20 `1500 RPM` + encoder `269 PPR` + đo `VM`). Đây là hồ sơ ngữ cảnh dự án để agent/chat mới tiếp tục mà không cần đọc toàn bộ lịch sử.
 
 **Nguyên tắc:** trạng thái *đã bàn giao* chỉ áp dụng trong phạm vi đã kiểm tra; CI PASS không thay thế phép đo trên MCU và encoder có xung không chứng minh đã đo được điện áp/dòng điện. Khi có kết quả mới, cập nhật hồ sơ này và giữ nguyên các log gốc.
+
+## Đo điện áp `VM` qua cầu phân áp `PA7` (`10 kΩ / 4.7 kΩ`) & Hiển thị SPP Dashboard (16/12/2026 — `phys-modeling`)
+
+- **Cấu hình phần cứng & `include/pinout.h`:**
+  - Đường điều khiển LED phát `IR_LED_L90` đã cắt khỏi `PA7` và nối chung sang `PA11` (`IR_LED_R45`, giữ nguyên nhóm quét `IR_PAIR1`).
+  - Cầu phân áp trên `PA7` (`ADC1_IN7`): `VBAT_DIV_R_TOP_OHM = 10000` (`10 kΩ` từ `VM` → `PA7`), `VBAT_DIV_R_BOT_OHM = 4700` (`4.7 kΩ` từ `PA7` → `GND`, giữ nguyên tụ lọc `PA7–GND`), `VBAT_ADC_VREF_MV = 3300` (dải đo tối đa `~10.32 V`).
+- **Firmware (`src/ir_sensor.c`, `include/ir_sensor.h`, `src/main_runtime.c`, `src/motor_load_test.c`):**
+  - `IR_Init()` đặt `PA7` ở `GPIO_Analog` và cấu hình `ADC1` Injected Channel 1 (`JSQR` = kênh `7`, `84` chu kỳ lấy mẫu trong `SMPR2`).
+  - Khi IR đang quét 1 kHz, `IR_CompleteDma()` (`IR_PAIR3_DMA`) đọc `JDR1` và kích `JSWSTART` không chặn cho chu kỳ kế tiếp; khi IR tắt (`IR_IDLE`), `IR_SampleVbat()` đọc từ `main` (`50 Hz` nền và trong `MTEST_Service()`) mà không làm xung đột `DMA2_Stream0`.
+  - Lọc EMA nhẹ (`alpha = 0.25`) cho `vbat_raw` và tính `vbat_mv = IR_VbatRawToMv(raw)`.
+  - Phát `VM,mv=<mV>,raw=<adc>` ngay lúc bắt tay `?` và định kỳ `2 Hz` (`500 ms`) khi không bận `MTEST`; bổ sung `vbat_mv` vào `MTEST,DATA` và `vbat_mv,vbat_min_mv` vào `MTEST,END`.
+- **Host Python & Dashboard (`tools/classic_spp_dashboard.py`, `tools/spp_dual_log.py`):**
+  - Thêm nhãn hiển thị `VM` trực tiếp trên thanh trạng thái đầu cửa sổ (luôn hiện ở mọi mode/tab: xanh `>= 7.40 V`, cam `6.80–7.39 V`, đỏ `< 6.80 V` hoặc `OFF`, reset về `VM: -- V` khi ngắt kết nối), không làm rác Terminal log.
+  - Bổ sung `vbat_mv` vào `MTEST_KEYS` của `spp_dual_log.py` (tương thích ngược log cũ) và hiển thị `VM / min VM` trong tóm tắt kết quả Motor Test.
+- **Trạng thái xác minh tách bạch (16/12/2026):**
+  - *Biên dịch PlatformIO (`PASS`):* `genericSTM32F411CE` (`5.7%` RAM `7,436 B` / `19.5%` Flash `51,248 B`) và `mode_menu_96m` (`47.9%` RAM `62,744 B` / `67.8%` Flash `177,744 B`) đều **SUCCESS**.
+  - *Regression Native C & Python (`PASS`):* `ir_sensor_native_test.py` (kiểm tra `PA7` Analog, `JSQR`, `IR_VbatRawToMv(3333) ≈ 8400 mV`, `IR_SampleVbat()` lúc idle và `IR_CompleteDma()` lúc quét IR), `ir_filter_native_test.py`, `ir_wall_signal_native_test.py`, `mode_menu_native_test.py`, `spp_dual_log_test.py`, `classic_spp_protocol_test.py` (`10/10`), `py_compile` và Tkinter smoke test `Dashboard` (`VM` badge + `MTEST` summary) đều **PASS**.
+  - *Nghiệm thu trên STM32 thật (`ĐẠT phần VM & IR L90/R45`, 16/12/2026):* đã nạp `mode_menu_96m` (`** Verified OK **`), đối chiếu `VM` trên Classic SPP Dashboard với đồng hồ vạn năng khớp (`8.00 V` đồng hồ vs `8.007 V` app, lệch `7 mV` / `< 0.09%`), xác nhận các nút điều khiển hoạt động bình thường và đã nghiệm thu `L90 + R45` phát/thu qua chân chung `PA11` ([log Mode 7 All Sensors](logs/spp_runs/Mode%207%20-%20All%20Sensors%20Test%20-%2020261216_221447_935000_COM5/continuous_data.csv)). *Còn chờ:* test `MTEST` có tải motor kèm log `vbat_mv`, và hiệu chuẩn lại IR Mode 1 nếu dòng phát `L90/R45` thay đổi sau khi nối chung `PA11`.
 
 ## Đồng bộ 269 PPR & Tune Pivot / TurnArc trên 1500 RPM (14/12/2026 — `enc-269`)
 

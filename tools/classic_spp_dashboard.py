@@ -264,6 +264,8 @@ class Dashboard:
         self.baud_value = tk.StringVar(value=str(BAUD))
         self.map_status = tk.StringVar(value=self.maze.status)
         self.rx_count = tk.StringVar(value="0 lines")
+        self.vbat_text = tk.StringVar(value="VM: -- V")
+        self.vbat_mv = None
         self.menu_ready = False
         self.onebox_capable = False
         self.mpu_boot_ok = True
@@ -336,6 +338,10 @@ class Dashboard:
         ttk.Label(info, textvariable=self.status).pack(side="left")
         ttk.Label(info, textvariable=self.rx_count).pack(side="right")
         ttk.Label(info, textvariable=self.rx_byte_count).pack(side="right", padx=(0, 12))
+        self.vbat_label = tk.Label(info, textvariable=self.vbat_text,
+                                   font=("Segoe UI", 9, "bold"),
+                                   fg="#64748b", padx=8, pady=1)
+        self.vbat_label.pack(side="right", padx=(0, 12))
 
         self.tabs = ttk.Notebook(outer)
         self.tabs.pack(fill="both", expand=True)
@@ -1712,7 +1718,30 @@ class Dashboard:
             self.data_filter_combo.configure(state="readonly")
             self.data_filter.set("All")
             self.left_log_frame.configure(text="Continuous data — sensor samples")
+            self._update_vbat_display(None)
         self._update_test_controls()
+
+    def _update_vbat_display(self, mv, raw=None):
+        if mv is None:
+            self.vbat_mv = None
+            self.vbat_text.set("VM: -- V")
+            self.vbat_label.configure(fg="#64748b")
+            return
+        self.vbat_mv = mv
+        volts = mv / 1000.0
+        raw_suffix = f" (raw {raw})" if raw is not None else ""
+        if mv < 1500:
+            self.vbat_text.set(f"VM: {volts:.3f} V (OFF){raw_suffix}")
+            self.vbat_label.configure(fg="#c62828")
+        elif mv < 6800:
+            self.vbat_text.set(f"VM: {volts:.3f} V (LOW!){raw_suffix}")
+            self.vbat_label.configure(fg="#c62828")
+        elif mv < 7400:
+            self.vbat_text.set(f"VM: {volts:.3f} V{raw_suffix}")
+            self.vbat_label.configure(fg="#c76a00")
+        else:
+            self.vbat_text.set(f"VM: {volts:.3f} V{raw_suffix}")
+            self.vbat_label.configure(fg="#1b7f44")
 
     def _mtest_preset(self, mode: int, vl: int, vr: int, dur: int, ramp: int, wheel: int = 0):
         modes = ("0: PWM Step (‰)", "1: Speed PID (PPS)", "2: PWM Ramp (‰)",
@@ -1753,6 +1782,13 @@ class Dashboard:
             f"Yaw max/end: {int(d.get('max_yaw_cd', 0))/100.0:+.2f}°/{int(d.get('end_yaw_cd', 0))/100.0:+.2f}° | "
             f"Cân L/R: {bal:.1f}% | Dir: {dir_ok}"
         )
+        if "vbat_mv" in d:
+            try:
+                vm_end = int(d["vbat_mv"]) / 1000.0
+                vm_min = int(d.get("vbat_min_mv", d["vbat_mv"])) / 1000.0
+                msg += f" | VM: {vm_end:.3f}V (min {vm_min:.3f}V)"
+            except ValueError:
+                pass
         if self.mtest_baseline and self.mtest_baseline is not d:
             bl_l = int(self.mtest_baseline.get("steady_l", 0))
             bl_r = int(self.mtest_baseline.get("steady_r", 0))
@@ -2047,6 +2083,15 @@ class Dashboard:
         self.dgc_dirty=False
 
     def handle_line(self, line: str):
+        if line.startswith("VM,"):
+            f = kv_fields(line)
+            try:
+                mv = int(f["mv"])
+                raw = int(f["raw"]) if "raw" in f else None
+                self._update_vbat_display(mv, raw)
+            except (KeyError, ValueError):
+                pass
+            return
         if line.startswith("DGC,START,"):
             self.dgc_rows=[]
             self.dgc_canvas.grid()
@@ -2716,11 +2761,23 @@ class Dashboard:
             self._update_test_controls()
             self.mtest_summary.set("Từ chối: " + line)
             self.status.set(line)
+        elif line.startswith("MTEST,DATA,"):
+            fields = kv_fields(line)
+            if "vbat_mv" in fields:
+                try:
+                    self._update_vbat_display(int(fields["vbat_mv"]))
+                except ValueError:
+                    pass
         elif line.startswith("MTEST,END,"):
             self.mtest_running = False
             self.reader.motion_lease.clear()
             self._update_test_controls()
             fields = dict(x.split("=", 1) for x in line.split(",")[2:] if "=" in x)
+            if "vbat_mv" in fields:
+                try:
+                    self._update_vbat_display(int(fields["vbat_mv"]))
+                except ValueError:
+                    pass
             self.mtest_last = fields
             self.mtest_summary.set(self._mtest_format_summary(fields))
             self.status.set(f"Motor Test xong ({fields.get('reason', '?')})")
