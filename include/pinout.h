@@ -116,9 +116,9 @@
 #define IR_RX_R90_ADC_CHANNEL   1
 
 /* --- IR EMITTERS (GPIO Output) - Left to Right --- */
-/* 1. Left 90 TX */
+/* 1. Left 90 TX (HW mod: cut from PA7, wired to PA11 shared with R45 TX) */
 #define IR_LED_L90_PORT         GPIOA
-#define IR_LED_L90_PIN          7           /* PA7 */
+#define IR_LED_L90_PIN          11          /* PA11 (shared with IR_LED_R45) */
 
 /* 2. Left 45 TX */
 #define IR_LED_L45_PORT         GPIOB
@@ -134,11 +134,21 @@
 
 /* 5. Right 45 TX */
 #define IR_LED_R45_PORT         GPIOA
-#define IR_LED_R45_PIN          11          /* PA11 */
+#define IR_LED_R45_PIN          11          /* PA11 (also drives IR_LED_L90) */
 
 /* 6. Right 90 TX */
 #define IR_LED_R90_PORT         GPIOA
 #define IR_LED_R90_PIN          12          /* PA12 */
+
+/* ============================================================================ */
+/* BATTERY / VM VOLTAGE SENSE (ADC1_IN7 on freed PA7)                           */
+/* ============================================================================ */
+#define VBAT_ADC_PORT           GPIOA
+#define VBAT_ADC_PIN            7           /* PA7 - ADC1_IN7 (external VM divider) */
+#define VBAT_ADC_CHANNEL        7
+#define VBAT_ADC_VREF_MV        3300UL      /* Nominal VDDA = 3.30 V */
+#define VBAT_DIV_R_TOP_OHM      10000UL     /* 10 kOhm: VM -> PA7 */
+#define VBAT_DIV_R_BOT_OHM      4700UL      /* 4.7 kOhm: PA7 -> GND */
 
 typedef enum {
     IR_L90 = 0, IR_L45 = 1, IR_L0  = 2,

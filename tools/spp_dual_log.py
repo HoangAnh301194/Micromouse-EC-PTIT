@@ -66,7 +66,7 @@ def provisional_wall_threshold(samples, min_samples=20, min_span=40):
     return (p10 + span * 30 // 100, p10 + span * 70 // 100)
 
 
-STATUS_PREFIXES = ("DIAG_REC,", "DIAG,", "MAZE,", "CELL:", "CAL,", "STATUS,", "Mode ", "Selected mode ", "SPP CONNECTED", "W,HELLO",
+STATUS_PREFIXES = ("VM,", "DIAG_REC,", "DIAG,", "MAZE,", "CELL:", "CAL,", "STATUS,", "Mode ", "Selected mode ", "SPP CONNECTED", "W,HELLO",
                    "W,MENU", "W,WAIT", "W,FATAL", "W,START", "W,END",
                    "W,REJECT", "CALIB ", "CALIB...", "READY CAL", "TEST ",
                    "TEST,", "STOP ", "START ", "MAPCFG", "MAPROW", "MAPEND")

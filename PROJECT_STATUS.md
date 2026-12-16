@@ -1,8 +1,19 @@
 # PROJECT_STATUS — Micromouse STM32F411CEU6
 
-**Ngày cập nhật:** 09/12/2026 (UTC+7). **Nhánh làm việc:** `giomuadongbac` (nền log gốc `5241d3a` / firmware `c552fcb`). Đây là hồ sơ ngữ cảnh dự án để agent/chat mới tiếp tục mà không cần đọc toàn bộ lịch sử.
+**Ngày cập nhật:** 16/12/2026 (UTC+7). **Nhánh làm việc:** `giomuadongbac` (nền log gốc `5241d3a` / firmware `c552fcb`, tích hợp mod phần cứng `PA7→PA11` + đo `VM` từ `phys-modeling`). Đây là hồ sơ ngữ cảnh dự án để agent/chat mới tiếp tục mà không cần đọc toàn bộ lịch sử.
 
 **Nguyên tắc:** trạng thái *đã bàn giao* chỉ áp dụng trong phạm vi đã kiểm tra; CI PASS không thay thế phép đo trên MCU và encoder có xung không chứng minh đã đo được điện áp/dòng điện. Khi có kết quả mới, cập nhật hồ sơ này và giữ nguyên các log gốc.
+
+## Chuyển phát IR `L90` (`PA7 → PA11`) & Đo điện áp `VM` qua `PA7` (`10 kΩ / 4.7 kΩ`) (16/12/2026 — `giomuadongbac`)
+
+- **Phạm vi tích hợp từ `phys-modeling` (giữ nguyên `ENCODER_PPR = 1430` của `giomuadongbac`):**
+  - `include/pinout.h`: `IR_LED_L90_PIN = 11` (`PA11`, dùng chung `IR_PAIR1` TX với `IR_LED_R45`); bổ sung `VBAT_ADC_PIN = 7` (`PA7 - ADC1_IN7`), cầu phân áp `10 kΩ / 4.7 kΩ`, `VBAT_ADC_VREF_MV = 3300`.
+  - `src/ir_sensor.c` / `include/ir_sensor.h`: đặt `PA7` ở `GPIO_Analog`, đọc `ADC1_IN7` qua Injected Channel 1 (`JSQR` / `JDR1`) cả khi IR quét `1 kHz` (`IR_CompleteDma`) lẫn lúc `IR_IDLE` (`IR_SampleVbat`), lọc EMA `alpha = 0.25`.
+  - `src/main_runtime.c`: phát `VM,mv=<mV>,raw=<adc>` khi bắt tay `?` và định kỳ `2 Hz` (`500 ms`).
+  - `tools/classic_spp_dashboard.py` & `tools/spp_dual_log.py`: hiển thị `VM` 3 chữ số thập phân (`:.3f V`) trên thanh trạng thái đầu cửa sổ (ẩn khỏi Terminal log).
+- **Trạng thái xác minh tách bạch (16/12/2026):**
+  - Phần cứng mod `PA7/PA11` & cầu phân áp `VM` đã được nghiệm thu trên bản build `phys-modeling`/`enc-269` (`8.00 V` đồng hồ vs `8.007 V` app; `L90/R45` xác nhận trên `Mode 7 - All Sensors Test`).
+  - *Trên `giomuadongbac`:* đã qua biên dịch PlatformIO (`genericSTM32F411CE`, `mode_menu_96m`) và regression native/Python; chưa nạp riêng nhánh `giomuadongbac` xuống STM32.
 
 ## Tối giản Export/Import ASCII Map — Phương án C (`MAP1` + `w...;`, 10/12/2026 — `giomuadongbac`)
 

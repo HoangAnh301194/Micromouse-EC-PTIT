@@ -92,12 +92,12 @@ JDY-33 USART2 and USART1 debug telemetry is formatted in the main loop. MPU6050 
 - TIM5 -> `system_timer.c`
 - TIM10 -> `ir_sensor.c`
 - TIM11 -> `control.c`
-- ADC1 + DMA2 Stream0 -> `ir_sensor.c`
+- ADC1 + DMA2 Stream0 -> `ir_sensor.c` (also keeps freed `PA7` / `VBAT_ADC` in Analog mode for `ADC1_IN7` VM sense)
 - I2C1 -> `i2c.c`
 - MPU6050 logic -> `mpu6050.c`
 - USART2/JDY-33 -> `bt_debug.c`
 
-`include/pinout.h` remains the fixed PCB wiring definition and is not changed by this refactor.
+`include/pinout.h` defines the active PCB wiring (`phys-modeling` hardware mod: `IR_LED_L90` cut from `PA7` and wired to `PA11` shared with `IR_LED_R45` in `IR_PAIR1`; `PA7` reassigned to `VBAT_ADC` / `ADC1_IN7` for external `VM` voltage divider).
 
 TIM10 and TIM11 derive their prescalers from the current RCC clock configuration rather than assuming a fixed 96 MHz timer clock.
 
