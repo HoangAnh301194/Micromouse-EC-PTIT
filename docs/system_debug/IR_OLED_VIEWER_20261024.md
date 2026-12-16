@@ -24,7 +24,7 @@ python -m platformio run -e genericSTM32F411CE -t upload
 ## Electrical/peripheral paths
 - STM32F411 CEU6 @ nominal 96MHz clock, HSI trim25.
 - **IR receivers:** PB1=L90, PB0=L45, PA6=L0, PA5=R0, PA4=R45, PA1=R90.
-- **IR emitters:** PA7=L90, PB10=L45, PB2=L0, PA8=R0, PA11=R45, PA12=R90.
+- **IR emitters:** PB10=L45, PB2=L0, PA8=R0, PA11=R45+L90 (shared `IR_PAIR1` TX on `phys-modeling` hardware mod; PA7 freed for `VBAT_ADC` / `ADC1_IN7`), PA12=R90. *(Historical pre-mod PCB: PA7=L90, PA11=R45.)*
 - **Sampling:** existing TIM10 sequencer + ADC1/DMA2_Stream0. For each scan
   the code first captures ambient-light ADC values with emitters OFF,
   then lights emitter pairs and computes

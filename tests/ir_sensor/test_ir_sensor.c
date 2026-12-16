@@ -22,7 +22,14 @@ static uint32_t fake_us;
 static uint32_t enabled_irqs[64];
 static uint32_t priorities[64];
 
-uint32_t micros(void) { return fake_us; }
+uint32_t micros(void)
+{
+    if ((test_adc1.CR2 & ADC_CR2_JSWSTART) != 0U) {
+        test_adc1.CR2 &= ~ADC_CR2_JSWSTART;
+        test_adc1.SR |= ADC_SR_JEOC;
+    }
+    return fake_us;
+}
 uint32_t Board_GetAPB2TimerClockHz(void) { return 96000000U; }
 void NVIC_SetPriority(int32_t irq, uint32_t priority)
 {
@@ -94,6 +101,25 @@ static void test_complete_scan(void)
     assert((test_adc_common.CCR & ADC_CCR_ADCPRE) == ADC_CCR_ADCPRE_0);
     assert(enabled_irqs[DMA2_Stream0_IRQn] == 1U);
     assert(priorities[DMA2_Stream0_IRQn] == 2U);
+    /* Verify PA7 (freed for VM sense) is Analog and PA11 (shared L90/R45 TX) is Output. */
+    assert((test_gpio_a.MODER & (3UL << (VBAT_ADC_PIN * 2U))) ==
+           (3UL << (VBAT_ADC_PIN * 2U)));
+    assert((test_gpio_a.PUPDR & (3UL << (VBAT_ADC_PIN * 2U))) == 0U);
+    assert((test_gpio_a.MODER & (3UL << (IR_LED_R45_PIN * 2U))) ==
+           (1UL << (IR_LED_R45_PIN * 2U)));
+    assert((test_gpio_a.BSRR & ((1UL << VBAT_ADC_PIN) | (1UL << (VBAT_ADC_PIN + 16U)))) == 0U);
+    assert(test_adc1.JSQR == ((uint32_t)VBAT_ADC_CHANNEL << 15));
+
+    /* Idle VM measurement via ADC1 injected channel (10k / 4.7k divider). */
+    assert(IR_VbatRawToMv(3333U) >= 8395U && IR_VbatRawToMv(3333U) <= 8405U);
+    test_adc1.JDR1 = 3333U;
+    IR_SampleVbat();
+    {
+        uint16_t vm_mv = 0U, vm_raw = 0U;
+        assert(IR_GetVbatSnapshot(&vm_mv, &vm_raw) == 1U);
+        assert(vm_raw == 3333U);
+        assert(vm_mv >= 8395U && vm_mv <= 8405U);
+    }
 
     IR_StartScan();
     IR_StartScan(); /* Duplicate request must not launch a second conversion. */
@@ -106,18 +132,26 @@ static void test_complete_scan(void)
     assert((test_dma_stream0.CR & DMA_SxCR_EN) != 0U);
     dma_complete();
     tim10_tick(); /* Pair 1 emitters on. */
+    assert((test_gpio_a.BSRR & (1UL << IR_LED_R45_PIN)) != 0U);
+    assert((test_gpio_a.BSRR & ((1UL << VBAT_ADC_PIN) | (1UL << (VBAT_ADC_PIN + 16U)))) == 0U);
     tim10_tick(); /* Start pair 1 DMA. */
     assert((test_dma_stream0.CR & DMA_SxCR_EN) != 0U);
     dma_complete();
+    assert((test_gpio_a.BSRR & (1UL << (IR_LED_R45_PIN + 16U))) != 0U);
+    assert((test_gpio_a.BSRR & ((1UL << VBAT_ADC_PIN) | (1UL << (VBAT_ADC_PIN + 16U)))) == 0U);
     tim10_tick(); /* Pair 2 emitters on. */
     tim10_tick(); /* Start pair 2 DMA. */
     dma_complete();
     tim10_tick(); /* Pair 3 emitters on. */
     tim10_tick(); /* Start pair 3 DMA. */
     assert(IR_IsReady() == 0U);
+    test_adc1.SR |= ADC_SR_JEOC;
+    test_adc1.JDR1 = 2936U;
     dma_complete();
 
     assert(IR_IsReady() == 1U);
+    assert((test_adc1.CR2 & ADC_CR2_JSWSTART) != 0U);
+    assert(IR_GetVbatMv() > 0U && IR_GetVbatMv() < 8400U);
     assert(IR_GetLatest(&sample) == 1U);
     assert(sample.scan_count == 1U);
     assert(sample.completed_us == fake_us);

@@ -39,6 +39,10 @@ static volatile uint32_t scan_count = 0;
 static volatile uint32_t completed_us = 0U;
 static volatile uint32_t scan_started_us = 0U;
 static volatile uint32_t dma_started_us = 0U;
+static volatile uint16_t vbat_raw = 0U;
+static volatile uint16_t vbat_mv = 0U;
+static volatile uint8_t vbat_valid = 0U;
+static uint32_t vbat_ema_x256 = 0U;
 #if defined(INTEGRATION_DIAG) || defined(IR_FILTER_DIAG)
 static uint16_t ambient_work[IR_SENSOR_COUNT];
 static uint16_t emitter_work[IR_SENSOR_COUNT];
@@ -80,6 +84,31 @@ static void AllEmittersOff(void)
     IR_LED_OFF(IR_LED_R0_PORT, IR_LED_R0_PIN);
     IR_LED_OFF(IR_LED_R45_PORT, IR_LED_R45_PIN);
     IR_LED_OFF(IR_LED_R90_PORT, IR_LED_R90_PIN);
+}
+
+uint16_t IR_VbatRawToMv(uint16_t raw)
+{
+    uint64_t num = (uint64_t)(raw & 0x0FFFU) * (uint64_t)VBAT_ADC_VREF_MV *
+                   (uint64_t)(VBAT_DIV_R_TOP_OHM + VBAT_DIV_R_BOT_OHM);
+    uint64_t den = 4095ULL * (uint64_t)VBAT_DIV_R_BOT_OHM;
+    return (uint16_t)((num + (den >> 1)) / den);
+}
+
+static void Vbat_RecordRaw(uint16_t raw)
+{
+    uint16_t clamped = raw & 0x0FFFU;
+    uint32_t target_x256 = (uint32_t)clamped << 8;
+    uint16_t filtered_raw;
+    if (!vbat_valid) {
+        vbat_ema_x256 = target_x256;
+    } else {
+        int32_t diff = (int32_t)target_x256 - (int32_t)vbat_ema_x256;
+        vbat_ema_x256 = (uint32_t)((int32_t)vbat_ema_x256 + (diff / 4));
+    }
+    filtered_raw = (uint16_t)((vbat_ema_x256 + 128U) >> 8);
+    vbat_raw = filtered_raw;
+    vbat_mv = IR_VbatRawToMv(filtered_raw);
+    vbat_valid = 1U;
 }
 
 static uint8_t ADC_StartDma(void)
@@ -195,6 +224,11 @@ static void IR_CompleteDma(void)
         scan_count++;
         completed_us = now;
         TIM10->CR1 &= ~TIM_CR1_CEN;
+        if ((ADC1->SR & ADC_SR_JEOC) != 0U) {
+            Vbat_RecordRaw((uint16_t)ADC1->JDR1);
+            ADC1->SR &= ~ADC_SR_JEOC;
+        }
+        ADC1->CR2 |= ADC_CR2_JSWSTART;
 #if defined(INTEGRATION_DIAG) || defined(IR_FILTER_DIAG)
         {
             for (i = 0U; i < IR_SENSOR_COUNT; i++) {
@@ -242,6 +276,8 @@ static void ADC_DMA_Init(void)
                  ((uint32_t)adc_channels[3] << 15) |
                  ((uint32_t)adc_channels[4] << 20) |
                  ((uint32_t)adc_channels[5] << 25);
+    /* Single injected conversion (JL=0 -> JSQ4[19:15]) for PA7 VM sense. */
+    ADC1->JSQR = ((uint32_t)VBAT_ADC_CHANNEL << 15);
 
     ADC1->CR2 |= ADC_CR2_ADON;
     while (wait--) {
@@ -301,6 +337,8 @@ void IR_Init(void)
     GPIO_Analog(IR_RX_R0_PORT, IR_RX_R0_PIN);
     GPIO_Analog(IR_RX_R45_PORT, IR_RX_R45_PIN);
     GPIO_Analog(IR_RX_R90_PORT, IR_RX_R90_PIN);
+    /* Keep freed PA7 in analog mode for the external VM divider (ADC1_IN7). */
+    GPIO_Analog(VBAT_ADC_PORT, VBAT_ADC_PIN);
 
     AllEmittersOff();
 
@@ -311,6 +349,10 @@ void IR_Init(void)
     }
     scan_count = 0U;
     completed_us = 0U;
+    vbat_raw = 0U;
+    vbat_mv = 0U;
+    vbat_valid = 0U;
+    vbat_ema_x256 = 0U;
 #if defined(INTEGRATION_DIAG) || defined(IR_FILTER_DIAG)
     diagnostics = (IR_Diagnostics_t){0};
 #endif
@@ -377,6 +419,72 @@ uint8_t IR_GetLatest(IR_Data_t *out)
     out->completed_us = completed_us;
     state = IR_IDLE;
     return 1U;
+}
+
+void IR_SampleVbat(void)
+{
+    uint32_t primask;
+    uint8_t started = 0U;
+    uint32_t start_us;
+    uint32_t spins;
+
+    if (state != IR_IDLE) return;
+
+    if ((ADC1->CR2 & ADC_CR2_ADON) == 0U) {
+        primask = __get_PRIMASK();
+        __disable_irq();
+        if (state == IR_IDLE) {
+            ADC1->CR2 |= ADC_CR2_ADON;
+        }
+        if (!primask) __enable_irq();
+        start_us = micros();
+        spins = 1000U;
+        while (--spins > 0U && (uint32_t)(micros() - start_us) < 5U) {}
+    }
+
+    primask = __get_PRIMASK();
+    __disable_irq();
+    if (state == IR_IDLE && (ADC1->CR2 & ADC_CR2_ADON) != 0U) {
+        ADC1->SR &= ~ADC_SR_JEOC;
+        ADC1->CR2 |= ADC_CR2_JSWSTART;
+        started = 1U;
+    }
+    if (!primask) __enable_irq();
+
+    if (!started) return;
+
+    start_us = micros();
+    spins = 10000U;
+    while ((ADC1->SR & ADC_SR_JEOC) == 0U && --spins > 0U &&
+           (uint32_t)(micros() - start_us) < 50U) {}
+
+    if ((ADC1->SR & ADC_SR_JEOC) != 0U) {
+        primask = __get_PRIMASK();
+        __disable_irq();
+        if ((ADC1->SR & ADC_SR_JEOC) != 0U) {
+            Vbat_RecordRaw((uint16_t)ADC1->JDR1);
+            ADC1->SR &= ~ADC_SR_JEOC;
+        }
+        if (!primask) __enable_irq();
+    }
+}
+
+uint8_t IR_GetVbatSnapshot(uint16_t *mv, uint16_t *raw)
+{
+    uint32_t primask = __get_PRIMASK();
+    uint8_t valid;
+    __disable_irq();
+    valid = vbat_valid;
+    if (mv) *mv = vbat_mv;
+    if (raw) *raw = vbat_raw;
+    if (!primask) __enable_irq();
+    return valid;
+}
+
+uint16_t IR_GetVbatMv(void)
+{
+    uint16_t mv = 0U;
+    return IR_GetVbatSnapshot(&mv, 0) ? mv : 0U;
 }
 
 #if defined(INTEGRATION_DIAG) || defined(IR_FILTER_DIAG)

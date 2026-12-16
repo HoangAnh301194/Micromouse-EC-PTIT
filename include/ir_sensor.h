@@ -49,4 +49,9 @@ void IR_Stop(void);
 uint8_t IR_IsReady(void);
 uint8_t IR_GetLatest(IR_Data_t *out);
 
+uint16_t IR_VbatRawToMv(uint16_t raw);
+void IR_SampleVbat(void);
+uint8_t IR_GetVbatSnapshot(uint16_t *mv, uint16_t *raw);
+uint16_t IR_GetVbatMv(void);
+
 #endif

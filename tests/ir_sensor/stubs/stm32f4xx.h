@@ -20,7 +20,7 @@ typedef struct {
 } RCC_TypeDef;
 
 typedef struct {
-    volatile uint32_t CR1, CR2, SMPR1, SMPR2, SQR1, SQR3, DR, SR;
+    volatile uint32_t CR1, CR2, SMPR1, SMPR2, SQR1, SQR3, JSQR, JDR1, DR, SR;
 } ADC_TypeDef;
 
 typedef struct {
@@ -68,7 +68,9 @@ extern DWT_TypeDef test_dwt;
 #define ADC_CR2_DMA  (1UL << 14)
 #define ADC_CR2_DDS  (1UL << 9)
 #define ADC_CR2_ADON (1UL << 0)
+#define ADC_CR2_JSWSTART (1UL << 22)
 #define ADC_CR2_SWSTART (1UL << 30)
+#define ADC_SR_JEOC (1UL << 2)
 #define ADC_SR_OVR (1UL << 5)
 #define ADC_CCR_ADCPRE (3UL << 16)
 #define ADC_CCR_ADCPRE_0 (1UL << 16)

@@ -717,6 +717,7 @@ int Main_Runtime(void)
     uint32_t last_onebox_log_ms = 0U;
     IRC_Context ir_calibration;
     uint32_t last_cal_live_ms=0U, last_dashboard_ms=0U;
+    uint32_t last_vbat_sample_ms=0U, last_vbat_tx_ms=0U;
     uint8_t mpu_ready_reported = 0U;
     uint8_t mpu_cal_report = 0U;
     uint32_t mpu_health_ms = 0U;
@@ -865,6 +866,17 @@ int Main_Runtime(void)
 #if defined(MODE_MENU_ONLY)
         if (mpu_status == MPU6050_OK)
             MPU6050_Update(&mpu); /* Keep async acquisition alive from boot. */
+        if ((uint32_t)(now - last_vbat_sample_ms) >= 20U) {
+            last_vbat_sample_ms = now;
+            IR_SampleVbat();
+        }
+        if (!MTEST_Busy() && (uint32_t)(now - last_vbat_tx_ms) >= 500U) {
+            uint16_t vm_mv = 0U, vm_raw = 0U;
+            last_vbat_tx_ms = now;
+            if (IR_GetVbatSnapshot(&vm_mv, &vm_raw)) {
+                BT_Printf("VM,mv=%u,raw=%u\r\n", (unsigned)vm_mv, (unsigned)vm_raw);
+            }
+        }
 #else
         MPU6050_Update(&mpu); /* Main-context IRQ-driven Policy B. */
 #endif
@@ -911,6 +923,13 @@ int Main_Runtime(void)
                 BT_Printf("TEST,RESOURCES,IR=%u,MPU=%u,ENC=%u,MOTOR=%u\r\n",
                     (unsigned)!!(test_resource_mask & TEST_RES_IR), (unsigned)!!(test_resource_mask & TEST_RES_MPU),
                     (unsigned)!!(test_resource_mask & TEST_RES_ENCODER), (unsigned)!!(test_resource_mask & TEST_RES_MOTOR));
+                IR_SampleVbat();
+                {
+                    uint16_t vm_mv = 0U, vm_raw = 0U;
+                    if (IR_GetVbatSnapshot(&vm_mv, &vm_raw)) {
+                        BT_Printf("VM,mv=%u,raw=%u\r\n", (unsigned)vm_mv, (unsigned)vm_raw);
+                    }
+                }
                 if (mode_menu.page==MODE_MENU_PAGE_MPU && mode_menu.active_encoder_option==MODE_MENU_MPU_PID) {
                     BT_SendString("Selected mpu option 6: MPU PID Tuning\r\n");
                     PidMenu_ReportMotion("VALUES");

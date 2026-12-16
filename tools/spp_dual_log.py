@@ -25,7 +25,7 @@ MAZE_LEGACY_KEYS = ('ms','mode','st','x','y','dir','l0','r0','l90','r90','wl','w
 MAZE_DIAG_IR_KEYS = ('l45','r45')
 MAZE_KEYS = MAZE_LEGACY_KEYS + MAZE_DIAG_IR_KEYS
 MTEST_LEGACY_KEYS = ("t_ms", "pwm_l", "pwm_r", "pps_l", "pps_r", "cnt_l", "cnt_r", "ref_l", "ref_r")
-MTEST_KEYS = MTEST_LEGACY_KEYS + ("yaw_cd",)
+MTEST_KEYS = MTEST_LEGACY_KEYS + ("yaw_cd", "vbat_mv")
 DATA_PREFIXES = ("DGC_CSV,", "LC_CAL_CSV,", "MAZE_CSV,", "MTEST,DATA,", "DW_CSV,", "DW,CAL_SAMPLE,", "FA_CSV,", "FA,CAL_SAMPLE,", "TURN_CSV,", "TURN_OBS,", "DIAG_CSV,", "CAL_IR,", "PIVOT_CSV,", "MPU,", "IR,", "ENC,", "ALL,", "ONEBOX_CSV,", "ENC_CSV,", "CSV,", "DATA,", "MW,", "WI,", "WS,")
 MENU_NAVIGATION_PREFIXES = (
     "Mode ", "Selected mode ", "System Test ", "System Test:",
@@ -69,7 +69,7 @@ def provisional_wall_threshold(samples, min_samples=20, min_span=40):
     return (p10 + span * 30 // 100, p10 + span * 70 // 100)
 
 
-STATUS_PREFIXES = ("DIAG_REC,", "DIAG,", "MAZE,", "MTEST,START,", "MTEST,END,", "MTEST,REJECT,", "CELL:", "CAL,", "STATUS,", "Mode ", "Selected mode ", "SPP CONNECTED", "W,HELLO",
+STATUS_PREFIXES = ("VM,", "DIAG_REC,", "DIAG,", "MAZE,", "MTEST,START,", "MTEST,END,", "MTEST,REJECT,", "CELL:", "CAL,", "STATUS,", "Mode ", "Selected mode ", "SPP CONNECTED", "W,HELLO",
                    "W,MENU", "W,WAIT", "W,FATAL", "W,START", "W,END",
                    "W,REJECT", "CALIB ", "CALIB...", "READY CAL", "TEST ",
                    "TEST,", "STOP ", "START ", "MAPCFG", "MAPROW", "MAPEND")
@@ -271,6 +271,8 @@ def sensor_test_csv(line, host_time=None):
         if not all(_DECIMAL.fullmatch(fields.get(k, "")) for k in MTEST_LEGACY_KEYS):
             return None
         if "yaw_cd" in fields and not _DECIMAL.fullmatch(fields["yaw_cd"]):
+            return None
+        if "vbat_mv" in fields and not _DECIMAL.fullmatch(fields["vbat_mv"]):
             return None
         return ("MTEST", MTEST_KEYS, tuple(fields.get(k, "0") for k in MTEST_KEYS))
     if line.startswith(("FA_CSV,", "FA,CAL_SAMPLE,")):
