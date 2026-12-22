@@ -10,6 +10,7 @@
 #include "inverse_dynamics_ctrl.h"
 #include "ir_sensor.h"
 #include "mode_test_resources.h"
+#include "motion_profile_ctrl.h"
 #include "motor.h"
 #include "system_timer.h"
 #include "vm_comp.h"
@@ -30,7 +31,8 @@
 #define MTEST_MODE_HR_STAIR       14U
 #define MTEST_MODE_HR_SHORT_BRAKE 15U
 #define MTEST_MODE_HR_INVDYN      16U
-#define MTEST_MODE_HR_MAX         16U
+#define MTEST_MODE_HR_MPROF       17U
+#define MTEST_MODE_HR_MAX         17U
 #define MTEST_HR_CAP              1200U
 
 #define MTEST_MIN_DUR_MS          200U
@@ -128,6 +130,7 @@ static OneBoxSpeedPid pid_l;
 static OneBoxSpeedPid pid_r;
 static VMCompState inv_vm;
 static InvDynState inv_ctrl;
+static MProfState mprof_ctrl;
 static float inv_v_ref_m_s = 0.0f;
 static float inv_w_ref_rad_s = 0.0f;
 
@@ -288,6 +291,20 @@ static uint8_t StartRun(uint8_t mode, int32_t vl, int32_t vr,
                 return 0U;
             }
             init_yaw = snap.yaw_deg;
+        } else if (mode == MTEST_MODE_HR_MPROF) {
+            /* wheel=0: Straight (vl=dist_mm, vr=v_max_mm_s, p3=timeout_ms, p4=accel_cm_s2)
+             * wheel=1: Pivot    (vl=angle_deg, vr=w_max_dps, p3=timeout_ms, p4=alpha_10dps2)
+             * wheel=2: Slalom   (vl=v_turn_mm_s, vr=angle_deg, p3=timeout_ms, p4=r_min_mm) */
+            if (wheel > 2U || vl == 0 || vr == 0) return 0U;
+            if (wheel == 0U && (vl < -1500L || vl > 1500L || vr < 50L || vr > 1500L)) return 0U;
+            if (wheel == 1U && (vl < -360L || vl > 360L || vr < 45L || vr > 1080L)) return 0U;
+            if (wheel == 2U && (vl < 80L || vl > 1200L || vr < -180L || vr > 180L || p4 < 30U || p4 > 400U)) return 0U;
+            if (!mtest_mpu || !mtest_mpu->calibrated ||
+                !MPU6050_GetSnapshot(mtest_mpu, &snap) || !snap.valid ||
+                (uint32_t)(micros() - snap.completed_us) > 5000U) {
+                return 0U;
+            }
+            init_yaw = snap.yaw_deg;
         } else {
             if (vl < -MTEST_MAX_PWM_PM || vl > MTEST_MAX_PWM_PM ||
                 vr < -MTEST_MAX_PWM_PM || vr > MTEST_MAX_PWM_PM) return 0U;
@@ -307,7 +324,7 @@ static uint8_t StartRun(uint8_t mode, int32_t vl, int32_t vr,
         UnlockIRQ(p);
         return 0U;
     }
-    if (mode == MTEST_MODE_HR_STAIR || mode == MTEST_MODE_HR_INVDYN) {
+    if (mode == MTEST_MODE_HR_STAIR || mode == MTEST_MODE_HR_INVDYN || mode == MTEST_MODE_HR_MPROF) {
         Motor_SetSlewRates(1000U, 1000U);
     } else if ((mode == MTEST_MODE_HR_STEP_COAST ||
                 mode == MTEST_MODE_HR_REVERSE ||
@@ -331,6 +348,40 @@ static uint8_t StartRun(uint8_t mode, int32_t vl, int32_t vr,
         VMComp_Init(&inv_vm, 0.05f, 7.40f);
         inv_v_ref_m_s = 0.0f;
         inv_w_ref_rad_s = 0.0f;
+    } else if (mode == MTEST_MODE_HR_MPROF) {
+        int32_t cl0 = Encoder_GetLeftCount();
+        int32_t cr0 = Encoder_GetRightCount();
+        float yaw0_rad = init_yaw * (3.14159265f / 180.0f);
+        uint8_t ok = 0U;
+        MProf_Init(&mprof_ctrl, 0, 0);
+        VMComp_Init(&inv_vm, 0.05f, 7.40f);
+        if (wheel == 0U) {
+            float acc = (p4 >= 20U) ? ((float)p4 * 0.01f) : 2.50f;
+            ok = MProf_StartStraight(&mprof_ctrl, cl0, cr0, yaw0_rad,
+                                     (float)vl * 0.001f, 0.0f, (float)vr * 0.001f, 0.0f,
+                                     acc, acc);
+        } else if (wheel == 1U) {
+            float al_rad = ((p4 >= 20U) ? ((float)p4 * 10.0f) : 2200.0f) * (3.14159265f / 180.0f);
+            ok = MProf_StartPivot(&mprof_ctrl, cl0, cr0, yaw0_rad,
+                                  (float)vl * (3.14159265f / 180.0f),
+                                  (float)vr * (3.14159265f / 180.0f),
+                                  al_rad, al_rad);
+        } else if (wheel == 2U) {
+            ok = MProf_StartArc(&mprof_ctrl, cl0, cr0, yaw0_rad,
+                                0.025f,
+                                (float)vr * (3.14159265f / 180.0f),
+                                (float)p4 * 0.001f,
+                                0.035f,
+                                (float)vl * 0.001f,
+                                2.50f,
+                                1U);
+        }
+        if (!ok) {
+            Motor_LockOutputs();
+            Motor_SetSlewRates(20U, 30U);
+            UnlockIRQ(p);
+            return 0U;
+        }
     }
     OneBoxSpeedPid_Reset(&pid_l);
     OneBoxSpeedPid_Reset(&pid_r);
@@ -753,6 +804,50 @@ void MTEST_Tick(void)
         /* Log references inside ref_l (mm/s) and ref_r (deg/s) for debug analysis. */
         ref_l = (int32_t)(inv_v_ref_m_s * 1000.0f);
         ref_r = (int32_t)(inv_w_ref_rad_s * (180.0f / 3.14159265f));
+    } else if (test_mode == MTEST_MODE_HR_MPROF) {
+        float v_meas_m_s = 0.5f * (sl_f + sr_f) * 0.000397079f;
+        float w_meas_rad_s = gz_dps * (3.14159265f / 180.0f);
+        float cur_yaw_rad = prev_yaw_deg * (3.14159265f / 180.0f);
+        MProfOutput mout;
+
+        if (!mpu_ok) {
+            FinishISR(6U);
+            return;
+        }
+        if (cur_vbat_mv > 0U) {
+            VMComp_UpdateMv(&inv_vm, cur_vbat_mv, tick_ms);
+        }
+        MProf_Step(&mprof_ctrl, cl, cr, v_meas_m_s, cur_yaw_rad, w_meas_rad_s,
+                   &inv_vm, tick_ms, 0.001f, &mout);
+        pwm_l = mout.inner_out.pwm_l;
+        pwm_r = mout.inner_out.pwm_r;
+        /* Log ref_l = s_ref (0.1 mm), ref_r = theta_ref (0.01 deg = centi-deg) */
+        ref_l = (int32_t)(mout.s_ref_m * 10000.0f);
+        ref_r = (int32_t)(mout.theta_ref_rad * (18000.0f / 3.14159265f));
+
+        if (mout.status == MPROF_STATUS_FAULT_STALL || mout.status == MPROF_STATUS_FAULT_ARG) {
+            FinishISR(3U);
+            return;
+        }
+        if (mout.status == MPROF_STATUS_DONE) {
+            Motor_SetPairPermille(0, 0);
+            if (hr_count < MTEST_HR_CAP) {
+                MTestHRSample *hs = &hr_buf[hr_count++];
+                hs->t_ms = tick_ms;
+                hs->pwm_l = 0;
+                hs->pwm_r = 0;
+                hs->pps_l = (int16_t)ClampF(sl_f, -32000.0f, 32000.0f);
+                hs->pps_r = (int16_t)ClampF(sr_f, -32000.0f, 32000.0f);
+                hs->cnt_l = dl;
+                hs->cnt_r = dr;
+                hs->ref_l = (int16_t)ClampF((float)ref_l, -32000.0f, 32000.0f);
+                hs->ref_r = (int16_t)ClampF((float)ref_r, -32000.0f, 32000.0f);
+                hs->yaw_cd = yaw_cd;
+                hs->vbat_mv = cur_vbat_mv;
+            }
+            FinishISR(1U);
+            return;
+        }
     } else if (test_mode == MTEST_MODE_PWM_RAMP && ramp_ms > 0U && tick_ms < ramp_ms) {
         pwm_l = (int16_t)((target_l * (int32_t)tick_ms) / (int32_t)ramp_ms);
         pwm_r = (int16_t)((target_r * (int32_t)tick_ms) / (int32_t)ramp_ms);

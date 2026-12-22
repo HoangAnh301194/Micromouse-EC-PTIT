@@ -30,8 +30,9 @@ void InvDyn_DefaultParams(InvDynParams *p)
     p->kA_long_v_s2_rad = 0.01204f;
     p->v_eps_m_s = 0.04f;
 
-    /* Phase 2.2 unclipped IMU yaw fit (per wheel u_yaw = (u_r - u_l)/2). */
+    /* Phase 2.2 unclipped IMU yaw fit + Phase 2.3 rolling-turn scrub reduction. */
     p->kS_yaw_v = 0.459f;
+    p->kS_yaw_rolling_v = 0.220f;
     p->kA_yaw_v_s2_rad = 0.01857f;
     p->w_eps_rad_s = 0.50f;
 
@@ -78,6 +79,8 @@ void InvDyn_Step(InvDynState *st,
     float wheel_w_long;
     float wheel_a_long;
     float wheel_w_yaw;
+    float roll_blend;
+    float ks_yaw_eff;
     float u_ff_long;
     float u_ff_yaw;
     float u_ff_r;
@@ -125,7 +128,15 @@ void InvDyn_Step(InvDynState *st,
               + p->kV_wheel_v_s_rad * wheel_w_long
               + p->kA_long_v_s2_rad * wheel_a_long;
 
-    u_ff_yaw = p->kS_yaw_v * SafeTanh(ref->omega_ref_rad_s, p->w_eps_rad_s)
+    /* Smoothly blend static pivot scrub (kS_yaw_v) -> rolling scrub (kS_yaw_rolling_v)
+     * as forward speed increases, eliminating the ~5% tight-radius bias seen in Phase 2.3
+     * while keeping v_ref == 0 pivot feedforward 100% identical. */
+    roll_blend = SafeTanh(fabsf(ref->v_ref_m_s), 0.12f);
+    roll_blend *= roll_blend;
+    ks_yaw_eff = p->kS_yaw_v * (1.0f - roll_blend)
+               + ((p->kS_yaw_rolling_v > 0.0f) ? p->kS_yaw_rolling_v : p->kS_yaw_v) * roll_blend;
+
+    u_ff_yaw = ks_yaw_eff * SafeTanh(ref->omega_ref_rad_s, p->w_eps_rad_s)
              + p->kV_wheel_v_s_rad * wheel_w_yaw
              + p->kA_yaw_v_s2_rad * ref->alpha_ref_rad_s2;
 

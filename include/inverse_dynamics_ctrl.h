@@ -37,7 +37,8 @@ typedef struct {
     float v_eps_m_s;            /* tanh smoothing width near 0 m/s */
 
     /* Effective yaw feedforward (per wheel diff: u_yaw = (u_r - u_l) / 2) */
-    float kS_yaw_v;             /* Yaw scrub friction voltage per wheel (V) */
+    float kS_yaw_v;             /* Static pivot yaw scrub friction voltage per wheel (V) */
+    float kS_yaw_rolling_v;     /* Rolling-turn yaw scrub voltage when |v_ref| > 0 (V) */
     float kA_yaw_v_s2_rad;      /* Effective yaw inertia voltage per wheel (V*s^2/rad) */
     float w_eps_rad_s;          /* tanh smoothing width near 0 rad/s */
 

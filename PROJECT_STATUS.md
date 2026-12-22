@@ -4,6 +4,23 @@
 
 **Nguyên tắc:** trạng thái *đã bàn giao* chỉ áp dụng trong phạm vi đã kiểm tra; CI PASS không thay thế phép đo trên MCU và encoder có xung không chứng minh đã đo được điện áp/dòng điện. Khi có kết quả mới, cập nhật hồ sơ này và giữ nguyên các log gốc.
 
+## Tầng 5 — Outer Closed-Loop Motion Profiler & Kanayama Controller (`v17`, 23/12/2026 — `phys-modeling`)
+
+- **Phạm vi & mã nguồn (pure-C, SI, opt-in):**
+  - [motion_profile_ctrl.h](include/motion_profile_ctrl.h) / [motion_profile_ctrl.c](src/motion_profile_ctrl.c): chuyển thể kiến trúc Type6 (`SetIdeal_*`, `path_follow_class`, `motion_post_control`) kèm 4 nâng cấp: đường bao giảm tốc liên tục + khóa `SETTLE` vị trí/góc (thay bậc thềm `0.15 m/s`), khóa chống trôi dọc khi Pivot, cua mềm Slalom raised-cosine `C¹` tự giới hạn vòng tròn ma sát (`a_long ≤ 3.2`, `a_lat ≤ 2.7 m/s²`), bám 2D Kanayama, và cổng `MProf_SetWallCorrection()` cho Tầng 6 IR.
+  - [inverse_dynamics_ctrl.h](include/inverse_dynamics_ctrl.h) / [inverse_dynamics_ctrl.c](src/inverse_dynamics_ctrl.c): thêm `kS_yaw_rolling_v = 0.220 V` trộn mượt theo `tanh²(|v_ref|/0.12)` để khử độ gắt bán kính `~5%` khi vừa tiến vừa cua.
+  - [motor_load_test.c](src/motor_load_test.c): thêm `MTEST_MODE_HR_MPROF = 17U` (`v17`) hỗ trợ Straight (`wheel=0`), Pivot (`wheel=1`), Slalom Arc (`wheel=2`).
+- **Trạng thái xác minh tách bạch (23/12/2026):**
+  - *Native C Unit & 2-DOF Simulation (`-std=c11 -Wall -Wextra -Werror`, `PASS`):* [motion_profile_native_test.py](tests/regression/motion_profile_native_test.py), [inverse_dynamics_native_test.py](tests/regression/inverse_dynamics_native_test.py), [vm_comp_native_test.py](tests/regression/vm_comp_native_test.py).
+  - *PlatformIO Build & Flash (`PASS`):* `mode_menu_96m` (`96,776 B` RAM `73.8%` / `189,488 B` Flash `72.3%`) và `genericSTM32F411CE` (`7,436 B` RAM / `51,264 B` Flash) đều **SUCCESS**; đã nạp `mode_menu_96m` qua ST-Link (`** Verified OK **`).
+  - *Thực nghiệm sàn thật `1 kHz` (`10/10 DONE`, [summary.json](results/mprof_closedloop_1khz_20261223/summary.json), `VM = 7.48 → 7.36 V`):*
+    - **`1-Box ±180 mm`:** FWD `643 ms` (`+180.67 mm`, err **`+0.67 mm`**, `yaw = +0.26°`); REV `721 ms` (`-182.85 mm`, `yaw = +0.77°`).
+    - **`2-Box ±360 mm` (`0.75 m/s`):** FWD `922 ms` (`+365.11 mm`, `yaw = +0.19°`); REV `928 ms` (`-364.92 mm`, `yaw = -0.92°`).
+    - **`Pivot ±90°`:** CCW `621 ms` (`+89.07°`, `-0.93°`, trôi `-0.20 mm`); CW **`456 ms`** (`-89.83°`, **`+0.17°`**, trôi `-0.79 mm`).
+    - **`Pivot ±180°`:** CCW **`622 ms`** (`+180.20°`, **`+0.20°`**, trôi `-0.20 mm`); CW **`584 ms`** (`-179.77°`, **`+0.23°`**, trôi `-0.60 mm`) — nhanh hơn `enc-269` (`795–838 ms`) ~`27%` (`~215 ms`).
+    - **`Slalom ±90°` (`R_min = 90 mm`, `0.45 m/s`):** CCW `1096 ms` (`+88.84°`, err `-1.16°`, `s_err = +1.44 mm`); CW `1096 ms` (`-89.24°`, err `+0.76°`, `s_err = -4.91 mm`).
+  - *Còn tồn đọng:* `2-Box` hơi lố `~5 mm` (`1.4%`), chưa gắn vào `Mode 2..5` / `IR Wall Centering` (Tầng 6).
+
 ## Inverse Dynamics Feedforward + PI + `vm_comp` (opt-in, 23/12/2026 — `phys-modeling`)
 
 - **Mã nguồn pure-C độc lập (opt-in, chưa gắn vào `Mode 2..5`):**
