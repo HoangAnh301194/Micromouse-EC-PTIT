@@ -4,6 +4,20 @@
 
 **Nguyên tắc:** trạng thái *đã bàn giao* chỉ áp dụng trong phạm vi đã kiểm tra; CI PASS không thay thế phép đo trên MCU và encoder có xung không chứng minh đã đo được điện áp/dòng điện. Khi có kết quả mới, cập nhật hồ sơ này và giữ nguyên các log gốc.
 
+## Inverse Dynamics Feedforward + PI + `vm_comp` (opt-in, 23/12/2026 — `phys-modeling`)
+
+- **Mã nguồn pure-C độc lập (opt-in, chưa gắn vào `Mode 2..5`):**
+  - [vm_comp.h](include/vm_comp.h) / [vm_comp.c](src/vm_comp.c): EMA `α = 0.05` kiểu Type6, kiểm tra dải `5.0..9.5 V` + tuổi mẫu `50 ms`, fallback `nominal_v = 7.40 V`, `VMComp_VoltageToPwm()`, `VMComp_ScalePermille()`, `VMComp_AvailableFeedbackV()`.
+  - [inverse_dynamics_ctrl.h](include/inverse_dynamics_ctrl.h) / [inverse_dynamics_ctrl.c](src/inverse_dynamics_ctrl.c): hệ SI (`m, s, rad, V`), quy ước dấu đã xác thực (`+v` tiến, `+ω` CCW → `u_r = u_long + u_yaw, u_l = u_long - u_yaw`), làm mượt `tanh`, tham số khởi tạo từ Phase 1.1 (`kV = 0.03509`), Phase 2 ràng buộc (`kS_long = 0.24 V`, `kA_long = 0.01204` đã gộp `η_app`), Phase 2.2 IMU yaw (`kS_yaw = 0.459 V`, `kA_yaw = 0.01857`); PI dọc & quay có anti-windup headroom, mixer **ưu tiên quyền quay yaw**, xuất PWM duy nhất qua `VMComp_VoltageToPwm()`.
+- **Trạng thái xác minh tách bạch (23/12/2026):**
+  - *Native C Unit Test (`-std=c11 -Wall -Wextra -Werror`, `PASS`):* [vm_comp_native_test.py](tests/regression/vm_comp_native_test.py) và [inverse_dynamics_native_test.py](tests/regression/inverse_dynamics_native_test.py) (zero/chatter, forward, bù sụt áp `VM 7.4→6.72 V`, dấu CCW/CW, bão hòa ưu tiên yaw + anti-windup, guard `NaN`).
+  - *PlatformIO Build (`PASS`):* `mode_menu_96m` và `genericSTM32F411CE` (`7,436 B` RAM / `51,264 B` Flash) đều **SUCCESS** (compile sạch `src/vm_comp.o` và `src/inverse_dynamics_ctrl.o`).
+  - *Chốt mốc thực nghiệm sàn thật (`26/26 DONE`, 23/12/2026 — [INVDYN_MILESTONE_20261223.md](docs/modeling/INVDYN_MILESTONE_20261223.md)):*
+    - *Đợt 1 A/B (`v16`, [summary.json](results/invdyn_test_1khz_20261223/summary.json)):* `FF-only` đạt `85–86%` quãng đường (`233/270 mm`) & `95–97%` góc (`+227°/-208°` vs `±216°`); thêm `PI+VM` giảm `yaw` thẳng `-9.24° → -1.23°` (`FWD`), `+0.26°` (`REV`), `v_RMSE` giảm `43–46%`.
+    - *Đợt 2 tinh chỉnh & tốc độ cao (`kS_long=0.30, kp_v=3.0, ki_v=16.0, kp_w=0.35, ki_w=2.00`, [summary.json](results/invdyn_test_hs_20261223/summary.json)):* `0.45 m/s` đạt **`(258.9, 258.9) mm`** (`yaw = -1.05° / -0.20°`, `v_RMSE = 25.9 / 29.1 mm/s`); `0.90 m/s` (`5.0 m/s²`, `peakPWM = 826`) giữ `yaw = -2.63°`; xoay **`540 / 720 °/s`** lệch cuối chỉ `+0.26°..+3.19°`.
+    - *Đợt 3 cung tròn Phase 2.3 (`R = 100..140 mm`, [summary.json](results/invdyn_curved_1khz_20261223/summary.json)):* đối xứng CCW/CW `0.3–0.7 mm`, bán kính sát `~95%` (hơi gắt do `kS_yaw` đo từ xoay tại chỗ); xác định giới hạn an toàn **`a_long ≤ 3.0–3.5 m/s²`**, **`a_lat ≤ 2.5–2.8 m/s²`**.
+    - *Còn tồn đọng:* chưa gắn vào `Mode 2..5` / vòng ngoài Position–Heading, chưa giảm `kS_yaw` theo `|v|`, `yaw_cd` kẹp `±320°`.
+
 ## Phase 2.2 — Nhận dạng động lực học quay (`I_z`, `τ_res`, `SHORT_BRAKE`) (23/12/2026 — `phys-modeling`)
 
 - **Công cụ:** [yaw_sysid_1khz.py](tools/yaw_sysid_1khz.py) (12 bài xoay tại chỗ CCW/CW `300..600‰`, `Coast` & `SHORT_BRAKE`, không cần nạp lại firmware) và [fit_yaw_sysid_phase2_2.py](tools/fit_yaw_sysid_phase2_2.py).
