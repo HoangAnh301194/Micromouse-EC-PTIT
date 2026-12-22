@@ -195,6 +195,21 @@ uint8_t MProf_StartStraight(MProfState *st,
                             float accel_m_s2,
                             float decel_m_s2);
 
+/* Continuous carry-over straight: preserves InvDyn PI integrators and aligns
+ * local heading to ref_yaw_rad (global target heading) instead of resetting
+ * to drifted cur_yaw_rad. */
+uint8_t MProf_ChainStraight(MProfState *st,
+                            int32_t cur_cnt_l,
+                            int32_t cur_cnt_r,
+                            float cur_yaw_rad,
+                            float ref_yaw_rad,
+                            float dist_m,
+                            float v_start_m_s,
+                            float v_max_m_s,
+                            float v_end_m_s,
+                            float accel_m_s2,
+                            float decel_m_s2);
+
 /* Start closed-loop in-place pivot (+delta_yaw_rad CCW, -delta_yaw_rad CW). */
 uint8_t MProf_StartPivot(MProfState *st,
                          int32_t cur_cnt_l,
@@ -212,6 +227,21 @@ uint8_t MProf_StartArc(MProfState *st,
                        int32_t cur_cnt_l,
                        int32_t cur_cnt_r,
                        float cur_yaw_rad,
+                       float entry_m,
+                       float delta_yaw_rad,
+                       float r_min_m,
+                       float exit_m,
+                       float v_turn_m_s,
+                       float accel_m_s2,
+                       uint8_t stop_at_end);
+
+/* Continuous carry-over arc: preserves InvDyn PI integrators and aligns
+ * local heading to ref_yaw_rad (global heading entering the arc). */
+uint8_t MProf_ChainArc(MProfState *st,
+                       int32_t cur_cnt_l,
+                       int32_t cur_cnt_r,
+                       float cur_yaw_rad,
+                       float ref_yaw_rad,
                        float entry_m,
                        float delta_yaw_rad,
                        float r_min_m,

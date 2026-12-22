@@ -33,18 +33,18 @@ void MProf_DefaultParams(MProfParams *p)
     p->max_lat_accel_m_s2 = 2.70f;
     p->max_yaw_accel_rad_s2 = 45.0f;
 
-    p->kp_pos_m_s_per_m = 7.50f;
-    p->kp_lat_rad_per_m2 = 28.0f;
-    p->kp_yaw_straight = 9.00f;
-    p->kp_yaw_pivot = 10.50f;
-    p->kp_pos_pivot = 6.00f;
+    p->kp_pos_m_s_per_m = 9.00f;
+    p->kp_lat_rad_per_m2 = 14.0f;
+    p->kp_yaw_straight = 5.50f;
+    p->kp_yaw_pivot = 7.50f;
+    p->kp_pos_pivot = 5.00f;
 
     p->max_v_corr_m_s = 0.30f;
     p->max_w_corr_rad_s = 4.50f;
     p->max_v_settle_m_s = 0.35f;
     p->max_w_settle_rad_s = 5.00f;
 
-    p->settle_entry_dist_m = 0.008f;    /* 8 mm */
+    p->settle_entry_dist_m = 0.010f;    /* 10 mm (gentle trim for 2-Box overshoot) */
     p->settle_entry_yaw_rad = 0.030f;   /* ~1.7 deg */
     p->pos_tol_m = 0.002f;              /* 2.0 mm */
     p->yaw_tol_rad = 0.014f;            /* ~0.8 deg */
@@ -100,19 +100,26 @@ void MProf_SetWallCorrection(MProfState *st, float e_lat_m, float e_theta_rad, f
     st->ext_weight = ClampF(weight, 0.0f, 1.0f);
 }
 
-static void SeedPose(MProfState *st, int32_t cnt_l, int32_t cnt_r, float yaw_rad)
+static void SeedPoseEx(MProfState *st,
+                       int32_t cnt_l,
+                       int32_t cnt_r,
+                       float yaw_rad,
+                       float ref_yaw_rad,
+                       uint8_t reset_inner)
 {
-    InvDyn_Reset(&st->inner);
+    if (reset_inner) {
+        InvDyn_Reset(&st->inner);
+    }
     st->pose.start_cnt_l = cnt_l;
     st->pose.start_cnt_r = cnt_r;
     st->pose.prev_dl = 0;
     st->pose.prev_dr = 0;
     st->pose.prev_raw_yaw_rad = yaw_rad;
-    st->pose.init_theta_rad = yaw_rad;
+    st->pose.init_theta_rad = ref_yaw_rad;
     st->pose.s_meas_m = 0.0f;
     st->pose.x_meas_m = 0.0f;
     st->pose.y_meas_m = 0.0f;
-    st->pose.theta_meas_rad = 0.0f;
+    st->pose.theta_meas_rad = reset_inner ? 0.0f : WrapRad(yaw_rad - ref_yaw_rad);
 
     st->s_ref_m = 0.0f;
     st->x_ref_m = 0.0f;
@@ -123,6 +130,48 @@ static void SeedPose(MProfState *st, int32_t cnt_l, int32_t cnt_r, float yaw_rad
     st->settle_ok_ticks = 0U;
     st->settle_elapsed_ms = 0U;
     st->error_counter = 0;
+}
+
+static void SeedPose(MProfState *st, int32_t cnt_l, int32_t cnt_r, float yaw_rad)
+{
+    SeedPoseEx(st, cnt_l, cnt_r, yaw_rad, yaw_rad, 1U);
+}
+
+static uint8_t StartStraightInternal(MProfState *st,
+                                     int32_t cur_cnt_l,
+                                     int32_t cur_cnt_r,
+                                     float cur_yaw_rad,
+                                     float ref_yaw_rad,
+                                     uint8_t reset_inner,
+                                     float dist_m,
+                                     float v_start_m_s,
+                                     float v_max_m_s,
+                                     float v_end_m_s,
+                                     float accel_m_s2,
+                                     float decel_m_s2)
+{
+    if (!st || !isfinite(cur_yaw_rad) || !isfinite(ref_yaw_rad) ||
+        !isfinite(dist_m) || fabsf(dist_m) < 1e-4f ||
+        !isfinite(v_start_m_s) || !isfinite(v_max_m_s) || !isfinite(v_end_m_s) ||
+        !isfinite(accel_m_s2) || !isfinite(decel_m_s2) ||
+        v_max_m_s <= 0.02f || v_start_m_s < 0.0f || v_end_m_s < 0.0f ||
+        accel_m_s2 <= 0.05f || decel_m_s2 <= 0.05f) {
+        if (st) st->status = MPROF_STATUS_FAULT_ARG;
+        return 0U;
+    }
+    SeedPoseEx(st, cur_cnt_l, cur_cnt_r, cur_yaw_rad, ref_yaw_rad, reset_inner);
+    st->primitive = MPROF_PRIM_STRAIGHT;
+    st->phase = MPROF_PHASE_CRUISE;
+    st->status = MPROF_STATUS_RUNNING;
+    st->target_dist_m = dist_m;
+    st->target_yaw_rad = 0.0f;
+    st->v_max_m_s = v_max_m_s;
+    st->v_end_m_s = (v_end_m_s <= v_max_m_s) ? v_end_m_s : v_max_m_s;
+    st->a_acc_m_s2 = ClampF(accel_m_s2, 0.1f, st->params.max_linear_accel_m_s2);
+    st->a_dec_m_s2 = ClampF(decel_m_s2, 0.1f, st->params.max_linear_accel_m_s2 * 1.25f);
+    st->v_prof_m_s = ClampF(v_start_m_s, 0.0f, v_max_m_s);
+    st->stop_at_end = (st->v_end_m_s <= 1e-4f) ? 1U : 0U;
+    return 1U;
 }
 
 uint8_t MProf_StartStraight(MProfState *st,
@@ -136,27 +185,26 @@ uint8_t MProf_StartStraight(MProfState *st,
                             float accel_m_s2,
                             float decel_m_s2)
 {
-    if (!st || !isfinite(cur_yaw_rad) || !isfinite(dist_m) || fabsf(dist_m) < 1e-4f ||
-        !isfinite(v_start_m_s) || !isfinite(v_max_m_s) || !isfinite(v_end_m_s) ||
-        !isfinite(accel_m_s2) || !isfinite(decel_m_s2) ||
-        v_max_m_s <= 0.02f || v_start_m_s < 0.0f || v_end_m_s < 0.0f ||
-        accel_m_s2 <= 0.05f || decel_m_s2 <= 0.05f) {
-        if (st) st->status = MPROF_STATUS_FAULT_ARG;
-        return 0U;
-    }
-    SeedPose(st, cur_cnt_l, cur_cnt_r, cur_yaw_rad);
-    st->primitive = MPROF_PRIM_STRAIGHT;
-    st->phase = MPROF_PHASE_CRUISE;
-    st->status = MPROF_STATUS_RUNNING;
-    st->target_dist_m = dist_m;
-    st->target_yaw_rad = 0.0f;
-    st->v_max_m_s = v_max_m_s;
-    st->v_end_m_s = (v_end_m_s <= v_max_m_s) ? v_end_m_s : v_max_m_s;
-    st->a_acc_m_s2 = ClampF(accel_m_s2, 0.1f, st->params.max_linear_accel_m_s2);
-    st->a_dec_m_s2 = ClampF(decel_m_s2, 0.1f, st->params.max_linear_accel_m_s2 * 1.25f);
-    st->v_prof_m_s = ClampF(v_start_m_s, 0.0f, v_max_m_s);
-    st->stop_at_end = (st->v_end_m_s <= 1e-4f) ? 1U : 0U;
-    return 1U;
+    return StartStraightInternal(st, cur_cnt_l, cur_cnt_r, cur_yaw_rad, cur_yaw_rad, 1U,
+                                 dist_m, v_start_m_s, v_max_m_s, v_end_m_s,
+                                 accel_m_s2, decel_m_s2);
+}
+
+uint8_t MProf_ChainStraight(MProfState *st,
+                            int32_t cur_cnt_l,
+                            int32_t cur_cnt_r,
+                            float cur_yaw_rad,
+                            float ref_yaw_rad,
+                            float dist_m,
+                            float v_start_m_s,
+                            float v_max_m_s,
+                            float v_end_m_s,
+                            float accel_m_s2,
+                            float decel_m_s2)
+{
+    return StartStraightInternal(st, cur_cnt_l, cur_cnt_r, cur_yaw_rad, ref_yaw_rad, 0U,
+                                 dist_m, v_start_m_s, v_max_m_s, v_end_m_s,
+                                 accel_m_s2, decel_m_s2);
 }
 
 uint8_t MProf_StartPivot(MProfState *st,
@@ -188,17 +236,19 @@ uint8_t MProf_StartPivot(MProfState *st,
     return 1U;
 }
 
-uint8_t MProf_StartArc(MProfState *st,
-                       int32_t cur_cnt_l,
-                       int32_t cur_cnt_r,
-                       float cur_yaw_rad,
-                       float entry_m,
-                       float delta_yaw_rad,
-                       float r_min_m,
-                       float exit_m,
-                       float v_turn_m_s,
-                       float accel_m_s2,
-                       uint8_t stop_at_end)
+static uint8_t StartArcInternal(MProfState *st,
+                                int32_t cur_cnt_l,
+                                int32_t cur_cnt_r,
+                                float cur_yaw_rad,
+                                float ref_yaw_rad,
+                                uint8_t reset_inner,
+                                float entry_m,
+                                float delta_yaw_rad,
+                                float r_min_m,
+                                float exit_m,
+                                float v_turn_m_s,
+                                float accel_m_s2,
+                                uint8_t stop_at_end)
 {
     float v_lat_cap;
     float v_eff;
@@ -207,14 +257,15 @@ uint8_t MProf_StartArc(MProfState *st,
     float t_turn;
     float alpha_peak;
 
-    if (!st || !isfinite(cur_yaw_rad) || !isfinite(entry_m) || !isfinite(delta_yaw_rad) ||
+    if (!st || !isfinite(cur_yaw_rad) || !isfinite(ref_yaw_rad) ||
+        !isfinite(entry_m) || !isfinite(delta_yaw_rad) ||
         !isfinite(r_min_m) || !isfinite(exit_m) || !isfinite(v_turn_m_s) || !isfinite(accel_m_s2) ||
         entry_m < 0.0f || exit_m < 0.0f || fabsf(delta_yaw_rad) < 0.05f ||
         r_min_m < 0.025f || v_turn_m_s <= 0.05f || accel_m_s2 <= 0.1f) {
         if (st) st->status = MPROF_STATUS_FAULT_ARG;
         return 0U;
     }
-    SeedPose(st, cur_cnt_l, cur_cnt_r, cur_yaw_rad);
+    SeedPoseEx(st, cur_cnt_l, cur_cnt_r, cur_yaw_rad, ref_yaw_rad, reset_inner);
 
     /* Enforce friction-circle lateral acceleration cap: v^2 / R_min <= max_lat_accel */
     v_lat_cap = sqrtf(st->params.max_lat_accel_m_s2 * r_min_m);
@@ -251,6 +302,41 @@ uint8_t MProf_StartArc(MProfState *st,
     st->v_prof_m_s = stop_at_end ? 0.0f : v_eff; /* Start from rest if standalone bounded test */
     st->stop_at_end = stop_at_end ? 1U : 0U;
     return 1U;
+}
+
+uint8_t MProf_StartArc(MProfState *st,
+                       int32_t cur_cnt_l,
+                       int32_t cur_cnt_r,
+                       float cur_yaw_rad,
+                       float entry_m,
+                       float delta_yaw_rad,
+                       float r_min_m,
+                       float exit_m,
+                       float v_turn_m_s,
+                       float accel_m_s2,
+                       uint8_t stop_at_end)
+{
+    return StartArcInternal(st, cur_cnt_l, cur_cnt_r, cur_yaw_rad, cur_yaw_rad, 1U,
+                            entry_m, delta_yaw_rad, r_min_m, exit_m,
+                            v_turn_m_s, accel_m_s2, stop_at_end);
+}
+
+uint8_t MProf_ChainArc(MProfState *st,
+                       int32_t cur_cnt_l,
+                       int32_t cur_cnt_r,
+                       float cur_yaw_rad,
+                       float ref_yaw_rad,
+                       float entry_m,
+                       float delta_yaw_rad,
+                       float r_min_m,
+                       float exit_m,
+                       float v_turn_m_s,
+                       float accel_m_s2,
+                       uint8_t stop_at_end)
+{
+    return StartArcInternal(st, cur_cnt_l, cur_cnt_r, cur_yaw_rad, ref_yaw_rad, 0U,
+                            entry_m, delta_yaw_rad, r_min_m, exit_m,
+                            v_turn_m_s, accel_m_s2, stop_at_end);
 }
 
 uint8_t MProf_StartHold(MProfState *st,

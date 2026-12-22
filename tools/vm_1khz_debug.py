@@ -205,6 +205,13 @@ class SPPLink:
                     rec = sensor_test_csv(ln)
                     if rec:
                         rows.append({k: int(v) for k, v in zip(rec[1], rec[2])})
+                elif ln.startswith("D,"):
+                    parts = ln.split(",")
+                    if len(parts) == len(MTEST_KEYS) + 1:
+                        try:
+                            rows.append({k: int(v) for k, v in zip(MTEST_KEYS, parts[1:])})
+                        except ValueError:
+                            pass
                 elif ln.startswith("MTEST,END,"):
                     end_fields = dict(x.split("=", 1) for x in ln.split(",")[2:] if "=" in x)
                     return rows, end_fields

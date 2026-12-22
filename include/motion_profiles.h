@@ -41,10 +41,21 @@ typedef struct {
     float r_min_m;
     float arc_entry_m;
     float arc_exit_m;
+
+    /* Validated closed-loop control gains for this speed profile (23/12/2026) */
+    float kp_pos;           /* Outer longitudinal P (1/s) */
+    float kp_lat;           /* Outer Kanayama lateral gain (rad/m^2) */
+    float kp_yaw_straight;  /* Outer heading P during straight/arc (1/s) */
+    float kp_yaw_pivot;     /* Outer angle P during pivot (1/s) */
+    float kp_pos_pivot;     /* Outer anti-creep lock during pivot (1/s) */
+    float kp_v;             /* Inner longitudinal velocity P (V/(m/s)) */
+    float ki_v;             /* Inner longitudinal velocity I (V/m) */
+    float kp_w;             /* Inner yaw rate P (V/(rad/s)) */
+    float ki_w;             /* Inner yaw rate I (V/rad) */
 } MProfSpeedPreset;
 
 static const MProfSpeedPreset MPROF_PRESETS[MPROF_PRESET_COUNT] = {
-    /* MPROF_PRESET_SEARCH: Run Slow (v=0.45 m/s, a=2.2 m/s^2, w=540 dps, v_turn=0.40 m/s) */
+    /* MPROF_PRESET_SEARCH: ~0.30 m side SS90 square with cell_mm=60 mm (a_lat = 1.88 m/s^2). */
     {
         "SEARCH",
         0.45f,
@@ -52,12 +63,14 @@ static const MProfSpeedPreset MPROF_PRESETS[MPROF_PRESET_COUNT] = {
         2.20f,
         MPROF_DEG2RAD(540.0f),
         MPROF_DEG2RAD(2200.0f),
-        0.40f,
-        0.090f,   /* a_lat = 0.40^2 / 0.090 = 1.78 m/s^2 */
-        0.025f,
-        0.035f
+        0.35f,
+        0.065f,   /* raised-cosine 90° arc ≈ 204 mm + 15 + 20 + 60 = 299 mm/side */
+        0.015f,
+        0.020f,
+        9.00f, 14.0f, 5.50f, 7.50f, 5.00f,
+        2.80f, 14.0f, 0.25f, 1.40f
     },
-    /* MPROF_PRESET_FAST: Run Faster (v=0.70 m/s, a=2.8 m/s^2, w=600 dps, v_turn=0.50 m/s) */
+    /* MPROF_PRESET_FAST: ~0.30 m side SS90 square with cell_mm=60 mm (a_lat = 2.34 m/s^2). */
     {
         "FAST",
         0.70f,
@@ -65,23 +78,27 @@ static const MProfSpeedPreset MPROF_PRESETS[MPROF_PRESET_COUNT] = {
         2.60f,
         MPROF_DEG2RAD(600.0f),
         MPROF_DEG2RAD(2400.0f),
-        0.50f,
-        0.095f,   /* a_lat = 0.50^2 / 0.095 = 2.63 m/s^2 */
+        0.39f,
+        0.065f,
+        0.015f,
         0.020f,
-        0.030f
+        9.00f, 14.0f, 5.50f, 7.50f, 5.00f,
+        2.80f, 14.0f, 0.25f, 1.40f
     },
-    /* MPROF_PRESET_SPEED: Speedrun (v=0.90 m/s, a=3.2 m/s^2, w=720 dps, v_turn=0.60 m/s) */
+    /* MPROF_PRESET_SPEED: ~0.30 m side SS90 square with cell_mm=60 mm (a_lat ≈ 2.70 m/s^2). */
     {
         "SPEED",
         0.90f,
         3.20f,
         2.90f,
         MPROF_DEG2RAD(720.0f),
-        45.00f,   /* ~2578 dps^2 (matches MProf default max_yaw_accel_rad_s2) */
-        0.60f,
-        0.135f,   /* a_lat = 0.60^2 / 0.135 = 2.67 m/s^2 */
+        45.00f,
+        0.42f,
+        0.065f,
         0.015f,
-        0.025f
+        0.020f,
+        9.00f, 14.0f, 5.50f, 7.50f, 5.00f,
+        2.80f, 14.0f, 0.25f, 1.40f
     }
 };
 

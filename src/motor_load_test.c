@@ -11,6 +11,7 @@
 #include "ir_sensor.h"
 #include "mode_test_resources.h"
 #include "motion_profile_ctrl.h"
+#include "motion_profiles.h"
 #include "motor.h"
 #include "system_timer.h"
 #include "vm_comp.h"
@@ -32,7 +33,8 @@
 #define MTEST_MODE_HR_SHORT_BRAKE 15U
 #define MTEST_MODE_HR_INVDYN      16U
 #define MTEST_MODE_HR_MPROF       17U
-#define MTEST_MODE_HR_MAX         17U
+#define MTEST_MODE_HR_CHAIN       18U
+#define MTEST_MODE_HR_MAX         18U
 #define MTEST_HR_CAP              1200U
 
 #define MTEST_MIN_DUR_MS          200U
@@ -133,6 +135,15 @@ static InvDynState inv_ctrl;
 static MProfState mprof_ctrl;
 static float inv_v_ref_m_s = 0.0f;
 static float inv_w_ref_rad_s = 0.0f;
+static volatile uint8_t hr_compact = 0U;
+static volatile uint8_t hr_stride = 1U;
+static uint8_t chain_step = 0U;
+static uint8_t chain_pattern = 0U;
+static uint8_t chain_preset_id = 0U;
+static float chain_cell_m = 0.180f;
+static float chain_yaw0_rad = 0.0f;
+static int16_t chain_last_pwm_l = 0;
+static int16_t chain_last_pwm_r = 0;
 
 /* Tuned 1500 RPM inner loop gains for Mode 5 high-speed straight & active brake */
 static const OneBoxGains straight_gains = {1400U, 11000U, 0U};
@@ -273,7 +284,8 @@ static uint8_t StartRun(uint8_t mode, int32_t vl, int32_t vr,
         }
     } else {
         MPU6050_Snapshot_t snap;
-        uint16_t max_dur = (mode >= MTEST_MODE_HR_BASE) ? MTEST_HR_CAP : MTEST_MAX_DUR_MS;
+        uint16_t max_dur = (mode == MTEST_MODE_HR_CHAIN) ? 6000U :
+                           ((mode >= MTEST_MODE_HR_BASE) ? MTEST_HR_CAP : MTEST_MAX_DUR_MS);
         uint8_t max_wheel = (mode >= MTEST_MODE_HR_BASE) ? 250U : 2U;
         if (wheel > max_wheel || p3 < MTEST_MIN_DUR_MS || p3 > max_dur || p4 > MTEST_MAX_RAMP_MS) {
             return 0U;
@@ -305,6 +317,19 @@ static uint8_t StartRun(uint8_t mode, int32_t vl, int32_t vr,
                 return 0U;
             }
             init_yaw = snap.yaw_deg;
+        } else if (mode == MTEST_MODE_HR_CHAIN) {
+            /* vl=pattern(0=square,1=uturn,2=carry_slalom,3=ss90_square), vr=preset(0=SEARCH,1=FAST,2=SPEED),
+             * p3=timeout_ms(<=6000), p4=cell_mm(60..250), wheel=compact_dump(0|1) */
+            if (vl < 0L || vl > 3L || vr < 0L || vr > 2L ||
+                p4 < 60U || p4 > 250U || wheel > 1U) {
+                return 0U;
+            }
+            if (!mtest_mpu || !mtest_mpu->calibrated ||
+                !MPU6050_GetSnapshot(mtest_mpu, &snap) || !snap.valid ||
+                (uint32_t)(micros() - snap.completed_us) > 5000U) {
+                return 0U;
+            }
+            init_yaw = snap.yaw_deg;
         } else {
             if (vl < -MTEST_MAX_PWM_PM || vl > MTEST_MAX_PWM_PM ||
                 vr < -MTEST_MAX_PWM_PM || vr > MTEST_MAX_PWM_PM) return 0U;
@@ -313,7 +338,7 @@ static uint8_t StartRun(uint8_t mode, int32_t vl, int32_t vr,
             if (wheel == 1U) vr = 0;
             if (wheel == 2U) vl = 0;
         }
-        if (vl == 0 && vr == 0) return 0U;
+        if (mode != MTEST_MODE_HR_CHAIN && vl == 0 && vr == 0) return 0U;
         if (mtest_mpu && MPU6050_GetSnapshot(mtest_mpu, &snap) && snap.valid) {
             init_yaw = snap.yaw_deg;
         }
@@ -324,7 +349,8 @@ static uint8_t StartRun(uint8_t mode, int32_t vl, int32_t vr,
         UnlockIRQ(p);
         return 0U;
     }
-    if (mode == MTEST_MODE_HR_STAIR || mode == MTEST_MODE_HR_INVDYN || mode == MTEST_MODE_HR_MPROF) {
+    if (mode == MTEST_MODE_HR_STAIR || mode == MTEST_MODE_HR_INVDYN ||
+        mode == MTEST_MODE_HR_MPROF || mode == MTEST_MODE_HR_CHAIN) {
         Motor_SetSlewRates(1000U, 1000U);
     } else if ((mode == MTEST_MODE_HR_STEP_COAST ||
                 mode == MTEST_MODE_HR_REVERSE ||
@@ -334,6 +360,8 @@ static uint8_t StartRun(uint8_t mode, int32_t vl, int32_t vr,
     } else {
         Motor_SetSlewRates(20U, 30U);
     }
+    hr_compact = 0U;
+    hr_stride = 1U;
     if (mode == MTEST_MODE_HR_INVDYN) {
         InvDynParams ip;
         InvDyn_DefaultParams(&ip);
@@ -375,6 +403,47 @@ static uint8_t StartRun(uint8_t mode, int32_t vl, int32_t vr,
                                 (float)vl * 0.001f,
                                 2.50f,
                                 1U);
+        }
+        if (!ok) {
+            Motor_LockOutputs();
+            Motor_SetSlewRates(20U, 30U);
+            UnlockIRQ(p);
+            return 0U;
+        }
+    } else if (mode == MTEST_MODE_HR_CHAIN) {
+        const MProfSpeedPreset *pr = MProf_GetPreset((MotionProfileId)vr);
+        int32_t cl0 = Encoder_GetLeftCount();
+        int32_t cr0 = Encoder_GetRightCount();
+        float yaw0_rad = init_yaw * (3.14159265f / 180.0f);
+        uint8_t ok = 0U;
+        chain_pattern = (uint8_t)vl;
+        chain_preset_id = (uint8_t)vr;
+        chain_cell_m = (float)p4 * 0.001f;
+        chain_yaw0_rad = yaw0_rad;
+        chain_last_pwm_l = 0;
+        chain_last_pwm_r = 0;
+        chain_step = 0U;
+        hr_compact = wheel;
+        hr_stride = 4U; /* 250 Hz -> covers up to 4.8 s full chained motion in 1200 RAM slots */
+        MProf_Init(&mprof_ctrl, 0, 0);
+        VMComp_Init(&inv_vm, 0.05f, 7.40f);
+        if (chain_pattern == 3U) {
+            /* Closed SS90 Square starting at side-1 midpoint:
+             * step 0: Straight(cell/2, 0 -> v_turn, constant cap v_turn)
+             * step 1,3,5,7: ChainArc(+90 deg, carry v_turn, global heading ref)
+             * step 2,4,6: ChainStraight(cell, v_turn -> v_turn, zero mid-side brake)
+             * step 8: ChainStraight(cell/2, v_turn -> 0, close square at origin) */
+            ok = MProf_StartStraight(&mprof_ctrl, cl0, cr0, yaw0_rad,
+                                     chain_cell_m * 0.5f, 0.0f, pr->v_turn_m_s, pr->v_turn_m_s,
+                                     pr->a_acc_m_s2, pr->a_dec_m_s2);
+        } else if (chain_pattern == 2U) {
+            ok = MProf_StartStraight(&mprof_ctrl, cl0, cr0, yaw0_rad,
+                                     chain_cell_m, 0.0f, pr->v_max_m_s, pr->v_turn_m_s,
+                                     pr->a_acc_m_s2, pr->a_dec_m_s2);
+        } else {
+            ok = MProf_StartStraight(&mprof_ctrl, cl0, cr0, yaw0_rad,
+                                     chain_cell_m, 0.0f, pr->v_max_m_s, 0.0f,
+                                     pr->a_acc_m_s2, pr->a_dec_m_s2);
         }
         if (!ok) {
             Motor_LockOutputs();
@@ -543,7 +612,12 @@ void MTEST_Tick(void)
         gz_dps = snap.gyro_z_dps;
         mpu_ok = 1U;
     }
-    yaw_cd = (int16_t)ClampF(rel_yaw_deg * 100.0f, -32000.0f, 32000.0f);
+    if (test_mode == MTEST_MODE_HR_CHAIN) {
+        /* 0.1 deg/LSB gives +-3200.0 deg range in int16_t without extra RAM (prevents +-320 deg clip). */
+        yaw_cd = (int16_t)ClampF(rel_yaw_deg * 10.0f, -32000.0f, 32000.0f);
+    } else {
+        yaw_cd = (int16_t)ClampF(rel_yaw_deg * 100.0f, -32000.0f, 32000.0f);
+    }
     if (Abs32(yaw_cd) > Abs32(max_abs_yaw_cd)) max_abs_yaw_cd = yaw_cd;
 
     if (Abs32(pps_l) > Abs32(peak_pps_l)) peak_pps_l = pps_l;
@@ -848,6 +922,114 @@ void MTEST_Tick(void)
             FinishISR(1U);
             return;
         }
+    } else if (test_mode == MTEST_MODE_HR_CHAIN) {
+        const MProfSpeedPreset *pr = MProf_GetPreset((MotionProfileId)chain_preset_id);
+        float v_meas_m_s = 0.5f * (sl_f + sr_f) * 0.000397079f;
+        float w_meas_rad_s = gz_dps * (3.14159265f / 180.0f);
+        float cur_yaw_rad = chain_yaw0_rad + rel_yaw_deg * (3.14159265f / 180.0f);
+        MProfOutput mout;
+
+        if (!mpu_ok) {
+            FinishISR(6U);
+            return;
+        }
+        if (cur_vbat_mv > 0U) {
+            VMComp_UpdateMv(&inv_vm, cur_vbat_mv, tick_ms);
+        }
+        MProf_Step(&mprof_ctrl, cl, cr, v_meas_m_s, cur_yaw_rad, w_meas_rad_s,
+                   &inv_vm, tick_ms, 0.001f, &mout);
+        pwm_l = mout.inner_out.pwm_l;
+        pwm_r = mout.inner_out.pwm_r;
+        chain_last_pwm_l = pwm_l;
+        chain_last_pwm_r = pwm_r;
+        /* Log ref_l = chain_step (0..8), ref_r = phase + status*10 */
+        ref_l = (int32_t)chain_step;
+        ref_r = (int32_t)(mout.phase + mout.status * 10U);
+
+        if (mout.status == MPROF_STATUS_FAULT_STALL || mout.status == MPROF_STATUS_FAULT_ARG) {
+            FinishISR(3U);
+            return;
+        }
+        if (mout.status == MPROF_STATUS_DONE) {
+            uint8_t next_ok = 0U;
+            chain_step++;
+            if (chain_pattern == 0U) {
+                if (chain_step < 8U) {
+                    if ((chain_step & 1U) == 0U) {
+                        next_ok = MProf_StartStraight(&mprof_ctrl, cl, cr, cur_yaw_rad,
+                                                      chain_cell_m, 0.0f, pr->v_max_m_s, 0.0f,
+                                                      pr->a_acc_m_s2, pr->a_dec_m_s2);
+                    } else {
+                        next_ok = MProf_StartPivot(&mprof_ctrl, cl, cr, cur_yaw_rad,
+                                                   0.5f * 3.14159265f, pr->w_max_rad_s,
+                                                   pr->alpha_rad_s2, pr->alpha_rad_s2);
+                    }
+                }
+            } else if (chain_pattern == 1U) {
+                if (chain_step == 1U || chain_step == 3U) {
+                    next_ok = MProf_StartPivot(&mprof_ctrl, cl, cr, cur_yaw_rad,
+                                               3.14159265f, pr->w_max_rad_s,
+                                               pr->alpha_rad_s2, pr->alpha_rad_s2);
+                } else if (chain_step == 2U) {
+                    next_ok = MProf_StartStraight(&mprof_ctrl, cl, cr, cur_yaw_rad,
+                                                  chain_cell_m, 0.0f, pr->v_max_m_s, 0.0f,
+                                                  pr->a_acc_m_s2, pr->a_dec_m_s2);
+                }
+            } else if (chain_pattern == 2U) {
+                if (chain_step == 1U) {
+                    next_ok = MProf_StartArc(&mprof_ctrl, cl, cr, cur_yaw_rad,
+                                             pr->arc_entry_m, 0.5f * 3.14159265f,
+                                             pr->r_min_m, pr->arc_exit_m,
+                                             pr->v_turn_m_s, pr->a_acc_m_s2, 0U);
+                } else if (chain_step == 2U) {
+                    next_ok = MProf_StartStraight(&mprof_ctrl, cl, cr, cur_yaw_rad,
+                                                  chain_cell_m, pr->v_turn_m_s, pr->v_max_m_s, 0.0f,
+                                                  pr->a_acc_m_s2, pr->a_dec_m_s2);
+                }
+            } else if (chain_pattern == 3U) {
+                /* Continuous closed SS90 Square (9 segments, midpoint start & end):
+                 * preserves InvDyn PI integrators and aligns to global k*90 deg heading. */
+                float corner_idx = (float)(chain_step >> 1U);
+                float ref_yaw = chain_yaw0_rad + corner_idx * (0.5f * 3.14159265f);
+                if (chain_step < 8U) {
+                    if ((chain_step & 1U) == 1U) {
+                        next_ok = MProf_ChainArc(&mprof_ctrl, cl, cr, cur_yaw_rad, ref_yaw,
+                                                 pr->arc_entry_m, 0.5f * 3.14159265f,
+                                                 pr->r_min_m, pr->arc_exit_m,
+                                                 pr->v_turn_m_s, pr->a_acc_m_s2, 0U);
+                    } else {
+                        next_ok = MProf_ChainStraight(&mprof_ctrl, cl, cr, cur_yaw_rad, ref_yaw,
+                                                      chain_cell_m, pr->v_turn_m_s, pr->v_turn_m_s,
+                                                      pr->v_turn_m_s, pr->a_acc_m_s2, pr->a_dec_m_s2);
+                    }
+                } else if (chain_step == 8U) {
+                    next_ok = MProf_ChainStraight(&mprof_ctrl, cl, cr, cur_yaw_rad, ref_yaw,
+                                                  chain_cell_m * 0.5f, pr->v_turn_m_s, pr->v_turn_m_s,
+                                                  0.0f, pr->a_acc_m_s2, pr->a_dec_m_s2);
+                }
+            }
+            if (!next_ok) {
+                Motor_SetPairPermille(0, 0);
+                if (hr_count < MTEST_HR_CAP) {
+                    MTestHRSample *hs = &hr_buf[hr_count++];
+                    hs->t_ms = tick_ms;
+                    hs->pwm_l = 0;
+                    hs->pwm_r = 0;
+                    hs->pps_l = (int16_t)ClampF(sl_f, -32000.0f, 32000.0f);
+                    hs->pps_r = (int16_t)ClampF(sr_f, -32000.0f, 32000.0f);
+                    hs->cnt_l = dl;
+                    hs->cnt_r = dr;
+                    hs->ref_l = (int16_t)chain_step;
+                    hs->ref_r = 99;
+                    hs->yaw_cd = yaw_cd;
+                    hs->vbat_mv = cur_vbat_mv;
+                }
+                FinishISR(1U);
+                return;
+            }
+            pwm_l = chain_last_pwm_l;
+            pwm_r = chain_last_pwm_r;
+        }
     } else if (test_mode == MTEST_MODE_PWM_RAMP && ramp_ms > 0U && tick_ms < ramp_ms) {
         pwm_l = (int16_t)((target_l * (int32_t)tick_ms) / (int32_t)ramp_ms);
         pwm_r = (int16_t)((target_r * (int32_t)tick_ms) / (int32_t)ramp_ms);
@@ -882,7 +1064,7 @@ void MTEST_Tick(void)
     }
 
     if (test_mode >= MTEST_MODE_HR_BASE) {
-        if (hr_count < MTEST_HR_CAP) {
+        if (hr_count < MTEST_HR_CAP && (hr_stride <= 1U || (tick_ms % hr_stride) == 0U)) {
             int16_t app_l = 0, app_r = 0;
             MTestHRSample *hs = &hr_buf[hr_count++];
             Motor_GetAppliedPairPermille(&app_l, &app_r);
@@ -933,14 +1115,23 @@ void MTEST_Service(uint32_t now_ms)
     while (hr_dumping && hr_dump_idx < hr_count) {
         char line_buf[160];
         const MTestHRSample *hs = &hr_buf[hr_dump_idx];
-        int n = snprintf(
-            line_buf, sizeof(line_buf),
-            "MTEST,DATA,t_ms=%u,pwm_l=%d,pwm_r=%d,pps_l=%d,pps_r=%d,cnt_l=%ld,cnt_r=%ld,ref_l=%d,ref_r=%d,yaw_cd=%d,vbat_mv=%u\r\n",
-            (unsigned)hs->t_ms, (int)hs->pwm_l, (int)hs->pwm_r,
-            (int)hs->pps_l, (int)hs->pps_r,
-            (long)hs->cnt_l, (long)hs->cnt_r,
-            (int)hs->ref_l, (int)hs->ref_r,
-            (int)hs->yaw_cd, (unsigned)hs->vbat_mv);
+        int n = hr_compact
+                    ? snprintf(
+                          line_buf, sizeof(line_buf),
+                          "D,%u,%d,%d,%d,%d,%ld,%ld,%d,%d,%d,%u\r\n",
+                          (unsigned)hs->t_ms, (int)hs->pwm_l, (int)hs->pwm_r,
+                          (int)hs->pps_l, (int)hs->pps_r,
+                          (long)hs->cnt_l, (long)hs->cnt_r,
+                          (int)hs->ref_l, (int)hs->ref_r,
+                          (int)hs->yaw_cd, (unsigned)hs->vbat_mv)
+                    : snprintf(
+                          line_buf, sizeof(line_buf),
+                          "MTEST,DATA,t_ms=%u,pwm_l=%d,pwm_r=%d,pps_l=%d,pps_r=%d,cnt_l=%ld,cnt_r=%ld,ref_l=%d,ref_r=%d,yaw_cd=%d,vbat_mv=%u\r\n",
+                          (unsigned)hs->t_ms, (int)hs->pwm_l, (int)hs->pwm_r,
+                          (int)hs->pps_l, (int)hs->pps_r,
+                          (long)hs->cnt_l, (long)hs->cnt_r,
+                          (int)hs->ref_l, (int)hs->ref_r,
+                          (int)hs->yaw_cd, (unsigned)hs->vbat_mv);
         if (n <= 0 || (size_t)n >= sizeof(line_buf)) {
             hr_dump_idx++;
             continue;

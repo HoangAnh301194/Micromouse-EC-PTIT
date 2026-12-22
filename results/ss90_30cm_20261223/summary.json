@@ -1,0 +1,47 @@
+[
+  {
+    "id": "SS90_30CM_SEARCH",
+    "cmd": "v18,3,0,5800,60,1;",
+    "reason": "DONE",
+    "dur_ms": 3557,
+    "elapsed_s": 7.46,
+    "samples": 844,
+    "final_step": 8,
+    "end_s_mm": 1181.71,
+    "end_yaw_deg": 320.0,
+    "peak_pwm": 521,
+    "vm_start_mv": 7297,
+    "vm_min_mv": 7216,
+    "sag_mv": 81
+  },
+  {
+    "id": "SS90_30CM_FAST",
+    "cmd": "v18,3,1,5200,60,1;",
+    "reason": "DONE",
+    "dur_ms": 3180,
+    "elapsed_s": 6.69,
+    "samples": 795,
+    "final_step": 8,
+    "end_s_mm": 1179.52,
+    "end_yaw_deg": 320.0,
+    "peak_pwm": 602,
+    "vm_start_mv": 7284,
+    "vm_min_mv": 7193,
+    "sag_mv": 91
+  },
+  {
+    "id": "SS90_30CM_SPEED",
+    "cmd": "v18,3,2,5000,60,1;",
+    "reason": "DONE",
+    "dur_ms": 2973,
+    "elapsed_s": 6.25,
+    "samples": 724,
+    "final_step": 8,
+    "end_s_mm": 1178.93,
+    "end_yaw_deg": 320.0,
+    "peak_pwm": 671,
+    "vm_start_mv": 7269,
+    "vm_min_mv": 7183,
+    "sag_mv": 86
+  }
+]

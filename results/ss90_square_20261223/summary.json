@@ -1,0 +1,47 @@
+[
+  {
+    "id": "CH_SQ_SEARCH",
+    "cmd": "v18,0,0,5800,180,1;",
+    "reason": "DONE",
+    "dur_ms": 4800,
+    "elapsed_s": 10.48,
+    "samples": 1200,
+    "final_step": 6,
+    "end_s_mm": 736.58,
+    "end_yaw_deg": 263.67,
+    "peak_pwm": 474,
+    "vm_start_mv": 7367,
+    "vm_min_mv": 7287,
+    "sag_mv": 80
+  },
+  {
+    "id": "CH_SS90_SQ_SEARCH",
+    "cmd": "v18,3,0,5800,80,1;",
+    "reason": "DONE",
+    "dur_ms": 4495,
+    "elapsed_s": 9.44,
+    "samples": 1101,
+    "final_step": 8,
+    "end_s_mm": 1667.14,
+    "end_yaw_deg": 320.0,
+    "peak_pwm": 546,
+    "vm_start_mv": 7372,
+    "vm_min_mv": 7261,
+    "sag_mv": 111
+  },
+  {
+    "id": "CH_SS90_SQ_FAST",
+    "cmd": "v18,3,1,5200,80,1;",
+    "reason": "DONE",
+    "dur_ms": 3631,
+    "elapsed_s": 7.71,
+    "samples": 888,
+    "final_step": 8,
+    "end_s_mm": 1690.76,
+    "end_yaw_deg": 320.0,
+    "peak_pwm": 663,
+    "vm_start_mv": 7355,
+    "vm_min_mv": 7221,
+    "sag_mv": 134
+  }
+]

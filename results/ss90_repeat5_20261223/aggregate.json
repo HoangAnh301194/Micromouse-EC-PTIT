@@ -1,0 +1,26 @@
+{
+  "SEARCH": {
+    "done": "5/5",
+    "dur_ms": "3611.00 ± 56.86 ms",
+    "s_mm": "1179.37 ± 5.21 mm",
+    "xy_err_mm": "102.72 ± 124.37 mm",
+    "gyro_err_at_270_deg": "-6.87 ± 2.80 deg",
+    "enc_yaw_err_360_deg": "24.42 ± 80.50 deg"
+  },
+  "FAST": {
+    "done": "5/5",
+    "dur_ms": "3190.00 ± 20.06 ms",
+    "s_mm": "1176.82 ± 2.54 mm",
+    "xy_err_mm": "56.42 ± 7.77 mm",
+    "gyro_err_at_270_deg": "-15.60 ± 4.67 deg",
+    "enc_yaw_err_360_deg": "-0.04 ± 3.73 deg"
+  },
+  "SPEED": {
+    "done": "5/5",
+    "dur_ms": "3037.20 ± 58.44 ms",
+    "s_mm": "1181.86 ± 0.82 mm",
+    "xy_err_mm": "87.96 ± 19.65 mm",
+    "gyro_err_at_270_deg": "-15.77 ± 2.21 deg",
+    "enc_yaw_err_360_deg": "11.92 ± 11.51 deg"
+  }
+}

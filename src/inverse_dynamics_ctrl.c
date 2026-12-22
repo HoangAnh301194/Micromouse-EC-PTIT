@@ -36,11 +36,11 @@ void InvDyn_DefaultParams(InvDynParams *p)
     p->kA_yaw_v_s2_rad = 0.01857f;
     p->w_eps_rad_s = 0.50f;
 
-    /* Tuned SI PI gains from first floor A/B run (tighter v & yaw tracking). */
-    p->kp_v = 3.0f;
-    p->ki_v = 16.0f;
-    p->kp_w = 0.35f;
-    p->ki_w = 2.00f;
+    /* Smoothed SI PI gains (eliminated ±1.5 deg straight/settle wobble from v18 log). */
+    p->kp_v = 2.8f;
+    p->ki_v = 14.0f;
+    p->kp_w = 0.25f;
+    p->ki_w = 1.40f;
 
     p->max_wheel_voltage_v = 0.0f; /* 0 = clamp dynamically at measured VM */
     p->max_integrator_v = 2.50f;

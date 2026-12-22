@@ -4,6 +4,26 @@
 
 **Nguyên tắc:** trạng thái *đã bàn giao* chỉ áp dụng trong phạm vi đã kiểm tra; CI PASS không thay thế phép đo trên MCU và encoder có xung không chứng minh đã đo được điện áp/dòng điện. Khi có kết quả mới, cập nhật hồ sơ này và giữ nguyên các log gốc.
 
+## Tầng 5+ — Chained Motion (`v18`), Compact SPP Dump (`2.57×`), `SS90` Square & Xác thực 3 Profile (23/12/2026 — `phys-modeling`)
+
+- **Tối ưu xả log (`src/motor_load_test.c`, `tools/vm_1khz_debug.py`):** thêm định dạng compact CSV `D,<t>,<pl>,<pr>,...` (`~50 B/dòng` vs `~125 B/dòng`), tốc độ tăng từ `~89 dòng/s` lên **`~226–229 dòng/s` (`2.57×`)**; giữ tương thích ngược `MTEST,DATA,...`.
+- **Chống lắc & lưu hệ số vào profile (`src/inverse_dynamics_ctrl.c`, `src/motion_profile_ctrl.c`, `include/motion_profiles.h`):**
+  - Hạ mượt gain quay sau phân tích dao động `±1.5°` ở `CH_SQ_SEARCH`: `kp_yaw_straight = 5.50`, `kp_lat = 14.0`, `kp_yaw_pivot = 7.50`, `kp_pos_pivot = 5.00`, `kp_w = 0.25`, `ki_w = 1.40`; giữ `kp_pos = 9.00`, `settle_entry_dist_m = 0.010 m`, `kp_v = 2.80`, `ki_v = 14.0`.
+  - Lưu trực tiếp toàn bộ 9 hệ số điều khiển đã xác thực vào từng preset `SEARCH`, `FAST`, `SPEED` trong [motion_profiles.h](include/motion_profiles.h).
+- **Trạng thái xác minh thực nghiệm (`VM = 7.35–7.42 V`, `results/chain_v18_20261223/`, `results/ss90_square_20261223/`, `results/profile_verify_20261223/`):**
+  - **`2-Box` trim:** `TR_2BOX_FWD` **`362.73 mm`** (`+2.73 mm`, giảm từ `+5.11 mm`, `yaw = +0.33°`); `TR_2BOX_REV` `-366.31 mm` (`yaw = +0.05°`).
+  - **U-Turn 4 đoạn (3/3 `DONE`):** `SEARCH` **`3113 ms`** (`+9.3 mm`, `peakPWM = 456`); `FAST` **`2584 ms`** (`+4.9 mm`, `peakPWM = 541`); `SPEED` **`2505 ms`** (`+3.1 mm`, `peakPWM = 616`).
+  - **Hình vuông cua mượt `SS90` cạnh `0.30 m` (`3/3 DONE`, [summary.json](results/ss90_30cm_20261223/summary.json), `cell_mm=60, r_min=65, entry=15, exit=20`):**
+    - `SEARCH` (`v=0.45, v_turn=0.35`): **`DONE` `3557 ms`** (`8/8`, chu vi `1181.71 mm` = **`295 mm`/cạnh**, `peakPWM = 521`).
+    - `FAST` (`v=0.70, v_turn=0.39`): **`DONE` `3180 ms`** (`8/8`, chu vi `1179.52 mm` = **`295 mm`/cạnh**, `peakPWM = 602`).
+    - `SPEED` (`v=0.90, v_turn=0.42`): **`DONE` `2973 ms`** (`8/8`, chu vi `1178.93 mm` = **`295 mm`/cạnh**, `peakPWM = 671`). *(Độ lặp lại **`0.24%`** dù `VM` tụt `7.30 → 7.18 V`.)*
+  - **Đánh giá lặp lại `SS90_30CM` `v1` (`15/15 DONE`, [summary.json](results/ss90_repeat5_20261223/summary.json)) → sau sửa `v2` (`MProf_ChainStraight`/`MProf_ChainArc`, 9 đoạn đóng cạnh, giữ PI integrator + góc `k×90°`, log `0.1°/LSB`, `14` lượt tại `results/ss90_repeat5_v2_20261223/`):**
+    - Đã triệt tiêu khựng `PWM=(0,0)` giữa cạnh (`20–40` → `0–2` mẫu) và dừng chết trước góc cua thứ 4.
+    - `gyro @ 270°` err giảm mạnh: `SEARCH -6.87° → -1.6°`, `FAST -15.60° → -1.7°`, `SPEED -15.77° → -2.3°`; `gyro @ 360°` ổn định **`358.3° ± 0.4°`**, `|xy_gyro|` (odometry theo góc gyro): `SEARCH 3.0 mm` (3/4 sạch, `R4` trượt `51.7 mm`), `FAST 3.0 mm` (5/5), `SPEED 11.4 mm` (4/4).
+    - **Còn tồn đọng (để bước tiếp theo xác thực):** sai lệch `encoder` vs `gyro` **`-10°..-14°` trên 1 vòng `360°`** (`B_eff` tương đương `~87.9 mm` vs `84.0 mm` hoặc trượt ngang), trượt bánh phải khi đề-pa `SPEED st0` (`d_enc = +8.7°` vs `d_gyro = -3.5°`), và chưa đo đất ngoài/căn tường IR.
+  - **Hình vuông cua mượt `SS90` rộng `~40 cm`/cạnh (trước đó, [summary.json](results/ss90_square_20261223/summary.json)):** `CH_SS90_SQ_SEARCH` `DONE` `4495 ms`; `CH_SS90_SQ_FAST` `DONE` `3631 ms`.
+  - **Native C (`PASS`) & Build (`SUCCESS`):** `vm_comp_native_test`, `inverse_dynamics_native_test`, `motion_profile_native_test`, `mode_menu_96m`, `genericSTM32F411CE`.
+
 ## Tầng 5 — Outer Closed-Loop Motion Profiler & Kanayama Controller (`v17`, 23/12/2026 — `phys-modeling`)
 
 - **Phạm vi & mã nguồn (pure-C, SI, opt-in):**

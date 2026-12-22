@@ -1,0 +1,47 @@
+[
+  {
+    "id": "UTURN_SEARCH",
+    "cmd": "v18,1,0,5000,180,1;",
+    "reason": "DONE",
+    "dur_ms": 3113,
+    "elapsed_s": 6.49,
+    "samples": 779,
+    "final_step": 4,
+    "end_s_mm": 369.28,
+    "end_yaw_deg": 320.0,
+    "peak_pwm": 456,
+    "vm_start_mv": 7347,
+    "vm_min_mv": 7292,
+    "sag_mv": 55
+  },
+  {
+    "id": "UTURN_FAST",
+    "cmd": "v18,1,1,4500,180,1;",
+    "reason": "DONE",
+    "dur_ms": 2584,
+    "elapsed_s": 5.37,
+    "samples": 646,
+    "final_step": 4,
+    "end_s_mm": 364.92,
+    "end_yaw_deg": 320.0,
+    "peak_pwm": 541,
+    "vm_start_mv": 7352,
+    "vm_min_mv": 7244,
+    "sag_mv": 108
+  },
+  {
+    "id": "UTURN_SPEED",
+    "cmd": "v18,1,2,4000,180,1;",
+    "reason": "DONE",
+    "dur_ms": 2505,
+    "elapsed_s": 5.17,
+    "samples": 627,
+    "final_step": 4,
+    "end_s_mm": 363.13,
+    "end_yaw_deg": 320.0,
+    "peak_pwm": 616,
+    "vm_start_mv": 7362,
+    "vm_min_mv": 7236,
+    "sag_mv": 126
+  }
+]
