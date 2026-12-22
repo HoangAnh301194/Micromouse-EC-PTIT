@@ -26,7 +26,8 @@
 #define MTEST_MODE_HR_PID_TRANS   12U
 #define MTEST_MODE_HR_PWM_UPDOWN  13U
 #define MTEST_MODE_HR_STAIR       14U
-#define MTEST_MODE_HR_MAX         14U
+#define MTEST_MODE_HR_SHORT_BRAKE 15U
+#define MTEST_MODE_HR_MAX         15U
 #define MTEST_HR_CAP              1200U
 
 #define MTEST_MIN_DUR_MS          200U
@@ -292,7 +293,9 @@ static uint8_t StartRun(uint8_t mode, int32_t vl, int32_t vr,
     }
     if (mode == MTEST_MODE_HR_STAIR) {
         Motor_SetSlewRates(1000U, 1000U);
-    } else if ((mode == MTEST_MODE_HR_STEP_COAST || mode == MTEST_MODE_HR_REVERSE) && wheel >= 1U) {
+    } else if ((mode == MTEST_MODE_HR_STEP_COAST ||
+                mode == MTEST_MODE_HR_REVERSE ||
+                mode == MTEST_MODE_HR_SHORT_BRAKE) && wheel >= 1U) {
         uint16_t sr = (wheel == 1U) ? 1000U : (uint16_t)wheel;
         Motor_SetSlewRates(sr, sr);
     } else {
@@ -647,6 +650,15 @@ void MTEST_Tick(void)
         pwm_r = 0;
         ref_l = 0;
         ref_r = 0;
+    } else if (test_mode == MTEST_MODE_HR_SHORT_BRAKE && ramp_ms > 0U && tick_ms > ramp_ms) {
+        if (!hr_coasting) {
+            hr_coasting = 1U;
+            Motor_Brake();
+        }
+        pwm_l = 0;
+        pwm_r = 0;
+        ref_l = 0;
+        ref_r = 0;
     } else if (test_mode == MTEST_MODE_HR_REVERSE && ramp_ms > 0U && tick_ms > ramp_ms) {
         pwm_l = (int16_t)(-target_l);
         pwm_r = (int16_t)(-target_r);
@@ -684,6 +696,8 @@ void MTEST_Tick(void)
 
     if (!hr_coasting) {
         Motor_SetPairPermille(pwm_l, pwm_r);
+    } else if (test_mode == MTEST_MODE_HR_SHORT_BRAKE) {
+        Motor_KeepAlive();
     }
 
     if ((uint32_t)tick_ms * 10UL >= (uint32_t)dur_ms * 7UL) {

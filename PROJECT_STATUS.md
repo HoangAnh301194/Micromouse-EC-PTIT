@@ -1,8 +1,22 @@
 # PROJECT_STATUS — Micromouse STM32F411CEU6
 
-**Ngày cập nhật:** 16/12/2026 (UTC+7). **Nhánh làm việc:** `phys-modeling` (tách từ `enc-269`: mô hình hóa vật lý hệ thống GA12-N20 `1500 RPM` + encoder `269 PPR` + đo `VM`). Đây là hồ sơ ngữ cảnh dự án để agent/chat mới tiếp tục mà không cần đọc toàn bộ lịch sử.
+**Ngày cập nhật:** 23/12/2026 (UTC+7). **Nhánh làm việc:** `phys-modeling` (tách từ `enc-269`: mô hình hóa vật lý hệ thống GA12-N20 `1500 RPM` + encoder `269 PPR` + đo `VM`). Đây là hồ sơ ngữ cảnh dự án để agent/chat mới tiếp tục mà không cần đọc toàn bộ lịch sử.
 
 **Nguyên tắc:** trạng thái *đã bàn giao* chỉ áp dụng trong phạm vi đã kiểm tra; CI PASS không thay thế phép đo trên MCU và encoder có xung không chứng minh đã đo được điện áp/dòng điện. Khi có kết quả mới, cập nhật hồ sơ này và giữ nguyên các log gốc.
+
+## Phase 2 — Thu dữ liệu `1 kHz` có tải trên sàn & xác thực `SHORT_BRAKE` (23/12/2026 — `phys-modeling`)
+
+- **Firmware (`src/motor_load_test.c`):** bổ sung `MTEST_MODE_HR_SHORT_BRAKE = 15U` (`v15`) lưu đệm RAM `1 kHz` và gọi `Motor_KeepAlive()` trong pha phanh để giữ `SHORT_BRAKE` không bị timeout `300 ms`.
+- **Công cụ:** [floor_sysid_1khz.py](tools/floor_sysid_1khz.py) (chạy tiến–lùi xen kẽ trong `0.5 m × 0.5 m` kèm khóa tự ngắt quãng đường) và [fit_floor_sysid_phase2.py](tools/fit_floor_sysid_phase2.py) (Output-Error LM thuần NumPy trên góc encoder thô).
+- **Trạng thái xác minh tách bạch (23/12/2026):**
+  - *Biên dịch & Nạp STM32 (`PASS`):* `mode_menu_96m` (`96,352 B` RAM `73.5%` / `179,248 B` Flash `68.4%`) và `genericSTM32F411CE` (`7,436 B` RAM `5.7%` / `51,264 B` Flash `19.6%`) **SUCCESS**; đã nạp `mode_menu_96m` qua ST-Link (`** Verified OK **`).
+  - *Thực nghiệm sàn thật (`13/13 DONE`, [report.md](results/floor_sysid_1khz_20261223/report.md), [summary.json](results/floor_sysid_1khz_20261223/summary.json), [floor_fit_report.json](results/floor_sysid_1khz_20261223/floor_fit_report.json)):*
+    - **`J_eq` có tải:** `L = 3.261e-5 kg·m²` (`8.14×` không tải, suy ngược `≈ 198.0 g`), `R = 3.404e-5 kg·m²` (`8.38×`, `≈ 207.5 g`).
+    - **`kS / kA` có tải:** `kS = 0.3525 / 0.3555 V` (tăng `+50–73%`), `kA = 0.01200 / 0.01253 V·s²/rad` (`~8.2×` không tải); `kV` fit tự do bị thấp (`0.02850 / 0.02554`) do xung ngắn `150–350 ms` chưa chạm steady-state.
+    - **`SHORT_BRAKE` vs `Hi-Z Coast` (`350‰`):** thời gian dừng giảm từ **`560 ms` (`235 mm`)** xuống **`265 ms` (`152 mm`)** (`> 2×` nhanh hơn).
+    - **Sụt áp `VM` thực đo:** `-73 mV` (`250‰`) → `-123 mV` (`350‰`) → `-308..327 mV` (`600‰`) → `-511..517 mV` (`800‰`) → **`-748 mV` (`1000‰`, `7.47 → 6.72 V`)**.
+    - **Trượt bánh hở vòng:** ở `800‰ / 1000‰` chiều **tiến**, bánh phải mất bám mạnh (`peak 3383 / 4964 PPS`, `yaw = -49.16° / -68.21°`), còn chiều **lùi** bám tốt hơn (`+3.57° / +12.88°`).
+  - *Bước tiếp theo:* tích hợp bù điện áp pin `VM` thời gian thực (`d = (V_ff + V_PID)/V_M` hoặc `pwm * V_nom/V_M`) vào vòng điều khiển firmware.
 
 ## Đo điện áp `VM` qua cầu phân áp `PA7` (`10 kΩ / 4.7 kΩ`) & Hiển thị SPP Dashboard (16/12/2026 — `phys-modeling`)
 

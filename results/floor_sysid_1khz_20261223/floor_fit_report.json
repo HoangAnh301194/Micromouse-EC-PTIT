@@ -1,0 +1,255 @@
+{
+  "fit_sets": {
+    "coast": [
+      "FL_COAST_250_FWD",
+      "FL_COAST_250_REV",
+      "FL_COAST_350_FWD",
+      "FL_COAST_350_SHORT_FWD",
+      "FL_COAST_350_SHORT_REV"
+    ],
+    "powered": [
+      "FL_COAST_250_FWD",
+      "FL_COAST_250_REV",
+      "FL_COAST_350_FWD",
+      "FL_COAST_350_SHORT_FWD",
+      "FL_COAST_350_SHORT_REV",
+      "FL_BRAKE_350_STEP_FWD",
+      "FL_BRAKE_350_STEP_REV",
+      "FL_BRAKE_600_STEP_FWD",
+      "FL_BRAKE_600_STEP_REV"
+    ],
+    "brake": [
+      "FL_BRAKE_350_STEP_FWD",
+      "FL_BRAKE_350_STEP_REV",
+      "FL_BRAKE_600_STEP_FWD",
+      "FL_BRAKE_600_STEP_REV",
+      "FL_BRAKE_800_STEP_REV"
+    ]
+  },
+  "motors": {
+    "L": {
+      "side": "L",
+      "a_eff": 83.307,
+      "b_eff": 2.375,
+      "c_eff": 29.363,
+      "p_eff": 0.234,
+      "q_eff": 43.107,
+      "coast_rmse_cnt": 16.82,
+      "powered_rmse_cnt": 19.68,
+      "kS_V": 0.3525,
+      "kV_V_s_rad": 0.0285,
+      "kA_V_s2_rad": 0.012,
+      "J_eq_kg_m2": 3.261e-05,
+      "J_ratio_vs_noload": 8.14,
+      "implied_mass_g": 198.0,
+      "B_eff_Nm_s_rad": 7.65e-06,
+      "tau_c_powered_mNm": 0.958,
+      "tau_c_coast_mNm": 1.406,
+      "short_brake": {
+        "ideal_rmse_cnt": 125.89,
+        "ideal_per_run": {
+          "FL_BRAKE_350_STEP_FWD": {
+            "rmse_cnt": 100.8,
+            "nrmse_pct": 66.32
+          },
+          "FL_BRAKE_350_STEP_REV": {
+            "rmse_cnt": 57.95,
+            "nrmse_pct": 43.57
+          },
+          "FL_BRAKE_600_STEP_FWD": {
+            "rmse_cnt": 151.84,
+            "nrmse_pct": 68.09
+          },
+          "FL_BRAKE_600_STEP_REV": {
+            "rmse_cnt": 125.97,
+            "nrmse_pct": 55.99
+          },
+          "FL_BRAKE_800_STEP_REV": {
+            "rmse_cnt": 153.34,
+            "nrmse_pct": 58.98
+          }
+        },
+        "alpha_brk_fit": 2.4,
+        "fit_rmse_cnt": 10.07,
+        "R_eff_ohm_implied": 5.08
+      },
+      "noload_ref": {
+        "a": 678.45,
+        "b": 23.808,
+        "c": 158.67,
+        "p": 1.32,
+        "q": 151.5,
+        "kS_V": 0.2339,
+        "kV_V_s_rad": 0.03509,
+        "kA_V_s2_rad": 0.00147,
+        "J0_kg_m2": 4e-06
+      },
+      "validation_all": {
+        "FL_BRAKE_1000_STEP_FWD": {
+          "rmse_cnt": 44.09,
+          "nrmse_pct": 8.46
+        },
+        "FL_BRAKE_1000_STEP_REV": {
+          "rmse_cnt": 72.78,
+          "nrmse_pct": 13.04
+        },
+        "FL_BRAKE_350_STEP_FWD": {
+          "rmse_cnt": 14.55,
+          "nrmse_pct": 3.8
+        },
+        "FL_BRAKE_350_STEP_REV": {
+          "rmse_cnt": 22.06,
+          "nrmse_pct": 7.26
+        },
+        "FL_BRAKE_600_STEP_FWD": {
+          "rmse_cnt": 17.8,
+          "nrmse_pct": 3.99
+        },
+        "FL_BRAKE_600_STEP_REV": {
+          "rmse_cnt": 16.65,
+          "nrmse_pct": 3.84
+        },
+        "FL_BRAKE_800_STEP_FWD": {
+          "rmse_cnt": 32.89,
+          "nrmse_pct": 6.67
+        },
+        "FL_BRAKE_800_STEP_REV": {
+          "rmse_cnt": 30.03,
+          "nrmse_pct": 6.09
+        },
+        "FL_COAST_250_FWD": {
+          "rmse_cnt": 19.42,
+          "nrmse_pct": 3.2
+        },
+        "FL_COAST_250_REV": {
+          "rmse_cnt": 18.83,
+          "nrmse_pct": 3.41
+        },
+        "FL_COAST_350_FWD": {
+          "rmse_cnt": 26.07,
+          "nrmse_pct": 2.9
+        },
+        "FL_COAST_350_SHORT_FWD": {
+          "rmse_cnt": 21.33,
+          "nrmse_pct": 3.6
+        },
+        "FL_COAST_350_SHORT_REV": {
+          "rmse_cnt": 16.96,
+          "nrmse_pct": 2.91
+        }
+      }
+    },
+    "R": {
+      "side": "R",
+      "a_eff": 79.797,
+      "b_eff": 2.038,
+      "c_eff": 28.368,
+      "p_eff": 0.144,
+      "q_eff": 44.399,
+      "coast_rmse_cnt": 11.81,
+      "powered_rmse_cnt": 21.32,
+      "kS_V": 0.3555,
+      "kV_V_s_rad": 0.02554,
+      "kA_V_s2_rad": 0.01253,
+      "J_eq_kg_m2": 3.404e-05,
+      "J_ratio_vs_noload": 8.38,
+      "implied_mass_g": 207.5,
+      "B_eff_Nm_s_rad": 4.92e-06,
+      "tau_c_powered_mNm": 0.966,
+      "tau_c_coast_mNm": 1.512,
+      "short_brake": {
+        "ideal_rmse_cnt": 157.51,
+        "ideal_per_run": {
+          "FL_BRAKE_350_STEP_FWD": {
+            "rmse_cnt": 113.3,
+            "nrmse_pct": 75.03
+          },
+          "FL_BRAKE_350_STEP_REV": {
+            "rmse_cnt": 88.1,
+            "nrmse_pct": 67.77
+          },
+          "FL_BRAKE_600_STEP_FWD": {
+            "rmse_cnt": 171.39,
+            "nrmse_pct": 76.51
+          },
+          "FL_BRAKE_600_STEP_REV": {
+            "rmse_cnt": 177.89,
+            "nrmse_pct": 83.91
+          },
+          "FL_BRAKE_800_STEP_REV": {
+            "rmse_cnt": 192.82,
+            "nrmse_pct": 78.7
+          }
+        },
+        "alpha_brk_fit": 2.5,
+        "fit_rmse_cnt": 20.48,
+        "R_eff_ohm_implied": 4.88
+      },
+      "noload_ref": {
+        "a": 668.96,
+        "b": 23.473,
+        "c": 137.16,
+        "p": 1.301,
+        "q": 156.75,
+        "kS_V": 0.205,
+        "kV_V_s_rad": 0.03509,
+        "kA_V_s2_rad": 0.00149,
+        "J0_kg_m2": 4.06e-06
+      },
+      "validation_all": {
+        "FL_BRAKE_1000_STEP_FWD": {
+          "rmse_cnt": 164.98,
+          "nrmse_pct": 25.58
+        },
+        "FL_BRAKE_1000_STEP_REV": {
+          "rmse_cnt": 70.68,
+          "nrmse_pct": 12.73
+        },
+        "FL_BRAKE_350_STEP_FWD": {
+          "rmse_cnt": 20.24,
+          "nrmse_pct": 5.27
+        },
+        "FL_BRAKE_350_STEP_REV": {
+          "rmse_cnt": 30.65,
+          "nrmse_pct": 10.22
+        },
+        "FL_BRAKE_600_STEP_FWD": {
+          "rmse_cnt": 35.66,
+          "nrmse_pct": 7.51
+        },
+        "FL_BRAKE_600_STEP_REV": {
+          "rmse_cnt": 35.72,
+          "nrmse_pct": 8.55
+        },
+        "FL_BRAKE_800_STEP_FWD": {
+          "rmse_cnt": 91.81,
+          "nrmse_pct": 16.6
+        },
+        "FL_BRAKE_800_STEP_REV": {
+          "rmse_cnt": 29.9,
+          "nrmse_pct": 6.17
+        },
+        "FL_COAST_250_FWD": {
+          "rmse_cnt": 20.68,
+          "nrmse_pct": 3.41
+        },
+        "FL_COAST_250_REV": {
+          "rmse_cnt": 19.53,
+          "nrmse_pct": 3.54
+        },
+        "FL_COAST_350_FWD": {
+          "rmse_cnt": 30.63,
+          "nrmse_pct": 3.39
+        },
+        "FL_COAST_350_SHORT_FWD": {
+          "rmse_cnt": 18.95,
+          "nrmse_pct": 3.29
+        },
+        "FL_COAST_350_SHORT_REV": {
+          "rmse_cnt": 13.93,
+          "nrmse_pct": 2.39
+        }
+      }
+    }
+  }
+}
