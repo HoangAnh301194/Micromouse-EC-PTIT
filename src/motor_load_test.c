@@ -379,7 +379,7 @@ static uint8_t StartRun(uint8_t mode, int32_t vl, int32_t vr,
     } else if (mode == MTEST_MODE_HR_MPROF) {
         int32_t cl0 = Encoder_GetLeftCount();
         int32_t cr0 = Encoder_GetRightCount();
-        float yaw0_rad = init_yaw * (3.14159265f / 180.0f);
+        float yaw0_rad = 0.0f; /* matches unwrapped rel_yaw_deg * MPROF_GYRO_Z_SCALE */
         uint8_t ok = 0U;
         MProf_Init(&mprof_ctrl, 0, 0);
         VMComp_Init(&inv_vm, 0.05f, 7.40f);
@@ -880,8 +880,8 @@ void MTEST_Tick(void)
         ref_r = (int32_t)(inv_w_ref_rad_s * (180.0f / 3.14159265f));
     } else if (test_mode == MTEST_MODE_HR_MPROF) {
         float v_meas_m_s = 0.5f * (sl_f + sr_f) * 0.000397079f;
-        float w_meas_rad_s = gz_dps * (3.14159265f / 180.0f);
-        float cur_yaw_rad = prev_yaw_deg * (3.14159265f / 180.0f);
+        float w_meas_rad_s = (gz_dps * MPROF_GYRO_Z_SCALE) * (3.14159265f / 180.0f);
+        float cur_yaw_rad = (rel_yaw_deg * MPROF_GYRO_Z_SCALE) * (3.14159265f / 180.0f);
         MProfOutput mout;
 
         if (!mpu_ok) {
@@ -925,8 +925,8 @@ void MTEST_Tick(void)
     } else if (test_mode == MTEST_MODE_HR_CHAIN) {
         const MProfSpeedPreset *pr = MProf_GetPreset((MotionProfileId)chain_preset_id);
         float v_meas_m_s = 0.5f * (sl_f + sr_f) * 0.000397079f;
-        float w_meas_rad_s = gz_dps * (3.14159265f / 180.0f);
-        float cur_yaw_rad = chain_yaw0_rad + rel_yaw_deg * (3.14159265f / 180.0f);
+        float w_meas_rad_s = (gz_dps * MPROF_GYRO_Z_SCALE) * (3.14159265f / 180.0f);
+        float cur_yaw_rad = chain_yaw0_rad + (rel_yaw_deg * MPROF_GYRO_Z_SCALE) * (3.14159265f / 180.0f);
         MProfOutput mout;
 
         if (!mpu_ok) {

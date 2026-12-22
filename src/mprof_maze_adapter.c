@@ -1,4 +1,5 @@
 #include "mprof_maze_adapter.h"
+#include "motion_profiles.h"
 #include <math.h>
 #include <string.h>
 
@@ -85,7 +86,7 @@ void MProfMaze_StepStraight(MProfMazeAdapter *ad,
     ref.omega_ref_rad_s = omega_ref_rad_s + w_ir_corr;
     ref.alpha_ref_rad_s2 = 0.0f;
 
-    InvDyn_Step(&ad->inner, &ref, v_meas_m_s, omega_meas_rad_s,
+    InvDyn_Step(&ad->inner, &ref, v_meas_m_s, omega_meas_rad_s * MPROF_GYRO_Z_SCALE,
                 &ad->vm, now_ms, dt_s, &out);
 
     *pwm_l_out = out.pwm_l;

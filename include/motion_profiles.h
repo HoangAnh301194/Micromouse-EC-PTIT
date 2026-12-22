@@ -17,6 +17,11 @@
 
 #define MPROF_DEG2RAD(d) ((d) * 0.017453292519943295f)
 
+/* Empirically calibrated MPU6050 Z-gyro scale correction (2026-12-23):
+ * 8x 180 deg manual turns (1440 deg total, zero slip) read 177.44 +/- 0.79 deg
+ * per true 180.0 deg => multiply gyro rate & relative yaw by 1.0145 (+1.45%). */
+#define MPROF_GYRO_Z_SCALE 1.0145f
+
 typedef enum {
     MPROF_PRESET_SEARCH = 0,  /* Run Slow / exploration */
     MPROF_PRESET_FAST   = 1,  /* Run Faster */
