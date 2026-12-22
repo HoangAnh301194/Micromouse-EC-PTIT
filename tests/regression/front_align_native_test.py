@@ -49,7 +49,7 @@ int main(void)
 
     /* 1. Config validation bounds. */
     assert(FA_ConfigValid(&cfg));
-    assert(cfg.max_pps == 3200U && cfg.max_pwm == 700U);
+    assert(cfg.max_pps == 602U && cfg.max_pwm == 700U);
     cfg.kp_dist = -1.0f;
     assert(!FA_ConfigValid(&cfg));
     cfg = FA_Default;

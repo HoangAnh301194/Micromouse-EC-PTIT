@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import statistics
 
-COUNT_PER_REV=1430
+COUNT_PER_REV=269
 DT=0.001
 WINDOWS=(1,5,10,20)
 DURATION_TICKS=30000
@@ -23,7 +23,7 @@ def test_model():
     assert reference_pps(0)==0
     assert reference_pps(3000)>0
     assert len(WINDOWS)==4
-    assert round(1000/COUNT_PER_REV*60,2)==41.96
+    assert round(1000/COUNT_PER_REV*60,2)==223.05
 
 def evaluate():
     exact=0.0

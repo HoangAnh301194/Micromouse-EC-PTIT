@@ -38,6 +38,10 @@ def check_capture(root:Path):
     assert qc["complete"] and qc["received_count"]==64 and qc["valid_frames"]==64,qc
     assert abs(rows[10]["distance_mm"]-10*35*capture.MM_PER_TICK)<.001
     assert rows[1]["cell_index"]==0
+    tagged=s.replace("MC,BEGIN,n=64,hz=200,locked=1","MC,BEGIN,n=64,hz=200,diam_mm=34,cpr=269,locked=1",1)
+    new_rows,new_qc=capture.decode_text(tagged)
+    assert new_qc["complete"]
+    assert abs(new_rows[10]["distance_mm"]-350*3.141592653589793*34/269)<.001
     assert "<canvas" in capture.build_html(rows,qc)
     root.joinpath("ble.txt").write_text(s,encoding="utf8")
     assert capture.main(["--input",str(root/"ble.txt"),"--output",str(root/"decoded")])==0

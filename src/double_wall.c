@@ -19,7 +19,7 @@
 #include <math.h>
 #include <stdlib.h>
 
-static DW_Config cfg = {3000.0f, 0.0f, 25.0f, 3500.0f, 7500U, 6U, 6.5f};
+static DW_Config cfg = DW_CONFIG_DEFAULT;
 static uint8_t dw_rounds = 3U;
 static MPU6050_Handle_t *dw_mpu = 0;
 static DriveWheel_Pair dw_wheels;

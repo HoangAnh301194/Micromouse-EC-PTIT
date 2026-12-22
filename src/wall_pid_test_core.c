@@ -62,9 +62,9 @@ uint8_t WP_Step(WP_Controller *p,const WP_Input *in)
     }
     p->distance_mm=0.5f*((float)in->left_count+
                            (float)in->right_count)*WP_MM_PER_COUNT;
-    if(in->left_count < -20 || in->right_count < -20 ||
+    if(in->left_count * WP_MM_PER_COUNT < -1.5f || in->right_count * WP_MM_PER_COUNT < -1.5f ||
        (p->distance_mm > 120.0f &&
-        Abs((float)(in->left_count-in->right_count)) > 850.0f)){
+        Abs((float)(in->left_count-in->right_count)) * WP_MM_PER_COUNT > 63.5f)){
         WP_Stop(p,WP_ENCODER);return 0U;
     }
     if(p->distance_mm>=WP_TARGET_MM){
@@ -73,7 +73,7 @@ uint8_t WP_Step(WP_Controller *p,const WP_Input *in)
     if(p->ticks>=WP_MAX_TICKS){
         WP_Stop(p,WP_TIMEOUT);return 0U;
     }
-    if(p->ticks>650U && in->left_count<20 && in->right_count<20){
+    if(p->ticks>650U && in->left_count*WP_MM_PER_COUNT<1.5f && in->right_count*WP_MM_PER_COUNT<1.5f){
         WP_Stop(p,WP_ENCODER);return 0U;
     }
     /* Unitless relative sensor-domain displacement from initial centre.
@@ -114,7 +114,7 @@ uint8_t WP_Step(WP_Controller *p,const WP_Input *in)
     p->speed_integral_pm=Clip(p->speed_integral_pm+
                              velocity_error*0.005f*0.14f,
                              -160.0f,160.0f);
-    base=Clip(75.0f + p->target_speed_mm_s*0.51f+
+    base=Clip(86.0f + p->target_speed_mm_s*(0.164f/WP_MM_PER_COUNT)+
               0.32f*velocity_error+p->speed_integral_pm,
               0.0f,(float)WP_PWM_CAP_PM);
     derivative=p->has_previous?

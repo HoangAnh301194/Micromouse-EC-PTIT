@@ -168,8 +168,8 @@ static void StartPhysical(void)
     }
     if(!irq)__enable_irq();
     if(success){
-        BT_Printf("W,START,mm=720,diam=34,cpr=1430,pwmcap=800,error=REL_NORM,l=%u,r=%u\n",
-                  (unsigned)in.ir.ema10_adc[IR_WALL_L0],
+        BT_Printf("W,START,mm=720,diam=34,cpr=%u,pwmcap=800,error=REL_NORM,l=%u,r=%u\n",
+                  (unsigned)WP_ENCODER_CPR,(unsigned)in.ir.ema10_adc[IR_WALL_L0],
                   (unsigned)in.ir.ema10_adc[IR_WALL_R0]);
     } else BT_SendString("W,REJECT,WALL_ADC_OR_MOTOR\n");
 }

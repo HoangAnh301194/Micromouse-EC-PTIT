@@ -1,6 +1,7 @@
 #ifndef DOUBLE_WALL_CORE_H
 #define DOUBLE_WALL_CORE_H
 #include <stdint.h>
+#define DW_CONFIG_DEFAULT {565.0f, 0.0f, 4.7f, 660.0f, 1133U, 6U, 1.22f}
 #define DW_SPEED_MIN_PPS 357U
 #define DW_SPEED_MAX_PPS 8000U
 #define DW_LOSS_TICKS 50U /* 100 ms at 500 Hz */

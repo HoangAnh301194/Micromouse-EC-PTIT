@@ -1,5 +1,6 @@
 #include "wheel_speed_pid.h"
 #include "pinout.h"
+#include "encoder_onebox_core.h"
 
 #include <math.h>
 #include <stddef.h>
@@ -154,8 +155,8 @@ void WheelSpeedPid_GetDefaultConfig(WheelSpeedConfig_t *out)
     if (!out) return;
     out->kp = 0.090f;
     out->ki = 0.250f;
-    out->ks_permille = 80.0f;
-    out->kv_permille_per_pps = 0.098f;
+    out->ks_permille = ONEBOX_KS_PM;
+    out->kv_permille_per_pps = ONEBOX_KV_PM_PER_PPS;
     out->ka_permille_per_pps2 = 0.0f;
     out->max_output_pm = WSP_ABS_MAX_PM;
     out->integral_limit = 3000.0f;

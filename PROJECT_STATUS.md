@@ -1,8 +1,20 @@
 # PROJECT_STATUS — Micromouse STM32F411CEU6
 
-**Ngày cập nhật:** 16/12/2026 (UTC+7). **Nhánh làm việc:** `phys-modeling` (tách từ `enc-269`: mô hình hóa vật lý hệ thống GA12-N20 `1500 RPM` + encoder `269 PPR` + đo `VM`). Đây là hồ sơ ngữ cảnh dự án để agent/chat mới tiếp tục mà không cần đọc toàn bộ lịch sử.
+**Ngày cập nhật:** 23/12/2026 (UTC+7). **Nhánh này:** `enc-269` (GA12-N20 `1500 RPM` + encoder `269 PPR` + đo `VM`; không sửa `phys-modeling`). Đây là hồ sơ ngữ cảnh dự án để agent/chat mới tiếp tục mà không cần đọc toàn bộ lịch sử.
 
 **Nguyên tắc:** trạng thái *đã bàn giao* chỉ áp dụng trong phạm vi đã kiểm tra; CI PASS không thay thế phép đo trên MCU và encoder có xung không chứng minh đã đo được điện áp/dòng điện. Khi có kết quả mới, cập nhật hồ sơ này và giữ nguyên các log gốc.
+
+## Đồng bộ MazeRun sau đổi motor 1500 RPM — 23/12/2026 (enc-269)
+
+- Phạm vi: nhánh `enc-269`, baseline `853cf1c`. Không thay đổi `phys-modeling`, hình học maze, pinout, map planner hay log lịch sử. Các giá trị mới là **commissioning**, chưa nghiệm thu trên sàn.
+- [maze_motion_limits.h](include/maze_motion_limits.h): mặc định Search 1133 PPS (~450 mm/s), Fast 1763 (~700 mm/s), giới hạn Search 500–1500, Fast 800–2267 (~900 mm/s), Mode 3/4/5 dùng chung Fast. Giới hạn bánh trong MazeRun ~1400 mm/s, PWM danh định 900‰ + 100‰ reserve cho bánh có reference cao hơn.
+- [maze_run.c](src/maze_run.c): giữ mốc phanh 93.1 mm (~234 counts), lookahead 120 mm (~302 counts), dung sai tâm 18 mm (~45 counts), gần tường 49 mm (~123 counts), Align 56 mm (~141 counts), divergence 60 mm (~151 counts). Giảm tốc 2200 mm/s². Các hệ số xuất PPS của heading/wall/pivot/align được đổi theo tỷ lệ count để giữ quy mô hiệu chỉnh vật lý, là giá trị khởi điểm cần tune thực nghiệm.
+- MZP1 v3: ghi hai PPS mới; lúc đọc v2 giữ map, goal, explored/known, bỏ speed cũ và dùng default. V3 chỉ chấp nhận cặp PPS hợp lệ, còn lại dùng default. V1/MAP1 giữ nguyên cách đọc. Export MAP1 trước khi rollback về firmware không hiểu v3.
+- Dashboard dùng giới hạn gửi lệnh mới, parser vẫn đọc MAZE,VALUES từ log legacy. Default DoubleWall/FrontAlign/Diag đã giảm về mức commissioning, không khóa dải thí nghiệm thủ công MTEST; các bài bench có tải cần giám sát. WheelSpeedPid (đường motion riêng) lấy FF mới ks=86, kv=0.164; PI riêng giữ nguyên vì chưa có nghiệm thu tương đương.
+- Regression mới: `maze_269_motion_limits_test.py` (physical mapping, limits, v2/v3 speed migration, SPP); `maze_local_native_test.py` kiểm tra đọc map thật qua mock Flash. Các native fixtures PPS/count cũ được chuyển sang đơn vị vật lý mới. Chưa xác nhận flash/nạp MCU hoặc chạy mê cung thật.
+- Rà thêm 1430 PPR sót trong Wall PID 4 ô, MC/MW telemetry và công cụ motion, longitudinal calibration, estimator benchmark. Default Wall PID 4 ô giảm xuống 450 mm/s, phép đo đích và guard encoder quy về mm; MC/MW ghi CPR và report dùng metadata (fallback 1430 chỉ cho log cũ không có trường CPR). Pose replay đọc capture_qc hoặc cho phép chỉ định CPR. Không thay đổi LUT/shape IR lịch sử; tùy chọn empirical_165 chỉ dành cho log cũ.
+- **Xác minh offline:** PlatformIO `mode_menu_96m` và `genericSTM32F411CE` đều SUCCESS (mode menu RAM 62,744 B, Flash 177,936 B). PASS: motion limits, maze local/migration, encoder onebox, drive base, double wall, standalone turn arc, maze path, mode menu, wheel speed PID/Motion APIs, flash record, maze SPP, classic SPP protocol, spp_dual_log, Wall PID 4-cell và BLE 6IR, longitudinal lab, maze sensor labs, SPP motion protocol. `maze_arc_native_test` qua cardinal/SS90/decel/handoff nhưng **FAIL phần advanced smooth path** (fixture Mode 3 trong khi production chỉ cho phép Mode 5); `maze_solver_native_test` FAIL assertion frontier có từ baseline; `front_align_native_test` vẫn FAIL sai số khoảng cách mô phỏng (baseline cũng FAIL settle). Không coi ba bài này là PASS. Cần retune/kiểm chứng IR, diagonal avoidance và phanh/pose trên sàn trước khi tăng tốc.
+
 
 ## Đo điện áp `VM` qua cầu phân áp `PA7` (`10 kΩ / 4.7 kΩ`) & Hiển thị SPP Dashboard (16/12/2026 — `phys-modeling`)
 

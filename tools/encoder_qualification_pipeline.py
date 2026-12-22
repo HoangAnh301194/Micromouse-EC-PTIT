@@ -636,7 +636,7 @@ def report(directory,data):
             "- Input capture filter IC1F/IC2F and 10-ms speed estimator remain candidates, NOT auto-applied.",
             "- Encoder diagnostic OFF/ON builds emit SYS_EN ~50 Hz; missing edges require independent reference; synthetic estimator study is not board qualification.",
             "- estimator_metrics.csv and estimator_samples.csv (if present) are SYNTHETIC, NOT measured MCU response.",
-            "- 1430 counts per wheel revolution is retained as the user's current engineering approximation.",
+            "- 269 counts per wheel revolution is the current enc-269 configuration; older captures may use 1430.",
             "- Historical stage response is not a calibration of closed-loop speed PID."]
     (directory/"REPORT.md").write_text("\n".join(lines)+"\n",encoding="utf-8")
 

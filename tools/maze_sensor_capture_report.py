@@ -8,6 +8,7 @@ import argparse
 import csv
 import html
 import json
+import math
 from pathlib import Path
 import statistics
 import sys
@@ -72,7 +73,14 @@ def decode_text(text: str)->tuple[list[dict],dict]:
             if rows and (row["ms"]<=rows[-1]["ms"] or row["scan"]<rows[-1]["scan"]):
                 failures.append(f"NON_MONOTONIC:{lineno}")
             hash_value=fnv32(hash_value,(wire+"\n").encode("ascii",errors="replace"))
-            row["distance_mm"]=round((row["enc_l"]+row["enc_r"])*.5*MM_PER_TICK,3)
+            try:
+                cpr=float(begin.get("cpr",1430))
+                diam=float(begin.get("diam_mm",34))
+                if cpr<=0 or diam<=0 or not math.isfinite(cpr+diam):raise ValueError("geometry")
+            except ValueError:
+                failures.append("INVALID_GEOMETRY")
+                cpr,diam=1430,34
+            row["distance_mm"]=round((row["enc_l"]+row["enc_r"])*.5*math.pi*diam/cpr,3)
             row["yaw_deg"]=row["yaw_cdeg"]*.01
             row["gyro_dps"]=row["rate_cdps"]*.01
             row["cell_index"]=int(row["distance_mm"]//180) if row["distance_mm"]>=0 else -1

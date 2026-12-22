@@ -106,8 +106,8 @@ uint8_t WPT_ServiceReplay(uint32_t now_ms)
     last_tx_ms=now_ms;
     if(replay_state==1U){
         printed=snprintf(frame,sizeof(frame),
-            "MW,BEGIN,n=%u,hz=200,locked=1,motor_run=1,dropped=%u,format=v1\n",
-            (unsigned)captured,(unsigned)dropped);
+            "MW,BEGIN,n=%u,hz=200,locked=1,motor_run=1,dropped=%u,diam_mm=34,cpr=%u,format=v1\n",
+            (unsigned)captured,(unsigned)dropped,(unsigned)WP_ENCODER_CPR);
         if(printed>0 && printed<(int)sizeof(frame) &&
            BT_TrySendData((const uint8_t*)frame,(uint16_t)printed)){
             replay_state=2U;formatted_len=offset=0U;

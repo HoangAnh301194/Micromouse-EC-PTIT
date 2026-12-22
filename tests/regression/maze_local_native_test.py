@@ -19,6 +19,12 @@ static uint16_t open_l90 = 50U;
 static float speed_l, speed_r, gyro;
 static MPU6050_Handle_t test_mpu;
 static IR_WallSnapshot snapshot;
+static uint8_t map_flash[MAP_RECORD_MAX];
+static uint16_t map_flash_len;
+Flash_Status_t Flash_LoadMapData(void *data, uint16_t capacity, uint16_t *size) {
+    if (!map_flash_len || map_flash_len>capacity) return FLASH_ERR_NOT_FOUND;
+    memcpy(data,map_flash,map_flash_len); *size=map_flash_len; return FLASH_OK;
+}
 
 uint8_t Board_ButtonPressed(void) { return key; }
 void Board_StatusLed(uint8_t on) { led=on; }
@@ -70,7 +76,7 @@ static void click(ModeMenu *m,uint32_t t) {
 static void menu_test(void) {
     ModeMenu m;
     key=1U; locked=1U; local_state=LOCAL_OFF; phase=IDLE;
-    count_l=INT32_MAX-100; count_r=0;
+    count_l=INT32_MAX-10; count_r=0;
     ModeMenu_Init(&m,key,0U);
     key=0U;
     assert(MazeRun_LocalPoll(&m,1U));
@@ -79,25 +85,25 @@ static void menu_test(void) {
     click(&m,100U);
     assert(local_state==LOCAL_SELECT && m.selected==1U && locked && led);
     assert(MazeRun_LocalPoll(&m,260U) && !led); /* 50 ms on, then off. */
-    count_l=INT32_MIN+198;
-    assert(MazeRun_LocalPoll(&m,270U) && m.selected==1U); /* +299 */
-    count_l=INT32_MIN+199;
-    assert(MazeRun_LocalPoll(&m,280U) && m.selected==2U && led); /* +300, across wrap */
+    count_l=(int32_t)((uint32_t)(INT32_MAX-10)+(uint32_t)(LOCAL_MODE_COUNTS-1));
+    assert(MazeRun_LocalPoll(&m,270U) && m.selected==1U); /* just below one detent */
+    count_l=(int32_t)((uint32_t)(INT32_MAX-10)+(uint32_t)LOCAL_MODE_COUNTS);
+    assert(MazeRun_LocalPoll(&m,280U) && m.selected==2U && led); /* one physical detent */
     assert(MazeRun_LocalPoll(&m,329U) && led);
     assert(MazeRun_LocalPoll(&m,330U) && !led);
     assert(MazeRun_LocalPoll(&m,380U) && led);
     assert(MazeRun_LocalPoll(&m,430U) && !led);
     assert(MazeRun_LocalPoll(&m,1280U) && led);
-    count_l=INT32_MAX-100;
+    count_l=INT32_MAX-10;
     assert(MazeRun_LocalPoll(&m,1290U) && m.selected==1U);
-    count_l-=300;
+    count_l-=LOCAL_MODE_COUNTS;
     assert(MazeRun_LocalPoll(&m,1300U) && m.selected==4U);
-    count_l+=300;
+    count_l+=LOCAL_MODE_COUNTS;
     assert(MazeRun_LocalPoll(&m,1310U) && m.selected==1U);
-    count_r=650;
+    count_r=2*LOCAL_MODE_COUNTS+LOCAL_MODE_COUNTS/6;
     assert(MazeRun_LocalPoll(&m,1320U) && m.selected==3U);
-    count_r=900;
-    assert(MazeRun_LocalPoll(&m,1330U) && m.selected==4U); /* retained 50-count remainder */
+    count_r=3*LOCAL_MODE_COUNTS;
+    assert(MazeRun_LocalPoll(&m,1330U) && m.selected==4U); /* retained fractional detent */
     locked=0U;
     assert(MazeRun_LocalPoll(&m,1340U) && locked);
     cal_valid=0U;
@@ -227,6 +233,29 @@ static void map_test(void) {
     puts("PASS map revision both directions, symmetric edges, flood replan, boundary and persistence payload");
 }
 
+static void speed_migration_test(void) {
+    MazeGrid original;
+    assert(Maze_Init(&original,3U,2U,1U,2U,1U,0U));
+    assert(Maze_SetEdge(&original,0U,0U,0U,0U));
+    size_t n=Maze_SerializePersist(&original,map_flash,sizeof map_flash);
+    assert(n);
+    map_flash[4]=2U;
+    map_flash[n]=5000U & 255U; map_flash[n+1]=5000U >> 8;
+    map_flash[n+2]=7000U & 255U; map_flash[n+3]=7000U >> 8;
+    map_flash_len=(uint16_t)(n+4U);
+    MazeRun_Init();
+    assert(flash_ok && grid.size==3U && grid.gx1==2U);
+    assert(Maze_CanMove(&grid,0U,0U,0U,MAZE_FLOOD_VERIFIED));
+    assert(explore_pps==MAZE_RUN_SLOW_DEFAULT_PPS && fast_pps==MAZE_RUN_FAST_DEFAULT_PPS);
+    map_flash[4]=MAZE_MAP_SPEED_VERSION;
+    map_flash[n]=900U & 255U; map_flash[n+1]=900U >> 8;
+    map_flash[n+2]=2267U & 255U; map_flash[n+3]=2267U >> 8;
+    MazeRun_Init();
+    assert(flash_ok && explore_pps==900U && fast_pps==2267U);
+    assert(Maze_CanMove(&grid,0U,0U,0U,MAZE_FLOOD_VERIFIED));
+    puts("PASS v2 map migration keeps walls and resets stale PPS; v3 retains valid settings");
+}
+
 static void information_frontier_test(void) {
     assert(Maze_Init(&grid,3U,2U,2U,2U,2U,2U));
     /* All edges are observed except one, including the centre's four
@@ -266,6 +295,7 @@ int main(void) {
     hand_test();
     countdown_test();
     map_test();
+    speed_migration_test();
     return 0;
 }
 """

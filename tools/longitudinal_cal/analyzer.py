@@ -10,9 +10,9 @@ from typing import Sequence
 
 # Hardware invariants matching include/pinout.h and include/encoder_onebox_core.h.
 WHEEL_DIAMETER_MM = 34.0
-ENCODER_PPR = 1430
+ENCODER_PPR = 269
 DEFAULT_MM_PER_COUNT = math.pi * WHEEL_DIAMETER_MM / float(ENCODER_PPR)
-EMPIRICAL_MM_PER_COUNT = 165.0 / 2414.0
+EMPIRICAL_MM_PER_COUNT = 165.0 / 2414.0  # legacy 1430-PPR logs only
 DEFAULT_CELL_LENGTH_MM = 180.0
 DEFAULT_BIN_STEP_MM = 1.0
 ALL_CHANNELS = ("L0", "L45", "L90", "R0", "R45", "R90")

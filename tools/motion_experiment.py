@@ -33,7 +33,7 @@ from classic_spp_protocol import (
 # Robot physical constants (must match include/pinout.h)
 WHEEL_DIAMETER_MM = 34.0
 WHEEL_BASE_MM = 84.0
-ENCODER_PPR = 1430.0
+ENCODER_PPR = 269.0
 CELL_SIZE_MM = 180.0
 MM_PER_PULSE = (math.pi * WHEEL_DIAMETER_MM) / ENCODER_PPR
 PULSES_PER_MM = ENCODER_PPR / (math.pi * WHEEL_DIAMETER_MM)
@@ -41,8 +41,8 @@ PULSES_PER_MM = ENCODER_PPR / (math.pi * WHEEL_DIAMETER_MM)
 DEFAULT_WHEEL_GAINS = {
     "kp": 0.090,
     "ki": 0.250,
-    "ks": 80.0,
-    "kv": 0.098,
+    "ks": 86.0,
+    "kv": 0.164,
     "ka": 0.0,
     "integral_limit": 3000.0,
     "pwm_limit": 1000.0,

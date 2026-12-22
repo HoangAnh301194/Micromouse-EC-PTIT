@@ -83,7 +83,14 @@ def parse_motor_lines(lines:list[str]):
             if record["ms"]%5:
                 faults.append("NON_5MS_SAMPLE:"+str(ix))
             checksum=fnv32(checksum,wire+"\n")
-            record["distance_mm"]=round((record["enc_l"]+record["enc_r"])*.5*MM_PER_COUNT,3)
+            try:
+                cpr=float(start.get("cpr",1430))
+                diam=float(start.get("diam_mm",34))
+                if cpr<=0 or diam<=0 or not math.isfinite(cpr+diam):raise ValueError("geometry")
+            except ValueError:
+                faults.append("INVALID_GEOMETRY")
+                cpr,diam=1430,34
+            record["distance_mm"]=round((record["enc_l"]+record["enc_r"])*.5*math.pi*diam/cpr,3)
             record["yaw_deg"]=round(record["yaw_cdeg"]*.01,3)
             record["gyro_dps"]=round(record["rate_cdps"]*.01,3)
             record["wall_error_norm"]=round(record["wall_error_norm_1000"]*.001,5)

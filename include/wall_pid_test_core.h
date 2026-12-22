@@ -12,11 +12,11 @@
 #define WP_CELL_MM             180.0f
 #define WP_TARGET_MM          (WP_CELLS * WP_CELL_MM)
 #define WP_WHEEL_DIAMETER_MM    34.0f
-#define WP_ENCODER_CPR       1430.0f
+#define WP_ENCODER_CPR        269.0f
 #define WP_MM_PER_COUNT      (3.14159265359f * WP_WHEEL_DIAMETER_MM / WP_ENCODER_CPR)
 #define WP_MAX_TICKS         5000U
 #define WP_PID_TICKS            5U
-#define WP_SPEED_MM_S        900.0f   /* provisional, measured/tuned with encoder */
+#define WP_SPEED_MM_S        450.0f   /* provisional, measured/tuned with encoder */
 #define WP_ACCEL_MM_S2      1700.0f
 #define WP_DECEL_MM_S2      2000.0f
 #define WP_PWM_CAP_PM         800     /* PWM LIMIT, NOT continuously requested duty */

@@ -18,7 +18,7 @@ Package độc lập phục vụ khảo sát đặc tuyến tĩnh và phát hi�
 
 1. Mở `tools/classic_spp_dashboard.py` và kết nối cổng Windows **Outgoing COM** (ví dụ `COM16`).
 2. Vào **Mode 7 — System Test → All Sensors Test** (motor luôn khóa; firmware phát `ALL,ms=...,enc_l=...,enc_r=...,ir_valid=...,L0=...,L45=...,L90=...,R0=...,R45=...,R90=...,mpu_valid=...,yaw_cd=...` lấy từ snapshot IR raw đã trừ nhiễu nền).
-3. **Kịch bản `post-only`:** đặt trục 2 bánh xe tại gốc $x = 0$ ở tâm làn ($\Delta y = 0, \theta = 0$), bấm **Start** rồi đẩy tay đều và thẳng hết 1 ô (**`180 mm`**, ~`2.410` xung với bánh `34 mm`, `PPR = 1430`), bấm **Stop**. Lặp lại 3 lượt.
+3. **Kịch bản `post-only`:** đặt trục 2 bánh xe tại gốc $x = 0$ ở tâm làn ($\Delta y = 0, \theta = 0$), bấm **Start** rồi đẩy tay đều và thẳng hết 1 ô (**`180 mm`**, ~`453` xung với bánh `34 mm`, `PPR = 269`), bấm **Stop**. Lặp lại 3 lượt.
 4. **Kịch bản `wall+post`:** thực hiện tương tự với hành lang có tường nối liền trụ (trống hoàn toàn hai bên sau trụ/tường).
 5. Lưu các đường dẫn CSV sinh ra trong `logs/spp_runs/Mode 7 - All Sensors Test - .../continuous_data.csv`.
 
@@ -27,7 +27,7 @@ Package độc lập phục vụ khảo sát đặc tuyến tĩnh và phát hi�
 ## 3. Lệnh chạy phân tích Giai đoạn 1
 
 ### Thông số hình học & ngưỡng `180 mm` đã chốt từ thực nghiệm (`02/12/2026`, `L0/R0`)
-- Kích thước ô thực tế: **`180.0 mm`** (~`2405–2410` xung/ô ở $\frac{\pi \times 34}{1430} \approx 0.074695\text{ mm/xung}$).
+- Kích thước ô thực tế: **`180.0 mm`** (~`453` xung/ô ở $\frac{\pi \times 34}{269} \approx 0.397079\text{ mm/xung}$).
 - Khoảng cách dọc tính từ trục bánh xe ($x=0$): đuôi `-42 mm`, mũi `+63 mm`, `L90/R90` `+41 mm`, **`L0/R0` `+57 mm`**.
 - Ngưỡng khởi tạo trong `LC_GetDefaultConfig` (`longitudinal_cal_core.c`):
   - `L0`: `t_fall = 72`, `t_post = 100`, `t_wall = 282`, `x_edge_post = 134.67 mm`, `x_edge_wall = 133.33 mm`
@@ -49,7 +49,7 @@ python -m tools.longitudinal_cal analyze `
   --auto-split --cell-mm 180.0 --bin-mm 2.0
 ```
 
-> Lưu ý: Tool dùng mặc định `pi * 34.0 / 1430` mm/xung và `--cell-mm 180.0`. Nếu 1 bánh có trượt nhẹ khi đẩy tay, có thể đối chiếu thêm bằng `--wheel-source left` (hoặc `right`). Tool tự lọc `yaw` & trượt bánh **tương đối từ đầu mỗi đoạn**, đặt sàn `T_fall` cao hơn đuôi nền của hai đường, và xuất sẵn ảnh **`profile_overlay.png`**.
+> Lưu ý: Tool dùng mặc định `pi * 34.0 / 269` mm/xung và `--cell-mm 180.0`. Với log 1430 PPR cũ, truyền `--mm-per-count 0.074696` (không tự đổi log lịch sử). Nếu 1 bánh có trượt nhẹ khi đẩy tay, có thể đối chiếu thêm bằng `--wheel-source left` (hoặc `right`). Tool tự lọc `yaw` & trượt bánh **tương đối từ đầu mỗi đoạn**, đặt sàn `T_fall` cao hơn đuôi nền của hai đường, và xuất sẵn ảnh **`profile_overlay.png`**.
 
 ---
 

@@ -116,7 +116,7 @@ static void setup(uint8_t turn) {
     ir_cal.wall_on_l0 = ir_cal.wall_on_r0 = 300U;
     ir_cal.wall_off_l0 = ir_cal.wall_off_r0 = 150U;
     run_mpu = &mpu; mpu.calibrated = 1U;
-    explore_pps = 5000U; dw_cfg = DW_Default; dw_cfg.speed_pps = explore_pps;
+    explore_pps = MAZE_RUN_SLOW_DEFAULT_PPS; fast_pps = MAZE_RUN_FAST_DEFAULT_PPS; dw_cfg = DW_Default; dw_cfg.speed_pps = explore_pps;
     wheel_cfg = DriveWheel_CorridorDefault;
     reset_leg(0L,0L,0L);
     phase = STRAIGHT;
@@ -179,7 +179,7 @@ static void complete_turn(uint8_t turn, uint8_t run_mode) {
     }
     assert(phase==STRAIGHT && arc_pose_pending && !locked);
     assert(arc_chain_count==1U); /* A completed arc counts even with a landmark. */
-    assert(straight_offset_counts>500 && straight_offset_counts<ONEBOX_TARGET_L/2L);
+    assert(straight_offset_counts>MAZE_COUNTS_MM(37.3f) && straight_offset_counts<ONEBOX_TARGET_L/2L);
     assert(report_arc() && report_arc());
     assert(px==2U && py==2U && dir==turn && steps==before+1U);
     assert(grid.visited[2][2]==(run_mode==2U));
@@ -220,7 +220,7 @@ static void open_course(void) {
     }
     px=py=7U;
     mode=3U;
-    dw_cfg.speed_pps=7000U;
+    dw_cfg.speed_pps=MAZE_RUN_FAST_DEFAULT_PPS;
     phase=PREMOVE;
     locked=1U;
     speed_l=speed_r=ref_left=ref_right=0.0f;
@@ -310,25 +310,25 @@ static void advanced_turns(void) {
 }
 
 static void verify_sync_and_smooth_decel(void) {
-    /* 1. Lower Run Slow speed (3500 PPS = 261.4 mm/s) syncs 1:1 while capping outer wheel <= 6500 PPS. */
+    /* 1. Lower Run Slow speed (658 PPS = 261.4 mm/s) syncs 1:1 while capping outer wheel within physical limit. */
     setup(1U);
-    explore_pps=3500U;
+    explore_pps=658U;
     dw_cfg.speed_pps=explore_pps;
     arm_arc();
     assert(arc_armed);
-    float exp_mm_s=3500.0f/TURN_ARC_COUNTS_PER_MM;
+    float exp_mm_s=658.0f/TURN_ARC_COUNTS_PER_MM;
     assert(fabsf(arc_cfg.speed_mm_s-exp_mm_s)<0.05f);
     float w_pps=0.5f*TURN_ARC_WHEEL_BASE_MM*0.01745329252f*arc_cfg.max_w_dps*TURN_ARC_COUNTS_PER_MM;
     assert(arc_cfg.speed_mm_s*TURN_ARC_COUNTS_PER_MM+w_pps<=MAZE_ARC_WHEEL_SAFE_PPS+1.0f);
 
-    /* 2. Run Slow 5000 PPS holds full 5000 PPS early in the cell even when arc_armed=1, only braking before 93.1 mm. */
+    /* 2. Run Slow holds default 1133 PPS early in the cell even when arc_armed=1, only braking before 93.1 mm. */
     setup(1U);
     arm_arc();
     assert(arc_armed);
     ticks=249U;
-    count_l=count_r=400L;
+    count_l=count_r=MAZE_COUNTS_MM(29.9f);
     MazeRun_Tick();
-    assert(0.5f*(ref_left+ref_right)>4800.0f);
+    assert(0.5f*(ref_left+ref_right)>0.96f*MAZE_RUN_SLOW_DEFAULT_PPS);
 
     /* 3. Run Faster 2-cell leg with front wall behind a known turn keeps monotonic deceleration across cell boundary. */
     setup(1U);
@@ -344,17 +344,17 @@ static void verify_sync_and_smooth_decel(void) {
     assert(prepare_straight());
     assert(fast_end_front && fast_end_turn);
     ticks=249U;
-    count_l=count_r=2200L;
+    count_l=count_r=MAZE_COUNTS_MM(164.3f);
     MazeRun_Tick();
     float pre_cross_ref=0.5f*(ref_left+ref_right);
-    count_l=count_r=2500L;
+    count_l=count_r=MAZE_COUNTS_MM(186.7f);
     MazeRun_Tick();
     assert(seg_cells_done==1U);
     px=0U;py=1U;steps=1U;seg_reported_cells=1U;
     arm_arc();
     fast_arc_checked=1U;
     assert(arc_armed);
-    count_l=count_r=2600L;
+    count_l=count_r=MAZE_COUNTS_MM(194.2f);
     MazeRun_Tick();
     float post_cross_ref=0.5f*(ref_left+ref_right);
     assert(post_cross_ref<=pre_cross_ref+50.0f);
@@ -410,7 +410,7 @@ static void verify_defer_speed_and_handoff(void) {
     arm_arc();
     assert(arc_armed && fast_arc_checked);
 
-    /* 4. Simulated 2/5/10 ms main-loop lag during 7000 PPS STRAIGHT_CONT handoff. */
+    /* 4. Simulated 2/5/10 ms main-loop lag during 1763 PPS STRAIGHT_CONT handoff. */
     const unsigned lags[3] = {2U, 5U, 10U};
     ModeMenu m = {0};
     m.page = MODE_MENU_PAGE_MAIN;
@@ -424,13 +424,13 @@ static void verify_defer_speed_and_handoff(void) {
         fast_route[0] = 0U; fast_route[1] = 0U; fast_route[2] = 1U; fast_count = 3U;
         px = 0U; py = 0U; dir = 0U; steps = 0U;
         assert(prepare_straight() && !arc_armed && fast_leg_cells == 2U);
-        speed_l = speed_r = 7000.0f;
+        speed_l = speed_r = MAZE_RUN_FAST_DEFAULT_PPS;
         /* Cross first cell center and delay main loop by lags[li] ms before MazeRun_Service runs */
         count_l = count_r = ONEBOX_TARGET_L + 10L;
         MazeRun_Tick();
         assert(seg_cells_done == 1U);
         for (unsigned ms = 0; ms < lags[li]; ++ms) {
-            count_l += 7L; count_r += 7L;
+            count_l += 2L; count_r += 2L;
             MazeRun_Tick();
         }
         /* Main loop catches up */
@@ -448,7 +448,7 @@ static void verify_defer_speed_and_handoff(void) {
     for (uint8_t y = 0; y < 3U; ++y)
         for (uint8_t x = 0; x < 3U; ++x)
             grid.known[y][x] = 15U;
-    mode = 3U; fast_pps = 7000U; seen_goal = returning = endpoint_align_req = 0U;
+    mode = 3U; fast_pps = MAZE_RUN_FAST_DEFAULT_PPS; seen_goal = returning = endpoint_align_req = 0U;
     side_align_dir = side_align_final = 0xFFU;
     assert(plan_fast());
     assert(fast_goal_steps == 4U && fast_count == 8U);
@@ -564,12 +564,12 @@ int main(int argc,char **argv) {
     plan_cell(0U);
     assert(phase==PIVOT && next_dir==1U);
 
-    setup(1U); set_fast_course(1U); fast_pps=3000U;
+    setup(1U); set_fast_course(1U); fast_pps=800U;
     assert(prepare_straight() && !arc_armed);
-    fast_pps=7000U;
+    fast_pps=MAZE_RUN_FAST_DEFAULT_PPS;
 
     setup(3U); grid.known[2][2]&=~1U; arm_arc(); assert(!arc_armed);
-    setup(3U); explore_pps=2000U; arm_arc(); assert(!arc_armed);
+    setup(3U); explore_pps=376U; arm_arc(); assert(!arc_armed);
     setup(3U); assert(Maze_SetGoal(&grid,2U,2U,2U,2U)); arm_arc(); assert(!arc_armed);
     setup(3U); arm_arc(); approach_turn(3U,0U);
     assert(phase==BRAKE && brake_next==ARRIVED && !arc_armed && steps==0U);
@@ -586,7 +586,7 @@ int main(int argc,char **argv) {
     }
     assert(phase==FAILED && locked && !arc_pose_pending && steps==0U);
     assert(strcmp(failure,"ARC_FRONT_NEAR")==0);
-    puts("PASS MazeRun 6500-PPS TurnArc sync, smooth decel, fallback and fault guards");
+    puts("PASS MazeRun enc-269 TurnArc sync, smooth decel, fallback and fault guards");
     fflush(stdout);
 
     advanced_turns();

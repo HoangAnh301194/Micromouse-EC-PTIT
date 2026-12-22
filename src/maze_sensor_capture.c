@@ -9,6 +9,7 @@
 #include "bt_debug.h"
 #include "control.h"
 #include "encoder.h"
+#include "pinout.h"
 #include "i2c.h"
 #include "ir_sensor.h"
 #include "motion.h"
@@ -93,8 +94,8 @@ static void Freeze(void)
     phase=2U;replay_row=0U;replay_offset=0U;
     line_len=0U;hash_value=MC_FNV_INIT;
     next_tx_ms=millis();
-    BT_Printf("MC,BEGIN,n=%u,hz=200,diam_mm=34,cpr=1430,locked=%u,fields=seq_ms_scan_encL_encR_yawcd_ratecd_age_valid_L90_L45_L0_R0_R45_R90\n",
-              (unsigned)count,(unsigned)Motor_OutputsLocked());
+    BT_Printf("MC,BEGIN,n=%u,hz=200,diam_mm=34,cpr=%u,locked=%u,fields=seq_ms_scan_encL_encR_yawcd_ratecd_age_valid_L90_L45_L0_R0_R45_R90\n",
+              (unsigned)count,(unsigned)ENCODER_PPR,(unsigned)Motor_OutputsLocked());
 }
 static void Collect(uint32_t now)
 {

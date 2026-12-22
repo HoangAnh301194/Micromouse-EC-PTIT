@@ -1,7 +1,7 @@
 #include "front_align_core.h"
 #include <math.h>
 
-const FA_Config FA_Default = {4800.0f, 700.0f, 55.0f, 4500.0f, 50.0f, 4.5f, 3200U, 700U, 1U};
+const FA_Config FA_Default = {903.0f, 132.0f, 10.4f, 847.0f, 9.4f, 0.85f, 602U, 700U, 1U};
 
 static float clip(float v, float a, float b) { return v < a ? a : (v > b ? b : v); }
 

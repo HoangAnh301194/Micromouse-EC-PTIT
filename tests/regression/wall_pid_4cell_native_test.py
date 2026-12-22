@@ -43,8 +43,8 @@ int main(void)
     assert(WP_CELL_MM==180.0f);
     assert(WP_TARGET_MM==720.0f);
     assert(WP_WHEEL_DIAMETER_MM==34.0f);
-    assert(WP_ENCODER_CPR==1430.0f);
-    assert(fabsf(WP_MM_PER_COUNT-0.074696f)<0.0001f);
+    assert(WP_ENCODER_CPR==269.0f);
+    assert(fabsf(WP_MM_PER_COUNT-0.397079f)<0.0001f);
     WP_Init(&p);assert(WP_Start(&p,&i));
     assert(p.state==WP_RUNNING && p.ref_l_adc==460U && p.ref_r_adc==664U);
     i.ir.ema10_adc[IR_WALL_L0]=500U;
@@ -96,13 +96,12 @@ int main(void)
     for(int n=0;n<90;n++)tick(&p,&i);
     assert(p.target_speed_mm_s>0.0f);
     assert(p.pid_updates>0);
-    /* Regression: the old controller artificially capped speed base
-       at 600‰ even with zero wall error because it ALWAYS reserved 200‰
-       for steering. New cap is 800-abs(actual_steer). */
+    /* At the commissioning target, no wall error must produce equal
+       positive PWM. This is not a high-duty saturation test. */
     WP_Init(&p);i=input();assert(WP_Start(&p,&i));
     for(int n=0;n<430;n++)tick(&p,&i);
     assert(p.state==WP_RUNNING);
-    assert(p.pwm_l>600 && p.pwm_r>600);
+    assert(p.pwm_l>0 && p.pwm_r>0); /* safe 450 mm/s target */
     assert(p.pwm_l==p.pwm_r); /* error=0 => no yaw correction */
     /* Confirm ISR input snapshot available in the POST-STOP BLE FAULT. */
     i.ir.ema10_adc[IR_WALL_L0]=830;
@@ -121,7 +120,7 @@ int main(void)
     for(int n=0;n<90;n++)tick(&p,&i);
     assert(p.target_speed_mm_s>0.0f);
     assert(p.pid_updates>0);
-    i.left_count=9640;i.right_count=9640;
+    i.left_count=(int32_t)ceilf(WP_TARGET_MM/WP_MM_PER_COUNT);i.right_count=i.left_count;
     tick(&p,&i);
     assert(p.state==WP_DONE&&p.reason==WP_FINISHED);
     assert(p.distance_mm>=719.0f&&p.distance_mm<=721.0f);

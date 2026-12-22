@@ -10,6 +10,16 @@ import re
 import zlib
 
 
+# Match include/maze_motion_limits.h. Keep MAZE,VALUES parsing compatible with
+# historic logs; outgoing configuration must satisfy the new commissioning limits.
+MAZE_SLOW_MIN_PPS, MAZE_SLOW_MAX_PPS = 500, 1500
+MAZE_FAST_MIN_PPS, MAZE_FAST_MAX_PPS = 800, 2267
+MAZE_SLOW_DEFAULT_PPS, MAZE_FAST_DEFAULT_PPS = 1133, 1763
+
+def maze_speeds_valid(slow: int, fast: int) -> bool:
+    return (MAZE_SLOW_MIN_PPS <= slow <= MAZE_SLOW_MAX_PPS
+            and MAZE_FAST_MIN_PPS <= fast <= MAZE_FAST_MAX_PPS)
+
 WALL_N, WALL_E, WALL_S, WALL_W = 1, 2, 4, 8
 WALL_EDIT_DIGITS = "0123456789#$%&()*+,-./:<=>@"
 NUMERIC = re.compile(r"([A-Za-z_][A-Za-z_0-9]*)=(-?(?:\d+(?:\.\d*)?|\.\d+))(?=,|\s|$)")
@@ -498,8 +508,8 @@ class MazeState:
                         cfg[opt] = int(v[opt])
                 n,a,b,c,d = (cfg[k] for k in keys[:5])
                 if (not 2<=n<=16 or not 0<=a<=c<n or not 0<=b<=d<n or (c==0 and d==0)
-                    or cfg["end_mode"] not in (0,1,2) or not 1200<=cfg["exp_pps"]<=6000
-                    or not 2000<=cfg["fast_pps"]<=8000):
+                    or cfg["end_mode"] not in (0,1,2) or not (maze_speeds_valid(cfg["exp_pps"], cfg["fast_pps"])
+                    or (1200<=cfg["exp_pps"]<=6000 and 2000<=cfg["fast_pps"]<=8000))):
                     raise ValueError("config")
                 self.config = cfg
                 if n==self.n:

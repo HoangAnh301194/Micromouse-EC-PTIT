@@ -48,7 +48,7 @@ int main(void) {
     /* 3. Saturation cap at 500 permille + anti-windup */
     WheelSpeedPid_Init(&ctrl, 0.050f, 0.080f, 80.0f, 0.080f, 500.0f, 1250.0f);
     for (int i = 0; i < 200; ++i) {
-        WheelSpeedPid_UpdateCmdVel(&ctrl, 500.0f, 0.0f, 0.0f, 0.0f, 0.001f, &out);
+        WheelSpeedPid_UpdateCmdVel(&ctrl, 1500.0f, 0.0f, 0.0f, 0.0f, 0.001f, &out);
         if (out.left_pm > 500 || out.right_pm > 500 ||
             out.left_pm < -500 || out.right_pm < -500) {
             return fail("Output exceeded 500 permille cap");
@@ -82,12 +82,12 @@ int main(void) {
         WheelSpeedPid_GetDefaultConfig(&def_cfg);
         if (fabsf(def_cfg.kp - 0.090f) > 1e-5f ||
             fabsf(def_cfg.ki - 0.250f) > 1e-5f ||
-            fabsf(def_cfg.ks_permille - 80.0f) > 1e-4f ||
-            fabsf(def_cfg.kv_permille_per_pps - 0.098f) > 1e-5f) {
+            fabsf(def_cfg.ks_permille - 86.0f) > 1e-4f ||
+            fabsf(def_cfg.kv_permille_per_pps - 0.164f) > 1e-5f) {
             return fail("Default tuned gains mismatch");
         }
         WheelSpeedPid_InitConfig(&ctrl, &def_cfg, NULL);
-        WheelSpeedPid_UpdateCmdVel(&ctrl, 200.0f, 0.0f, 1500.0f, 1500.0f, 0.01f, &out);
+        WheelSpeedPid_UpdateCmdVel(&ctrl, 200.0f, 0.0f, 300.0f, 300.0f, 0.01f, &out);
         if (!(ctrl.left.integral > 0.0f)) {
             return fail("Expected positive integral accumulation before SetGains");
         }
@@ -190,7 +190,7 @@ int main(void) {
     sp.end_speed_mm_s = 200.0f;
     Motion_CommandStraightProfile(180.0f, 0.0f, &sp);
     Motion_SetSteeringBiasDps(30.0f);
-    Motion_Update(0.001f, 100, 100, 0.0f, 0.0f);
+    Motion_Update(0.001f, 25, 25, 0.0f, 0.0f);
     Motion_GetSpeedDebug(&dbg);
     if (Motion_GetState() != MOTION_STRAIGHT || Motion_IsDone()) {
         return fail("StraightProfile should be running");
@@ -228,8 +228,8 @@ int main(void) {
     }
 
     /* 4. Chassis velocity readout */
-    stub_v_l = 2000.0f;
-    stub_v_r = 2000.0f;
+    stub_v_l = 375.0f;
+    stub_v_r = 375.0f;
     Motion_GetChassisVelocity(&v_meas, &w_meas);
     if (!(v_meas > 140.0f && v_meas < 160.0f && fabsf(w_meas) < 0.1f)) {
         return fail("Chassis velocity inverse kinematics readout mismatch");
@@ -293,7 +293,7 @@ int main(void) {
     /* 8. 5-phase Clothoid Smooth Turn (SS90E Left) */
     {
         float sim_yaw = 0.0f;
-        int32_t sim_enc = 0;
+        float sim_enc = 0.0f;
         int seen_entry = 0, seen_accel = 0, seen_cruise = 0, seen_decel = 0, seen_exit = 0;
         Motion_CommandSmoothTurn(MOTION_STURN_SS90E, 1, 0.0f);
         if (Motion_GetState() != MOTION_SMOOTH_TURN) {
@@ -308,9 +308,9 @@ int main(void) {
             else if (ph == MOTION_STURN_PHASE_DECEL) seen_decel = 1;
             else if (ph == MOTION_STURN_PHASE_EXIT) seen_exit = 1;
             Motion_GetExtendedDebug(&ext);
-            sim_enc += (int32_t)(ext.v_ref_mm_s * 0.001f * (1430.0f / (3.14159265f * 34.0f)) + 0.5f);
+            sim_enc += ext.v_ref_mm_s * 0.001f * (269.0f / (3.14159265f * 34.0f));
             sim_yaw += ext.w_ref_dps * 0.001f;
-            Motion_Update(0.001f, sim_enc, sim_enc, sim_yaw, ext.w_ref_dps);
+            Motion_Update(0.001f, (int32_t)(sim_enc+0.5f), (int32_t)(sim_enc+0.5f), sim_yaw, ext.w_ref_dps);
             if (Motion_IsDone()) break;
         }
         if (!Motion_IsDone() || Motion_GetLastResult() != MOTION_RES_SUCCESS) {

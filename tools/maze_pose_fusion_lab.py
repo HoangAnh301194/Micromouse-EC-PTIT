@@ -20,6 +20,10 @@ def angle_wrap_deg(x:float)->float:
     return (x+180.0)%360.0-180.0
 
 def load_capture(path:Path)->list[dict]:
+    qc_path=path.with_name("capture_qc.json")
+    encoder_cpr=269.0
+    if qc_path.exists():
+        encoder_cpr=float((json.loads(qc_path.read_text(encoding="utf-8")).get("begin") or {}).get("cpr",1430))
     with path.open("r",encoding="utf-8-sig",newline="") as f:
         reader=csv.DictReader(f)
         if not reader.fieldnames or not set(FIELDS).issubset(reader.fieldnames):
@@ -34,19 +38,23 @@ def load_capture(path:Path)->list[dict]:
                     raise ValueError("valid=0/1")
                 if rows and z["ms"]<=rows[-1]["ms"]:
                     raise ValueError("nonincreasing time")
+                z["encoder_cpr"]=encoder_cpr
                 rows.append(z)
             except (ValueError,KeyError) as exc:
                 raise ValueError(f"invalid row {i}: {exc}") from exc
     if len(rows)<10:raise ValueError(">=10 samples needed")
     return rows
 
-def replay(rows:list[dict],track_mm:float,imu_weight:float=.98)->tuple[list[dict],dict]:
+def replay(rows:list[dict],track_mm:float,imu_weight:float=.98,encoder_cpr:float|None=None)->tuple[list[dict],dict]:
     if not 20.0<=track_mm<=200.0 or not .0<=imu_weight<=1.0:
         raise ValueError("Measure wheel track 20..200mm; imu weight in [0,1]")
     origin=next((r for r in rows if r["valid"]),None)
     if origin is None:raise ValueError("No valid IMU/IR frame")
     fused=odom=0.0
     x=y=0.0
+    if encoder_cpr is None:encoder_cpr=float(rows[0].get("encoder_cpr",269.0))
+    if encoder_cpr<=0 or not math.isfinite(encoder_cpr):raise ValueError("encoder_cpr must be positive")
+    mm_per_tick=math.pi*34.0/encoder_cpr
     last=rows[0]
     imu_origin=origin["yaw_deg"]
     prev_imu=imu_origin
@@ -55,8 +63,8 @@ def replay(rows:list[dict],track_mm:float,imu_weight:float=.98)->tuple[list[dict
     deltas=[]
     reference_ir=(origin["L0"],origin["R0"])
     for i,r in enumerate(rows):
-        dl=(r["enc_l"]-last["enc_l"])*MM_PER_TICK
-        dr=(r["enc_r"]-last["enc_r"])*MM_PER_TICK
+        dl=(r["enc_l"]-last["enc_l"])*mm_per_tick
+        dr=(r["enc_r"]-last["enc_r"])*mm_per_tick
         ds=(dl+dr)*.5
         dyaw_enc=math.degrees((dr-dl)/track_mm)
         odom+=dyaw_enc
@@ -94,7 +102,7 @@ def replay(rows:list[dict],track_mm:float,imu_weight:float=.98)->tuple[list[dict
         last=r
     report={
         "frames":len(rows),"valid_frames":sum(r["valid"]==1 for r in rows),
-        "wheel_diameter_mm":34,"encoder_cpr":1430,
+        "wheel_diameter_mm":34,"encoder_cpr":encoder_cpr,
         "wheel_track_mm_operator_supplied":track_mm,
         "imu_weight":imu_weight,
         "encoder_only_final_yaw_deg":out[-1]["odom_yaw_deg"],
@@ -114,12 +122,13 @@ def main(argv=None)->int:
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--trace",type=Path,required=True)
     p.add_argument("--wheel-track-mm",type=float,required=True)
+    p.add_argument("--encoder-cpr",type=float,default=None,help="Override CPR from capture_qc.json; default 269 if no metadata")
     p.add_argument("--imu-weight",type=float,default=.98)
     p.add_argument("--output",type=Path,default=Path("results/maze_pose_fusion"))
     args=p.parse_args(argv)
     try:
         rows=load_capture(args.trace)
-        data,report=replay(rows,args.wheel_track_mm,args.imu_weight)
+        data,report=replay(rows,args.wheel_track_mm,args.imu_weight,args.encoder_cpr)
         args.output.mkdir(parents=True,exist_ok=True)
         with (args.output/"pose_fusion.csv").open("w",newline="",encoding="utf-8") as f:
             w=csv.DictWriter(f,fieldnames=data[0]);w.writeheader();w.writerows(data)

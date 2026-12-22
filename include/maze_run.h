@@ -4,7 +4,7 @@
 #include "mode_menu.h"
 #include "mpu6050.h"
 #include <stdint.h>
-#define MAZE_RUN_SLOW_DEFAULT_PPS 5000U
+#include "maze_motion_limits.h"
 uint8_t MazeRun_Selected(const ModeMenu *m);
 void MazeRun_Init(void);
 void MazeRun_Tick(void);

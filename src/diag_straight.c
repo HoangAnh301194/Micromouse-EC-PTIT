@@ -47,21 +47,21 @@ typedef struct {
 
 static Diag_Config cfg = {
 #ifdef DIAG_TEST_RECOVERY
-    4U, 2000U,
+    4U, 1133U,
 #else
     2U,      /* 2 half-cells = 1 full diagonal cell (~254.6 mm) */
-    5500U,   /* speed_pps */
+    1133U,   /* ~450 mm/s commissioning default */
 #endif
-    45.0f,   /* heading_kp (PPS/deg) */
-    5.0f,    /* gyro_kd (PPS/(deg/s)) */
-    2500.0f, /* cap_pps */
+    8.47f,   /* heading_kp (PPS/deg), physical legacy scaling */
+    0.94f,   /* gyro_kd (PPS/(deg/s)) */
+    470.0f,  /* cap_pps */
 #ifdef DIAG_TEST_RECOVERY
     1U,
 #else
     0U,      /* post_en: 0 = pure MPU+Encoder, 1 = + L45/R45 post avoidance */
 #endif
     350U,    /* post_th (ADC) */
-    1.50f    /* post_kp (PPS/ADC); legacy only in benchmark builds */
+    0.28f    /* post_kp (PPS/ADC); legacy only in benchmark builds */
 #ifdef DIAG_TEST_RECOVERY
     ,2U,0U,0.0f
 #endif

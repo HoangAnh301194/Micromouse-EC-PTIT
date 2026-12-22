@@ -16,7 +16,7 @@
 #define FA_TOL_GYRO_DPS     14.0f
 #define FA_TOL_GYRO_EXIT_DPS 22.0f
 #define FA_FF_KS            115.0f
-#define FA_FF_KV            0.095f
+#define FA_FF_KV            ONEBOX_KV_PM_PER_PPS
 #define FA_FF_KNEE_PPS      140.0f
 
 typedef struct {
