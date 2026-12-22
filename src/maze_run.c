@@ -25,6 +25,10 @@
 #include "longitudinal_cal_core.h"
 #include "turn_arc_approach.h"
 #include "turn_arc_core.h"
+#if defined(USE_MPROF_CONTROLLER)
+#include "mprof_maze_adapter.h"
+static MProfMazeAdapter mprof_ad;
+#endif
 #include "mode_test_resources.h"
 #include "flash_storage.h"
 #include "flash_record_format.h"
@@ -1289,8 +1293,30 @@ void MazeRun_Tick(void){
     float ref_l=0.0f,ref_r=0.0f;
     DriveBase_DesaturateDiff(base*ramp,steer*ramp,DW_WHEEL_MAX,
                              200.0f,&ref_l,&ref_r);
+#if defined(USE_MPROF_CONTROLLER)
+    {
+        float m_per_cnt = MOTION_MM_PER_COUNT * 0.001f;
+        float v_ref_m_s = 0.5f * (ref_l + ref_r) * m_per_cnt;
+        float w_ref_rad_s = (ref_r - ref_l) * m_per_cnt / 0.084f;
+        float v_meas_m_s = 0.5f * (float)(Encoder_GetLeftSpeedPPS() + Encoder_GetRightSpeedPPS()) * m_per_cnt;
+        float w_meas_rad_s = gz * (3.14159265f / 180.0f);
+        float ir_e_lat_m = use_fusion ? (-arc_entry_lat_mm * 0.001f) : 0.0f;
+        uint32_t now_ms = millis();
+        if (!mprof_ad.initialized) {
+            MProfMaze_Init(&mprof_ad, 7.40f);
+        } else if (ticks == 1U) {
+            MProfMaze_Reset(&mprof_ad);
+        }
+        MProfMaze_UpdateVmMv(&mprof_ad, IR_GetVbatInstantMv(), now_ms);
+        MProfMaze_StepStraight(&mprof_ad, v_ref_m_s, w_ref_rad_s,
+                               v_meas_m_s, w_meas_rad_s,
+                               ir_e_lat_m, use_fusion,
+                               now_ms, 0.001f, &pl, &pr);
+    }
+#else
     DriveWheel_StepForwardReserve(&wheels,&wheel_cfg,SLOW_STEER_RESERVE_PWM,ref_l,ref_r,
                                   Encoder_GetLeftSpeedPPS(),Encoder_GetRightSpeedPPS(),&pl,&pr);
+#endif
     Motor_SetPairPermille(pl,pr);
 }
 static int classify_mid(uint16_t v,uint16_t on,uint16_t off){
