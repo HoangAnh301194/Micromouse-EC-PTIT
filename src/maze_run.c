@@ -93,7 +93,7 @@ static const char * volatile failure;
 static uint8_t brake_next, armed_mode, returning, finish_after_turn, next_dir;
 static uint8_t endpoint_align_req, side_align_dir, side_align_final, full_map_done;
 static uint8_t px,py,dir,flash_ok,mode,seen_goal;
-static uint16_t steps,explore_pps=MAZE_RUN_SLOW_DEFAULT_PPS,fast_pps=7000U;
+static uint16_t steps,explore_pps=MAZE_RUN_SLOW_DEFAULT_PPS,fast_pps=1760U; /* ~0.70 m/s on enc-269 */
 static MazePlannerWorkspace fast_workspace;
 static MazeSegment fast_segments[3U*MAX_STEPS];
 static uint8_t fast_route[MAX_STEPS];
@@ -268,11 +268,13 @@ void MazeRun_Init(void){
     uint8_t b[MAP_RECORD_MAX];uint16_t n=0;
     defaults();
     if(Flash_LoadMapData(b,sizeof b,&n)==FLASH_OK){
-        uint16_t exp=MAZE_RUN_SLOW_DEFAULT_PPS,fast=7000U;
+        uint16_t exp=MAZE_RUN_SLOW_DEFAULT_PPS,fast=1760U;
         if(n>=20U && memcmp(b,"MZP1",4)==0 && b[4]==2U){
             exp=(uint16_t)(b[n-4U]|((uint16_t)b[n-3U]<<8));
             fast=(uint16_t)(b[n-2U]|((uint16_t)b[n-1U]<<8));
-            if(exp<1200U || exp>6000U || fast<2000U || fast>8000U)return;
+            /* Guard against legacy high-PPR Flash values (e.g. 5000/7000 PPS on enc-269). */
+            if(exp<600U || exp>2500U) exp=MAZE_RUN_SLOW_DEFAULT_PPS;
+            if(fast<800U || fast>2500U) fast=1760U;
             b[4]=1U;n-=4U;
         }
         if(Maze_DeserializePersist(&grid,b,n)){flash_ok=1U;explore_pps=exp;fast_pps=fast;}
