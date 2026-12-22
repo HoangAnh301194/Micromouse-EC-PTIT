@@ -1,0 +1,128 @@
+{
+  "constants": {
+    "track_B_m": 0.084,
+    "wheel_r_m": 0.017,
+    "R_ohm": 12.2,
+    "Kt_Nm_A": 0.033144,
+    "J0_wheel_kg_m2": 4.03e-06,
+    "Iz_wheels_reflected_kg_m2": 4.92e-05,
+    "Iz_plate_119g_8x10cm_ref_kg_m2": 0.0001626
+  },
+  "encoder_fit": {
+    "a_z": 31.9038,
+    "b_z": 6.4116,
+    "c_z": 20.6595,
+    "p_z": 0.3679,
+    "q_z": 25.3142,
+    "coast_rmse_deg": 12.46,
+    "powered_rmse_deg": 16.49,
+    "Iz_eff_kg_m2": 0.0002104,
+    "Iz_body_est_kg_m2": 0.0001612,
+    "B_z_Nm_s_rad": 7.74e-05,
+    "tau_res_powered_mNm": 4.346,
+    "tau_res_coast_mNm": 5.326
+  },
+  "imu_fit_unclipped": {
+    "a_z": 26.9187,
+    "b_z": 3.7242,
+    "c_z": 24.7349,
+    "powered_rmse_deg": 2.0,
+    "Iz_eff_kg_m2": 0.0002493,
+    "Iz_body_est_kg_m2": 0.0002001
+  },
+  "short_brake_yaw": {
+    "ideal_b_z": 6.4116,
+    "ideal_rmse_deg": 10.92,
+    "fitted_b_brk": 5.9128,
+    "fitted_rmse_deg": 7.08
+  },
+  "imu_vs_encoder": {
+    "mean_ratio_imu_over_enc": 0.999,
+    "per_run": [
+      {
+        "id": "YW_BRAKE_400_CCW",
+        "t_unclipped_ms": 359,
+        "imu_deg": 309.85,
+        "enc_deg": 309.58,
+        "imu_over_enc": 1.001
+      },
+      {
+        "id": "YW_BRAKE_400_CW",
+        "t_unclipped_ms": 392,
+        "imu_deg": -309.56,
+        "enc_deg": -307.41,
+        "imu_over_enc": 1.007
+      },
+      {
+        "id": "YW_BRAKE_600_CCW",
+        "t_unclipped_ms": 311,
+        "imu_deg": 309.44,
+        "enc_deg": 318.51,
+        "imu_over_enc": 0.972
+      },
+      {
+        "id": "YW_BRAKE_600_CW",
+        "t_unclipped_ms": 315,
+        "imu_deg": -309.66,
+        "enc_deg": -318.78,
+        "imu_over_enc": 0.971
+      },
+      {
+        "id": "YW_COAST_300_CCW",
+        "t_unclipped_ms": 439,
+        "imu_deg": 309.08,
+        "enc_deg": 302.77,
+        "imu_over_enc": 1.021
+      },
+      {
+        "id": "YW_COAST_300_CW",
+        "t_unclipped_ms": 447,
+        "imu_deg": -309.98,
+        "enc_deg": -303.62,
+        "imu_over_enc": 1.021
+      },
+      {
+        "id": "YW_COAST_400_CCW",
+        "t_unclipped_ms": 360,
+        "imu_deg": 309.17,
+        "enc_deg": 307.41,
+        "imu_over_enc": 1.006
+      },
+      {
+        "id": "YW_COAST_400_CW",
+        "t_unclipped_ms": 361,
+        "imu_deg": -309.53,
+        "enc_deg": -306.87,
+        "imu_over_enc": 1.009
+      },
+      {
+        "id": "YW_COAST_400_STEP_CCW",
+        "t_unclipped_ms": 351,
+        "imu_deg": 309.84,
+        "enc_deg": 309.58,
+        "imu_over_enc": 1.001
+      },
+      {
+        "id": "YW_COAST_400_STEP_CW",
+        "t_unclipped_ms": 352,
+        "imu_deg": -308.83,
+        "enc_deg": -306.87,
+        "imu_over_enc": 1.006
+      },
+      {
+        "id": "YW_COAST_500_CCW",
+        "t_unclipped_ms": 313,
+        "imu_deg": 308.78,
+        "enc_deg": 313.37,
+        "imu_over_enc": 0.985
+      },
+      {
+        "id": "YW_COAST_500_CW",
+        "t_unclipped_ms": 320,
+        "imu_deg": -308.89,
+        "enc_deg": -313.91,
+        "imu_over_enc": 0.984
+      }
+    ]
+  }
+}

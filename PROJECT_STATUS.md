@@ -4,6 +4,15 @@
 
 **Nguyên tắc:** trạng thái *đã bàn giao* chỉ áp dụng trong phạm vi đã kiểm tra; CI PASS không thay thế phép đo trên MCU và encoder có xung không chứng minh đã đo được điện áp/dòng điện. Khi có kết quả mới, cập nhật hồ sơ này và giữ nguyên các log gốc.
 
+## Phase 2.2 — Nhận dạng động lực học quay (`I_z`, `τ_res`, `SHORT_BRAKE`) (23/12/2026 — `phys-modeling`)
+
+- **Công cụ:** [yaw_sysid_1khz.py](tools/yaw_sysid_1khz.py) (12 bài xoay tại chỗ CCW/CW `300..600‰`, `Coast` & `SHORT_BRAKE`, không cần nạp lại firmware) và [fit_yaw_sysid_phase2_2.py](tools/fit_yaw_sysid_phase2_2.py).
+- **Kết quả thực nghiệm (`12/12 DONE`, `99.9%` `1 ms`, `VM = 7.38 → 7.05 V`, [report.md](results/yaw_sysid_1khz_20261223/report.md), [yaw_fit_report.json](results/yaw_sysid_1khz_20261223/yaw_fit_report.json)):**
+  - **Đối chiếu IMU vs Encoder (`|yaw| < 310°`):** tỷ số trung bình **`0.999`** (`400‰: 1.001–1.009`, `500‰: ~0.985`, `600‰: ~0.972` — trượt tăng nhẹ `~2.8%`).
+  - **`I_z,eff`:** `2.104e-4 kg·m²` (encoder) / `2.493e-4 kg·m²` (IMU unclipped, RMSE **`2.00°`**); `τ_res = 4.346` (powered) / `5.326 mN·m` (coast). *(Lưu ý: suy từ `Kt/R` không tải nên còn gộp `η_app`.)*
+  - **`SHORT_BRAKE` khi quay:** `b_brk = 5.913` vs lý thuyết `b_z = 6.412` (**khớp `92.2%`**, RMSE `7.08°`), dừng ở `400‰` trong **`262–285 ms`** (so với `Coast` chưa dừng sau `700 ms`).
+  - **Bất đối xứng tiến/lùi đối xứng:** bánh chạy **tiến** luôn nhanh hơn bánh **lùi** `~12–15%` ở cả CCW lẫn CW (do phân bố tải/điểm tỳ, không phải lệch motor).
+
 ## Phase 2 — Thu dữ liệu `1 kHz` có tải trên sàn & xác thực `SHORT_BRAKE` (23/12/2026 — `phys-modeling`)
 
 - **Firmware (`src/motor_load_test.c`):** bổ sung `MTEST_MODE_HR_SHORT_BRAKE = 15U` (`v15`) lưu đệm RAM `1 kHz` và gọi `Motor_KeepAlive()` trong pha phanh để giữ `SHORT_BRAKE` không bị timeout `300 ms`.
