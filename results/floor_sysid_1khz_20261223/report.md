@@ -22,10 +22,10 @@
 | `FL_COAST_250_FWD` | `COAST` `slew=20` | `350` | `792` | `(241.0, 241.0)` | `-0.71°` | `(1352, 1344)` | `7503 → 7430 mV` (`73`) | `> 450 ms` |
 | `FL_COAST_250_REV` | `COAST` `slew=20` | `350` | `800` | `(-219.2, -219.2)` | `+0.40°` | `(1246, 1233)` | `7503 → 7430 mV` (`73`) | `> 450 ms` |
 | `FL_COAST_350_FWD` | `COAST` `slew=20` | `320` | `791` | `(357.4, 358.6)` | `-3.15°` | `(1833, 1862)` | `7501 → 7380 mV` (`121`) | `> 480 ms` |
-| `FL_COAST_350_SHORT_FWD` | `COAST` `STEP` | `220` | `1112` | `(235.1, 228.7)` | `-6.70°` | `(1511, 1409)` | `7488 → 7365 mV` (`123`) | `560 ms` |
-| `FL_COAST_350_SHORT_REV` | `COAST` `STEP` | `220` | `1131` | `(-231.1, -231.9)` | `-0.29°` | `(1389, 1394)` | `7483 → 7360 mV` (`123`) | `593 ms` |
-| `FL_BRAKE_350_STEP_FWD` | `BRAKE` `STEP` | `250` | `982` | `(152.1, 152.5)` | `-1.76°` | `(1577, 1605)` | `7481 → 7360 mV` (`121`) | `265 ms` |
-| `FL_BRAKE_350_STEP_REV` | `BRAKE` `STEP` | `250` | `1000` | `(-120.7, -119.1)` | `+0.92°` | `(1349, 1380)` | `7483 → 7357 mV` (`126`) | `279 ms` |
+| `FL_COAST_350_SHORT_FWD` | `COAST` `STEP` | `220` | `1112` | `(235.1, 228.7)` | `-6.70°` | `(1511, 1409)` | `7488 → 7365 mV` (`123`) | `560 ms` *(sau cắt: `160.2 mm`)* |
+| `FL_COAST_350_SHORT_REV` | `COAST` `STEP` | `220` | `1131` | `(-231.1, -231.9)` | `-0.29°` | `(1389, 1394)` | `7483 → 7360 mV` (`123`) | `593 ms` *(sau cắt: `162.6 mm`)* |
+| `FL_BRAKE_350_STEP_FWD` | `BRAKE` `STEP` | `250` | `982` | `(152.1, 152.5)` | `-1.76°` | `(1577, 1605)` | `7481 → 7360 mV` (`121`) | `265 ms` *(sau cắt: `61.3 mm`)* |
+| `FL_BRAKE_350_STEP_REV` | `BRAKE` `STEP` | `250` | `1000` | `(-120.7, -119.1)` | `+0.92°` | `(1349, 1380)` | `7483 → 7357 mV` (`126`) | `279 ms` *(sau cắt: `53.2 mm`)* |
 | `FL_BRAKE_600_STEP_FWD` | `BRAKE` `STEP` | `200` | `1081` | `(177.1, 188.6)` | `-10.43°` | `(2142, 2124)` | `7476 → 7168 mV` (`308`) | `310 ms` |
 | `FL_BRAKE_600_STEP_REV` | `BRAKE` `STEP` | `200` | `1080` | `(-172.3, -166.0)` | `-1.06°` | `(2028, 2061)` | `7478 → 7151 mV` (`327`) | `323 ms` |
 | `FL_BRAKE_800_STEP_FWD` | `BRAKE` `STEP` | `170` | `1082` | `(195.8, 219.6)` | **`-49.16°`** | `(2654, 3383)` | `7473 → 6956 mV` (`517`) | `294 ms` |
@@ -50,18 +50,28 @@
 | `kV` (`V·s/rad`) | `0.02850` | `0.03509` | `0.02554` | `0.03509` |
 | `kA` (`V·s²/rad`) | **`0.01200`** | `0.00147` | **`0.01253`** | `0.00149` |
 | `J_eq` (`kg·m²`) | **`3.261e-5`** (`8.14×`) | `4.005e-6` | **`3.404e-5`** (`8.38×`) | `4.061e-6` |
-| Khối lượng suy ra (`M = 2(J_eq-J_0)/r²`) | **`198.0 g`** | — | **`207.5 g`** | — |
+| Khối lượng suy ra (`M = 2(J_eq-J_0)/r²`) | **`198.0 g`** *(cân thực: `119 g`)* | — | **`207.5 g`** *(cân thực: `119 g`)* | — |
+| `J_eff` lý thuyết (`m = 120 g`) / `η_app` | `2.134e-5` / **`65.4%`** | — | `2.140e-5` / **`62.9%`** | — |
 | `τ_c` powered / coast (`mN·m`) | `0.958 / 1.406` | `0.635 / 0.607` | `0.966 / 1.512` | `0.557 / 0.637` |
 | `SHORT_BRAKE` ideal → fitted RMSE | `125.89 → 10.07 cnt` (`α=2.40`) | — | `157.51 → 20.48 cnt` (`α=2.50`) | — |
 
 ---
 
-## 4. Phân tích, Giới hạn & Kết luận
-1. **Độ tin cậy của `J_eq` và `kA` rất cao:** Quán tính có tải tăng **`8.14× / 8.38×`** so với không tải, quy đổi trực tiếp ra khối lượng robot **`198–208 g`** (rất sát thực tế Micromouse). Sai số khớp trên các lượt không trượt (`250‰, 350‰, 600‰`) đạt **`2.4% – 3.9%` (`L`)** và **`2.4% – 7.5%` (`R`)**.
+## 4. Phân tích, Đính chính & Kết luận
+1. **Đính chính sai lệch khối lượng suy ngược (`198–208 g` vs xe cân thực tế `119 g`):**
+   - Bản báo cáo đầu đã viết nhầm là "khớp sát thực tế" do chưa có số cân thật. Với **`m_actual = 119 g` (`m_model = 120 g`)**, $J_{\text{eff}}$ lý thuyết là `2.134e-5 kg·m²` (`L`) và `2.140e-5 kg·m²` (`R`).
+   - Kết quả fit hiện lớn hơn **`+53% / +59%`** (khối lượng suy ngược lệch **`+65% / +73%`**). Tỷ lệ $\eta_{\text{app}} = J_{\text{eff,th}} / J_{\text{eff,fit}} = \mathbf{65.4\%\;(L)\;/\;62.9\%\;(R)}$ cho thấy mô hình đang gom **tổn hao truyền động tổng hợp chưa tách riêng** (hiệu suất hộp số dưới tải, sụt áp cầu H/chổi than, ma sát điểm tỳ, trượt bánh khi tăng tốc, hoặc sai số của giả thiết $K_{t,w}=K_{e,w}$) vào $J_{\text{eq}}$.
+   - Khi thử fit lại với **ràng buộc `kV = 0.03509`** (không tải), `kA` gần như không đổi (`0.01182 / 0.01226`), `kS` dịch mạnh (`0.2598 / 0.2236 V`), và khối lượng suy ngược vẫn là `194.4 / 202.5 g` — chứng minh sai lệch không chỉ do `kV` thấp.
 2. **Sụt áp `VM` thực tế rất lớn dưới tải:** tỷ lệ thuận với biên độ xung, từ `-73 mV` (`250‰`) → `-123 mV` (`350‰`) → `-318 mV` (`600‰`) → `-514 mV` (`800‰`) → **`-748 mV` (`1000‰`, tụt > 10% từ `7.47 V` xuống `6.72 V`)**. Điều này xác nhận cần triển khai **bù điện áp `VM` thời gian thực** (`d = (V_ff + V_PID)/V_M` hoặc `pwm * V_nom/V_M`) trong tầng điều khiển firmware.
 3. **Ngưỡng trượt bánh & bất đối xứng tiến/lùi:** xung hở vòng `800‰ / 1000‰` chiều **tiến** gây trượt bánh phải nghiêm trọng (`peak 3383 / 4964 PPS`, `yaw = -49.16° / -68.21°`). Ngược lại chiều **lùi** bám tốt hơn nhiều (`+3.57° / +12.88°`), cho thấy có chuyển dịch trọng tâm khi tăng tốc / thiên lệch điểm tỳ trước–sau. Khi điều khiển thật phải giữ giới hạn gia tốc (`accel`/`slew`) và vòng kín Gyro Heading.
-4. **`SHORT_BRAKE` hiệu quả > 2× so với `Hi-Z Coast`:** tại cùng `350‰`, dừng sau `265 ms` (`152 mm`) thay vì `560 ms` (`235 mm`).
-5. **Giới hạn của dữ liệu đợt này:**
-   - Do không gian `0.5 m × 0.5 m`, xung cấp điện ngắn (`150–350 ms`) chưa chạm vận tốc xác lập, nên `kV` fit tự do (`0.0285 / 0.0255`) thấp hơn giá trị vật lý kỳ vọng (`≈ 0.035–0.036`). Với feedforward firmware, **không dùng mù `kV = 0.026` mà cần đối chiếu với `kV` không tải hoặc ràng buộc $b = p + K_e^2/(R J_{\text{eq}})$**.
-   - `α_brk ≈ 2.4–2.5` trong mô hình `SHORT_BRAKE` bị phóng đại một phần do `b_eff` fit ngắn bị thấp hơn `b_true`, cộng với ảnh hưởng dồn trọng tâm khi phanh gấp.
-   - Chưa đo được dòng điện trực tiếp hay cảm biến quang/cơ độc lập bên ngoài để tách hoàn toàn `slip` khỏi `encoder`.
+4. **Đính chính số liệu `SHORT_BRAKE` vs `Hi-Z Coast` (quãng đường *sau cắt điện*):**
+   - `FL_COAST_350_SHORT_FWD` (`v_cut = 566.2 mm/s`): dừng sau `560 ms`, trôi thêm **`160.2 mm`** *(tổng bài `231.9 mm`)*.
+   - `FL_BRAKE_350_STEP_FWD` (`v_cut = 615.3 mm/s`): dừng sau `265 ms`, trôi thêm **`61.3 mm`** *(tổng bài `152.3 mm`)*.
+   - `FL_COAST_350_SHORT_REV` (`v_cut = -539.0 mm/s`): dừng sau `593 ms`, trôi thêm **`162.6 mm`** *(tổng bài `231.3 mm`)*.
+   - `FL_BRAKE_350_STEP_REV` (`v_cut = -533.7 mm/s`): dừng sau `279 ms`, trôi thêm **`53.2 mm`** *(tổng bài `119.9 mm`)*.
+   - Ở chiều lùi (vận tốc cắt gần như bằng nhau), `SHORT_BRAKE` giảm **`~53%` thời gian dừng** và **`~67%` quãng đường phanh** sau cắt điện.
+5. **Giới hạn của dữ liệu đợt này & việc cần làm tiếp:**
+   - Do không gian `0.5 m × 0.5 m`, xung cấp điện ngắn (`150–350 ms`) chưa chạm vận tốc xác lập, nên `kS` và `kV` còn cộng tuyến; **chưa chốt bộ Feedforward cuối cùng ngay lúc này**.
+   - Chưa nhận dạng động lực học quay (`I_z`, `τ_res`) cho phương trình $I_z\dot{\omega} = \frac{B}{2}(F_R - F_L) - \tau_{\text{res}}$ (cần Phase 2.2: Pivot/Yaw) và chưa kiểm chứng cua tròn/slip (Phase 2.3).
+   - Chưa có cảm biến dòng điện hay đo quãng đường ngoài độc lập (thước/video).
+   - Bước độc lập nên làm trước: bật **bù điện áp pin `VM` thời gian thực** (EMA + `VoltageToPWM` có guard + headroom anti-windup theo mẫu Type6) ở dạng **opt-in an toàn**.

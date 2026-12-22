@@ -11,9 +11,9 @@
 - **Trạng thái xác minh tách bạch (23/12/2026):**
   - *Biên dịch & Nạp STM32 (`PASS`):* `mode_menu_96m` (`96,352 B` RAM `73.5%` / `179,248 B` Flash `68.4%`) và `genericSTM32F411CE` (`7,436 B` RAM `5.7%` / `51,264 B` Flash `19.6%`) **SUCCESS**; đã nạp `mode_menu_96m` qua ST-Link (`** Verified OK **`).
   - *Thực nghiệm sàn thật (`13/13 DONE`, [report.md](results/floor_sysid_1khz_20261223/report.md), [summary.json](results/floor_sysid_1khz_20261223/summary.json), [floor_fit_report.json](results/floor_sysid_1khz_20261223/floor_fit_report.json)):*
-    - **`J_eq` có tải:** `L = 3.261e-5 kg·m²` (`8.14×` không tải, suy ngược `≈ 198.0 g`), `R = 3.404e-5 kg·m²` (`8.38×`, `≈ 207.5 g`).
-    - **`kS / kA` có tải:** `kS = 0.3525 / 0.3555 V` (tăng `+50–73%`), `kA = 0.01200 / 0.01253 V·s²/rad` (`~8.2×` không tải); `kV` fit tự do bị thấp (`0.02850 / 0.02554`) do xung ngắn `150–350 ms` chưa chạm steady-state.
-    - **`SHORT_BRAKE` vs `Hi-Z Coast` (`350‰`):** thời gian dừng giảm từ **`560 ms` (`235 mm`)** xuống **`265 ms` (`152 mm`)** (`> 2×` nhanh hơn).
+    - **`J_eq` có tải (ĐÍNH CHÍNH vs cân thực `119 g`):** `L = 3.261e-5 kg·m²` (`8.14×`, suy ngược `198.0 g`), `R = 3.404e-5 kg·m²` (`8.38×`, suy ngược `207.5 g`). So với `J_eff` lý thuyết ở `m = 120 g` (`2.134e-5 / 2.140e-5`), lệch **`+65% / +73%`** khối lượng (`η_app = 65.4% / 62.9%` — tổn hao truyền động tổng hợp chưa tách riêng).
+    - **`kS / kA` có tải:** chưa chốt Feedforward cuối do cộng tuyến xung ngắn; fit ràng buộc `kV = 0.03509` cho `kA = 0.01182 / 0.01226`, `kS = 0.2598 / 0.2236 V` (khối lượng suy ngược vẫn `194.4 / 202.5 g`).
+    - **`SHORT_BRAKE` vs `Hi-Z Coast` (`350‰`, *sau cắt điện*):** FWD `560 ms` / `160.2 mm` → `265 ms` / `61.3 mm`; REV `593 ms` / `162.6 mm` → `279 ms` / `53.2 mm` (`-53%` thời gian, `-67%` quãng đường phanh).
     - **Sụt áp `VM` thực đo:** `-73 mV` (`250‰`) → `-123 mV` (`350‰`) → `-308..327 mV` (`600‰`) → `-511..517 mV` (`800‰`) → **`-748 mV` (`1000‰`, `7.47 → 6.72 V`)**.
     - **Trượt bánh hở vòng:** ở `800‰ / 1000‰` chiều **tiến**, bánh phải mất bám mạnh (`peak 3383 / 4964 PPS`, `yaw = -49.16° / -68.21°`), còn chiều **lùi** bám tốt hơn (`+3.57° / +12.88°`).
   - *Bước tiếp theo:* tích hợp bù điện áp pin `VM` thời gian thực (`d = (V_ff + V_PID)/V_M` hoặc `pwm * V_nom/V_M`) vào vòng điều khiển firmware.
