@@ -8,7 +8,8 @@ FA_KEYS = ("ms", "l90_ref", "r90_ref", "lraw", "rraw", "l90", "r90", "ed", "ey",
 FA_CAL_KEYS = ("ms", "scan", "n", "l90_raw", "r90_raw", "l90", "r90", "age")
 FA_META = ("kp_d100", "ki_d100", "kd_d100", "kp_y100", "kd_y100", "kg100", "max_pps", "max_pwm", "hold")
 TURN_KEYS = ("ms", "kind", "dir", "phase", "target_cd", "yaw_cd", "err_cd", "gz_cd", "dist10", "v10", "w10", "ref_l", "ref_r", "sp_l", "sp_r", "pwm_l", "pwm_r", "dl", "dr", "imu")
-TURN_META = ("name", "dir", "speed10", "max_w10", "alpha", "entry10", "exit10", "akp100", "gkp100", "hkp100", "max_pwm")
+TURN_EXT = ("settle", "exit")
+TURN_META = ("name", "dir", "speed10", "max_w10", "alpha", "entry10", "exit10", "akp100", "gkp100", "hkp100", "max_pwm", "measured_brake", "direct_arc", "lc_flash")
 TURN_TRIGGER_KEYS = ("feature", "side", "landmark10", "lead10")
 TURN_OBS_KEYS = ("ms", "stage", "run_dist10", "l0", "r0", "l45", "r45", "l90", "r90", "scan", "ir",
                  "gyro_enc_cd", "peak_resid_cd", "peak_dgz_cd", "front_pk_l", "front_pk_r", "event", "side", "mark10", "trig10")
@@ -114,7 +115,7 @@ TEST_CSV_COLUMNS = {
 }
 TEST_CSV_COLUMNS["MULTI"]=TEST_CSV_COLUMNS["HEADING"]+("TARGET_CELLS","TARGET_COUNTS","CELL_PROGRESS","DISTANCE_ERROR_MM","BASE_REF_PPS","YAW_REF","YAW_ACTUAL","YAW_ERROR")
 TEST_CSV_COLUMNS["MULTI_ENC"]=TEST_CSV_COLUMNS["ONEBOX"]+("TARGET_CELLS","TARGET_COUNTS","CELL_PROGRESS","DISTANCE_ERROR_MM","BASE_REF_PPS")
-TEST_CSV_COLUMNS["TURN"] = TURN_KEYS
+TEST_CSV_COLUMNS["TURN"] = TURN_KEYS+TURN_EXT
 TEST_FILE_SUFFIX = {"ENC": "encoder", "IR": "ir", "MPU": "mpu", "ALL": "all", "ONEBOX": "onebox"}
 _DECIMAL = re.compile(r"[+-]?\d+\Z")
 
@@ -258,7 +259,12 @@ def sensor_test_csv(line, host_time=None):
         d = decode_turn(line, TURN_KEYS)
         if d is None:
             return None
-        return ("TURN", TURN_KEYS, tuple(str(d[k]) for k in TURN_KEYS))
+        fields=dict(x.split("=",1) for x in line.strip().split(",")[1:] if "=" in x)
+        try:
+            if "settle" in fields and int(fields["settle"]) not in (0,1):return None
+            if "exit" in fields and not 0<=int(fields["exit"])<=4:return None
+        except ValueError:return None
+        return ("TURN", TURN_KEYS+TURN_EXT, tuple(str(d[k]) for k in TURN_KEYS)+tuple(fields.get(k,"") for k in TURN_EXT))
     if line.startswith("TURN_OBS,"):
         d = decode_turn_observations(line)
         if d is None:
@@ -629,7 +635,11 @@ class DualSessionLog:
                 self._close_active();self.active_sensor=sensor;self._streaming=True
                 self.fa_run_meta=dict(getattr(self,"fa_meta",{}))
                 self._open_run(sensor,FA_CAL_KEYS if sensor=="FA_CAL" else FA_KEYS+FA_META,host_time)
+                self._maze_event_file=self.paths[sensor].with_suffix(".events.txt").open("x",encoding="utf-8",buffering=1)
+                self._maze_event_file.write((host_time or datetime.now().isoformat())+" "+line+"\n")
             return
+        if line.startswith("FA,") and self.active_sensor in ("FA","FA_CAL") and self._maze_event_file:
+            self._maze_event_file.write((host_time or datetime.now().isoformat())+" "+line+"\n")
         if line.startswith(("FA,RESULT,","FA,CAL_RESULT,","FA,CAL_SAVE_FAIL,","FA,REJECT,")):
             if self.active_sensor in ("FA","FA_CAL"):self._streaming=False;self._close_active()
             return
@@ -682,7 +692,7 @@ class DualSessionLog:
                 self.turn_run_meta=dict(getattr(self,"turn_meta",{}))
                 vals = dict(x.split("=", 1) for x in line.split(",")[2:] if "=" in x)
                 self.turn_run_meta.update((k, vals[k]) for k in TURN_META if k in vals)
-                self._open_run("TURN",TURN_KEYS+TURN_META,host_time)
+                self._open_run("TURN",TURN_KEYS+TURN_EXT+TURN_META,host_time)
                 self._turn_event_path = self.paths["TURN"].with_suffix(".events.txt")
                 self._turn_event_file = self._turn_event_path.open("x", encoding="utf-8", buffering=1)
                 self._turn_event_file.write(f"{host_time or datetime.now().isoformat()} {line}\n")
@@ -741,7 +751,11 @@ class DualSessionLog:
                 self._close_active()
                 self._streaming=True
                 self._open_run("PIVOT",TEST_CSV_COLUMNS["PIVOT"],host_time)
+                self._maze_event_file=self.paths["PIVOT"].with_suffix(".events.txt").open("x",encoding="utf-8",buffering=1)
+                self._maze_event_file.write((host_time or datetime.now().isoformat())+" "+line+"\n")
             return
+        if line.startswith("PIVOT,") and self.active_sensor=="PIVOT" and self._maze_event_file:
+            self._maze_event_file.write((host_time or datetime.now().isoformat())+" "+line+"\n")
         if line.startswith(("PIVOT,RESULT,","PIVOT,REJECT,")):
             if self.active_sensor=="PIVOT":
                 self._streaming=False

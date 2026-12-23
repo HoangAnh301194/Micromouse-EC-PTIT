@@ -1,5 +1,8 @@
 #if defined(MODE_MENU_ONLY)
 #include "front_align.h"
+#if defined(USE_MPROF_CONTROLLER)
+#include "front_align_motion_core.h"
+#endif
 #include "double_wall.h"
 #include "drive_base.h"
 #include "turn_arc.h"
@@ -31,11 +34,18 @@ static FA_Core pid;
 static Flash_FACenter center;
 static volatile uint8_t phase, key_latch, result_pending, center_valid;
 static const char *reason;
+static uint32_t result_ms;
+static uint8_t result_aligned;
+static int32_t result_ed,result_ey;
 static uint32_t started, lease, ticks, last_log, last_scan, last_cal, stage_started, arm_good_since;
 static uint16_t samples[2][FA_CAL_SAMPLES], n, stall_l, stall_r, missing, debounce_l, debounce_r;
 static uint8_t wall_l90, wall_r90, arm_good_mask, arm_wait_reported, countdown_last;
 static int32_t start_l, start_r, last_l, last_r;
 static IR_WallSnapshot ir;
+#if defined(USE_MPROF_CONTROLLER)
+static uint16_t fa_open_l90, fa_open_r90;
+static float fa_start_yaw;
+#endif
 
 static uint32_t lock(void) { uint32_t x = __get_PRIMASK(); __disable_irq(); return x; }
 static void unlock(uint32_t x) { if (!x) __enable_irq(); }
@@ -50,6 +60,15 @@ static void ensure_cfg(void) {
 const FA_Config *FA_GetConfig(void) {
     ensure_cfg();
     return &cfg;
+}
+
+void FA_ReadMotionConfig(FA_Config *out) {
+    if (!out) return;
+    uint32_t x=lock();
+    ensure_cfg();
+    *out=FA_ConfigValid(&cfg)?cfg:FA_Default;
+    out->hold=0U;
+    unlock(x);
 }
 
 uint8_t FA_Busy(void) { return phase != 0U; }
@@ -107,6 +126,10 @@ void FA_Report(void) {
 
 static void stop(const char *why, uint8_t brake) {
     reason = why;
+    result_ms=(uint32_t)(millis()-started);
+    result_aligned=pid.aligned;
+    result_ed=(int32_t)(pid.err_dist*10000.0f);
+    result_ey=(int32_t)(pid.err_yaw*10000.0f);
     FA_Reset(&pid);
     DriveBase_ResetWheels(&fa_wheels);
     if (brake) {
@@ -208,6 +231,17 @@ static uint8_t arm_run(uint32_t now) {
         if (report) BT_SendString("FA,GUARD_WAIT,ms=500,action=WAIT_CLEAR_HANDS\r\n");
         return 0U;
     }
+#if defined(USE_MPROF_CONTROLLER)
+    if (!cfg.hold) {
+        float gz=0.0f;
+        if (!DriveBase_ReadIMU(fa_mpu,&fa_start_yaw,&gz) ||
+            !FA_MotionFrontVisible(v.ema10_adc[IR_WALL_L90],v.ema10_adc[IR_WALL_R90],
+                                  center.l90,center.r90,fa_open_l90,fa_open_r90,
+                                  center.wall_off_l90,center.wall_off_r90)) {
+            stop("START_FA_INVALID",0U); unlock(x); return 0U;
+        }
+    }
+#endif
     ir = v;
     if (!Motor_OneBoxUnlockOutputs()) { stop("MOTOR", 0U); unlock(x); return 0U; }
     FA_Reset(&pid);
@@ -239,6 +273,16 @@ void FA_Start(const ModeMenu *m, uint8_t resources, uint32_t now) {
         BT_SendString("FA,REJECT,reason=NOT_IDLE_OR_CONFIG\r\n");
         return;
     }
+#if defined(USE_MPROF_CONTROLLER)
+    if (!cfg.hold) {
+        IR_Simple_Calib_t cal={0};
+        if (Flash_LoadIRCalibChecked(&cal)!=FLASH_OK || !cal.has_open_calib) {
+            BT_SendString("FA,REJECT,reason=NEED_IR_OPEN_CALIB\r\n");
+            return;
+        }
+        fa_open_l90=cal.open_l90;fa_open_r90=cal.open_r90;
+    }
+#endif
     if (m->active_encoder_option == MODE_MENU_FA_SAVED) {
         Flash_FACenter loaded = {0};
         if (!load_flash_center(&loaded)) {
@@ -305,6 +349,27 @@ void FA_Tick(void) {
     if (stall_l >= ONEBOX_STALL_TICKS || stall_r >= ONEBOX_STALL_TICKS) { stop("STALL", 0U); return; }
     if (!fresh()) { stop("IR_STALE", 0U); return; }
 
+#if defined(USE_MPROF_CONTROLLER)
+    /* Finite test executes MazeRun's motion; Hold remains an explicit
+       interactive tuning mode with wall reacquisition and no deadline. */
+    if (!cfg.hold) {
+        float yaw=0.0f,gz=0.0f;
+        if (!DriveBase_ReadIMU(fa_mpu,&yaw,&gz)) { stop("IMU_INVALID",0U); return; }
+        FA_MotionResult res=FA_MotionStep(&pid,&cfg,ticks,
+             ir.ema10_adc[IR_WALL_L90],ir.ema10_adc[IR_WALL_R90],
+             center.l90,center.r90,fa_open_l90,fa_open_r90,
+             center.wall_off_l90,center.wall_off_r90,gz,
+             l-start_l,r-start_r,DriveHeading_WrapDeg(fa_start_yaw-yaw));
+        if(res==FA_MOTION_SETTLED){stop("DONE",1U);return;}
+        if(res!=FA_MOTION_ACTIVE){
+            stop(res==FA_MOTION_WALL_LOST?"WALL_LOST":
+                 res==FA_MOTION_TIMEOUT?"TIMEOUT":
+                 res==FA_MOTION_RANGE?"RANGE":"IR_INVALID",0U);return;
+        }
+        DriveBase_StepFrontAlign(&fa_wheels,pid.left_ref,pid.right_ref,(float)cfg.max_pwm);
+        return;
+    }
+#endif
     if (ticks == 1U || (ticks % 2U) == 0U) {
         wall_l90 = DriveWall_PresenceStep(wall_l90, ir.ema10_adc[IR_WALL_L90],
                                           center.wall_on_l90, center.wall_off_l90,
@@ -469,8 +534,8 @@ void FA_Service(uint32_t now, MPU6050_Handle_t *mpu) {
         result_pending = 0U;
         unlock(x);
         BT_Printf("FA,RESULT,reason=%s,ms=%lu,aligned=%u,ed=%ld,ey=%ld,dl=%ld,dr=%ld,locked=%u\r\n",
-                  reason ? reason : "NONE", (unsigned long)(now - started),
-                  (unsigned)pid.aligned, (long)(pid.err_dist * 10000.0f), (long)(pid.err_yaw * 10000.0f),
+                  reason ? reason : "NONE", (unsigned long)result_ms,
+                  (unsigned)result_aligned, (long)result_ed, (long)result_ey,
                   (long)(Encoder_GetLeftCount() - start_l), (long)(Encoder_GetRightCount() - start_r),
                   (unsigned)Motor_OutputsLocked());
     }

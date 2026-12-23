@@ -294,10 +294,13 @@ def main():
         assert classify_spp_line("TURN_CSV,ms=20,kind=0,dir=1,phase=2,target_cd=9000,yaw_cd=1200,err_cd=7800,gz_cd=15000,dist10=210,v10=1800,w10=1500,ref_l=1000,ref_r=4200,sp_l=980,sp_r=4150,pwm_l=200,pwm_r=520,dl=120,dr=510,imu=1") == "data"
         log.write("TURN,MENU,page=9,focus=0,active=0", host_time=t0)
         log.write("TURN,VALUES,kind=0,name=SS90E,dir=1,speed10=1800,max_w10=2400,alpha=1200,entry10=200,exit10=200,akp100=400,gkp100=35,hkp100=600,max_pwm=1000,busy=0", host_time=t0)
-        log.write("TURN,START,kind=0,name=SS90E,dir=1", host_time=t1)
-        ta1 = log.write("TURN_CSV,ms=20,kind=0,dir=1,phase=2,target_cd=9000,yaw_cd=1200,err_cd=7800,gz_cd=15000,dist10=210,v10=1800,w10=1500,ref_l=1000,ref_r=4200,sp_l=980,sp_r=4150,pwm_l=200,pwm_r=520,dl=120,dr=510,imu=1", host_time=t1)
+        log.write("TURN,START,kind=0,name=SS90E,dir=1,measured_brake=1,direct_arc=0,lc_flash=1", host_time=t1)
+        ta1 = log.write("TURN_CSV,ms=20,kind=0,dir=1,phase=2,target_cd=9000,yaw_cd=1200,err_cd=7800,gz_cd=15000,dist10=210,v10=1800,w10=1500,ref_l=1000,ref_r=4200,sp_l=980,sp_r=4150,pwm_l=200,pwm_r=520,dl=120,dr=510,imu=1,settle=1,exit=0", host_time=t1)
         assert ta1 and ta1.parent == (root / "mode 7 - motion turn" / "SS90E_L")
         assert read_csv(ta1)[-1][:4] == ["20", "0", "1", "2"]
+        with ta1.open(newline="",encoding="utf-8") as stream:
+            row=list(csv.DictReader(stream))[-1]
+        assert row["settle"]=="1" and row["exit"]=="0" and row["lc_flash"]=="1"
         log.write("TURN,RESULT,reason=DONE,kind=0,name=SS90E,dir=1,ms=650", host_time=t2)
         assert log.last_saved_path == ta1
         assert log.write("TURN_CSV,ms=40,kind=0,dir=1,phase=2,target_cd=9000,yaw_cd=1200,err_cd=7800,gz_cd=15000,dist10=210,v10=1800,w10=1500,ref_l=1000,ref_r=4200,sp_l=980,sp_r=4150,pwm_l=200,pwm_r=520,dl=120,dr=510,imu=1", host_time=t2) is None

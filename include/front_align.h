@@ -16,5 +16,7 @@ void FA_Live(void);
 void FA_Start(const ModeMenu *menu, uint8_t resources, uint32_t now);
 uint8_t FA_Consume(char c, const ModeMenu *menu, uint32_t now);
 const FA_Config *FA_GetConfig(void);
+/* Snapshot runtime tuning for finite MProf alignment; hold is always zero. */
+void FA_ReadMotionConfig(FA_Config *out);
 #endif
 #endif

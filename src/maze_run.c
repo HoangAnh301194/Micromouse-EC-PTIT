@@ -28,6 +28,9 @@
 #if defined(USE_MPROF_CONTROLLER)
 #include "mprof_maze_adapter.h"
 #include "straight_motion_core.h"
+#include "pivot_motion_core.h"
+#include "front_align_motion_core.h"
+#include "front_align.h"
 #endif
 #include "mode_test_resources.h"
 #include "flash_storage.h"
@@ -58,7 +61,7 @@
 #define LOCAL_COUNTDOWN_SEC 2U
 #define CENTER_TOL_COUNTS 240L
 #define ARC_APPROACH_LIMIT_MM 110.0f
-#define ARC_EXIT_MAX_MM (0.75f * ONEBOX_CELL_MM)
+#define ARC_EXIT_MAX_MM TURN_ARC_OUT_MAX_MM
 #if defined(USE_MPROF_CONTROLLER)
 #define FAST_DECEL_PPS2 5200.0f /* ~2.07 m/s^2 so SS90E enters near 335 mm/s instead of 388 mm/s */
 #define ARC_ENTRY_OFFSET_COUNTS ((int32_t)(93.1f / MOTION_MM_PER_COUNT + 0.5f))
@@ -68,22 +71,7 @@
 #endif
 #define FAST_TURN_PRESET TURN_ARC_SS90F
 #define MAZE_ARC_WHEEL_SAFE_PPS TURN_ARC_WHEEL_MAX_PPS
-#define MAZE_ARC_SPEED_MM_S 335.0f
-#if defined(USE_MPROF_CONTROLLER)
-#define MAZE_ARC_MAX_W_DPS 255.0f
-#else
-#define MAZE_ARC_MAX_W_DPS 280.0f
-#endif
-#define MAZE_ARC_ALPHA_DPS2 6000.0f
-#define MAZE_ARC_ENTRY_MM 3.5f
-#define MAZE_ARC_EXIT_MM 7.0f
-#if defined(USE_MPROF_CONTROLLER)
-#define MAZE_ARC_ANGLE_KP 10.5f
-#define MAZE_ARC_GYRO_RATE_KP 0.90f
-#else
-#define MAZE_ARC_ANGLE_KP 13.5f
-#define MAZE_ARC_GYRO_RATE_KP 0.55f
-#endif
+#define MAZE_ARC_SPEED_MM_S TURN_ARC_MAZE_SPEED_MM_S
 #define MAX_CHAIN_ARCS 3U
 #define IR_WALL_CENTER_DIST_MM 42.0f
 #define PATH_ACCEL_MM_S2 2000.0f
@@ -668,7 +656,7 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
     }
     wheel_cfg=DriveWheel_CorridorDefault;wheel_cfg.max_pwm=SLOW_PWM;
     pivot_cfg=wheel_cfg;pivot_cfg.max_pwm=SLOW_PIVOT_PWM;pivot_cfg.ff.ks=120.0f;pivot_cfg.ff.kv=0.145f;
-    fa_cfg=FA_Default;fa_cfg.hold=0U;
+    FA_ReadMotionConfig(&fa_cfg);
 #else
     dw_cfg=DW_Default;dw_cfg.speed_pps=sm_fast?fast_pps:explore_pps;
     dw_cfg.cells=1U;dw_cfg.ki=500.0f;dw_cfg.kd=35.0f;dw_cfg.kg=2.5f;
@@ -868,9 +856,7 @@ static void step_arc(int32_t l,int32_t r){
     }
     /* Project axle travel onto the old and new maze headings. */
     float ds=dist_mm-arc_last_mm;
-    float heading_rad=0.5f*(prev_yaw+arc.rel_yaw_deg)*0.01745329252f;
-    arc_forward_mm+=ds*cosf(heading_rad);
-    arc_outgoing_mm+=arc_cfg.dir*ds*sinf(heading_rad);
+    TurnArc_ProjectDelta(ds,prev_yaw,arc.rel_yaw_deg,arc_cfg.dir,&arc_forward_mm,&arc_outgoing_mm);
     arc_last_mm=dist_mm;
     float center_tol=CENTER_TOL_COUNTS*MOTION_MM_PER_COUNT;
     if(dist_mm<arc_start_mm-2.0f || arc_forward_mm>ONEBOX_CELL_MM+center_tol ||
@@ -878,7 +864,7 @@ static void step_arc(int32_t l,int32_t r){
     if(arc.done){
         uint8_t pose_ok=!(fabsf(DriveHeading_WrapDeg(grid_yaw(arc_dir)-yaw))>5.0f ||
                           fabsf(arc_forward_mm-ONEBOX_CELL_MM)>center_tol || arc_outgoing_mm<=0.0f ||
-                          (arc_cfg.measured_brake && arc.exit_reason!=TURN_ARC_EXIT_YAW_GZ));
+                          !TurnArc_ExitSettled(&arc,&arc_cfg));
         int32_t lat10=(int32_t)lroundf(arc_entry_lat_mm*10.0f);
         if(lat10<-120L)lat10=-120L;
         else if(lat10>120L)lat10=120L;
@@ -918,12 +904,7 @@ static void step_arc(int32_t l,int32_t r){
     ref_r=clampf(ref_r,-MAZE_ARC_WHEEL_SAFE_PPS,MAZE_ARC_WHEEL_SAFE_PPS);
     int16_t pl=0,pr=0;
 #if defined(USE_MPROF_CONTROLLER)
-    /* Compensate empirical B_eff/B_nom (77.3/84.0 = 0.920) so SS90E tracks exact yaw rate
-     * instead of overshooting +6..+7 deg at 300..339 deg/s. */
-    float mid_ref = 0.5f * (ref_l + ref_r);
-    float diff_ref = 0.5f * (ref_r - ref_l) * (77.3f / 84.0f);
-    ref_l = mid_ref - diff_ref;
-    ref_r = mid_ref + diff_ref;
+    TurnArc_MProfWheelRefs(&arc_cfg,&ref_l,&ref_r);
     (void)cfg;
     MProfDrive_StepPPS(ref_l,ref_r,
                        Encoder_GetLeftSpeedPPS(),Encoder_GetRightSpeedPPS(),
@@ -1167,9 +1148,14 @@ static uint16_t side_wall_on(uint16_t on,uint16_t off){
 }
 
 static uint8_t front_wall_visible(uint16_t fl,uint16_t fr){
+#if defined(USE_MPROF_CONTROLLER)
+    return FA_MotionFrontVisible(fl,fr,fa_ref.l90,fa_ref.r90,
+                 ir_cal.open_l90,ir_cal.open_r90,fa_ref.wall_off_l90,fa_ref.wall_off_r90);
+#else
     uint16_t f_lost_l=(ir_cal.open_l90<fa_ref.l90)?(uint16_t)(ir_cal.open_l90+(fa_ref.l90-ir_cal.open_l90)/6U):(uint16_t)(fa_ref.wall_off_l90/2U);
     uint16_t f_lost_r=(ir_cal.open_r90<fa_ref.r90)?(uint16_t)(ir_cal.open_r90+(fa_ref.r90-ir_cal.open_r90)/6U):(uint16_t)(fa_ref.wall_off_r90/2U);
     return (uint8_t)(fl>=f_lost_l && fr>=f_lost_r);
+#endif
 }
 
 #if defined(MAZE_MPROF_DEBUG)
@@ -1511,6 +1497,18 @@ static void maze_run_tick_core(void){
     float e=DriveHeading_WrapDeg(target_yaw-yaw);
     if(st==PIVOT){
         if(labs(dl+dr)>CENTER_TOL_COUNTS*2L){fail("PIVOT_TRANSLATION");return;}
+#if defined(USE_MPROF_CONTROLLER)
+        PivotMotionOutput p=PivotMotion_Step(e,gz,ticks,&settle_ticks);
+        if(p.in_band){
+            Motor_SetPairPermille(0,0);
+            DriveBase_ResetWheels(&wheels);
+            if(p.done)brake(TURNED);
+        }else{
+            MProfDrive_StepPPS(p.left_pps,p.right_pps,Encoder_GetLeftSpeedPPS(),Encoder_GetRightSpeedPPS(),
+                               gz,1U,0.0f,0U,PIVOT_MPROF_PWM_CAP,&pl,&pr);
+            Motor_SetPairPermille(pl,pr);
+        }
+#else
         if(fabsf(e)<=1.6f){
             Motor_SetPairPermille(0,0);
             DriveBase_ResetWheels(&wheels);
@@ -1518,16 +1516,6 @@ static void maze_run_tick_core(void){
         }else{
             settle_ticks=0U;
             float sign=e>=0.0f?1.0f:-1.0f;
-#if defined(USE_MPROF_CONTROLLER)
-            float desired=140.0f*sqrtf(fabsf(e))-1.15f*(sign*gz);
-            float ramp=180.0f+4.5f*(float)ticks;
-            if(desired>ramp)desired=ramp;
-            float min_v=(fabsf(gz)<20.0f)?95.0f:-450.0f;
-            float v=clampf(desired,min_v,1150.0f);
-            if(e<0.0f)v=-v;
-            MProfDrive_StepPPS(-v,v,Encoder_GetLeftSpeedPPS(),Encoder_GetRightSpeedPPS(),
-                               gz,1U,0.0f,0U,(float)SLOW_PIVOT_PWM,&pl,&pr);
-#else
             float desired=75.0f*fabsf(e)-1.7f*(sign*gz);
             float ramp=450.0f+35.0f*(float)ticks;
             if(desired>ramp)desired=ramp;
@@ -1536,12 +1524,25 @@ static void maze_run_tick_core(void){
             float v=clampf(desired,min_v,5600.0f);
             if(e<0.0f)v=-v;
             DriveWheel_StepSigned(&wheels,&pivot_cfg,-v,v,Encoder_GetLeftSpeedPPS(),Encoder_GetRightSpeedPPS(),&pl,&pr);
-#endif
             Motor_SetPairPermille(pl,pr);
         }
+#endif
         return;
     }
     if(st==ALIGN){
+#if defined(USE_MPROF_CONTROLLER)
+        FA_MotionResult result=FA_MotionStep(&fa,&fa_cfg,ticks,
+                    ir.ema10_adc[IR_WALL_L90],ir.ema10_adc[IR_WALL_R90],
+                    fa_ref.l90,fa_ref.r90,ir_cal.open_l90,ir_cal.open_r90,
+                    fa_ref.wall_off_l90,fa_ref.wall_off_r90,gz,dl,dr,e);
+        if(result==FA_MOTION_SETTLED){brake(ALIGNED);return;}
+        if(result!=FA_MOTION_ACTIVE){
+            fail(result==FA_MOTION_RANGE?"ALIGN_RANGE":result==FA_MOTION_WALL_LOST?"FRONT_WALL_LOST":
+                 result==FA_MOTION_TIMEOUT?"ALIGN_TIMEOUT":"ALIGN_INVALID");
+            return;
+        }
+        DriveBase_StepFrontAlign(&wheels,fa.left_ref,fa.right_ref,(float)fa_cfg.max_pwm);return;
+#else
         if(labs(dl)>750L || labs(dr)>750L || fabsf(e)>30.0f){fail("ALIGN_RANGE");return;}
         if(!front_wall_visible(ir.ema10_adc[IR_WALL_L90],ir.ema10_adc[IR_WALL_R90])){fail("FRONT_WALL_LOST");return;}
         if(ticks>4000U){fail("ALIGN_TIMEOUT");return;}
@@ -1550,6 +1551,7 @@ static void maze_run_tick_core(void){
             if(fa.settle_ticks>=FA_SETTLE_TICKS){brake(ALIGNED);return;}
         }
         DriveBase_StepFrontAlign(&wheels,fa.left_ref,fa.right_ref,(float)fa_cfg.max_pwm);return;
+#endif
     }
     if(dl<-30L || dr<-30L || labs(dl-dr)>800L){fail("WHEEL_DIVERGENCE");return;}
     if(fabsf(e)>35.0f){fail("YAW_LIMIT");return;}
@@ -1879,34 +1881,16 @@ static void arm_arc(void){
         reason="CHAIN_ALIGN";goto done_arm;
     }
     TurnArc_Config cfg;
-    TurnArc_GetPreset(is_fast_mode()?FAST_TURN_PRESET:TURN_ARC_SS90E,diff==3U?1:-1,&cfg);
     float mode_mm_s=(float)(is_fast_mode()?fast_pps:explore_pps)/TURN_ARC_COUNTS_PER_MM;
-    if(mode_mm_s<cfg.speed_mm_s){reason="SPEED_LOW";goto done_arm;}
-    if(mode_mm_s>=MAZE_ARC_SPEED_MM_S){
-        cfg.speed_mm_s=MAZE_ARC_SPEED_MM_S;
-        cfg.max_w_dps=MAZE_ARC_MAX_W_DPS;
-        cfg.alpha_dps2=MAZE_ARC_ALPHA_DPS2;
-        cfg.entry_mm=(straight_offset_counts>0L && !seg_cells_done)?2.5f:MAZE_ARC_ENTRY_MM;
-        cfg.exit_mm=MAZE_ARC_EXIT_MM;
-        cfg.angle_kp=MAZE_ARC_ANGLE_KP;
-        cfg.gyro_rate_kp=MAZE_ARC_GYRO_RATE_KP;
-        cfg.heading_kp=9.0f;
-    }else{
-        float ratio=mode_mm_s/cfg.speed_mm_s;
-        float max_w=fminf(600.0f,cfg.max_w_dps*ratio);
-        float w_pps_per_dps=0.5f*TURN_ARC_WHEEL_BASE_MM*0.01745329252f*TURN_ARC_COUNTS_PER_MM;
-        float wheel_cap_w=(MAZE_ARC_WHEEL_SAFE_PPS-mode_mm_s*TURN_ARC_COUNTS_PER_MM-80.0f)/w_pps_per_dps;
-        if(max_w>wheel_cap_w)max_w=wheel_cap_w;
-        cfg.speed_mm_s=mode_mm_s;
-        cfg.max_w_dps=fmaxf(120.0f,max_w);
-        cfg.alpha_dps2=fminf(5500.0f,cfg.alpha_dps2*ratio*ratio);
-        cfg.angle_kp=MAZE_ARC_ANGLE_KP;
-        cfg.heading_kp=9.0f;
-    }
 #if defined(USE_MPROF_CONTROLLER)
-    /* Both 90 deg maze primitives use the same measured-rate braking envelope. */
-    cfg.measured_brake=(cfg.kind==TURN_ARC_SS90E || cfg.kind==TURN_ARC_SS90F);
+    const uint8_t mprof=1U;
+#else
+    const uint8_t mprof=0U;
 #endif
+    if(!TurnArc_GetMaze90Config(is_fast_mode()?FAST_TURN_PRESET:TURN_ARC_SS90E,
+           diff==3U?1:-1,mode_mm_s,(straight_offset_counts>0L && !seg_cells_done),mprof,&cfg)){
+        reason="SPEED_LOW";goto done_arm;
+    }
     TAA_Config approach={cfg.dir,TAA_FEATURE_EITHER,0.0f,0.0f};
 
     uint32_t p=irq_lock();
@@ -1990,6 +1974,12 @@ static uint8_t report_arc(void){
     arc_started_pending=arc_pose_pending=0U;
     irq_unlock(p);
     if(started_now){
+        BT_Printf("MAZE,ARC_CFG,kind=%u,speed10=%lu,w10=%lu,alpha=%lu,entry10=%lu,exit10=%lu,akp100=%lu,gkp100=%lu,hkp100=%lu,pwm=%u,measured_brake=%u\r\n",
+                  arc_cfg.kind,(unsigned long)lroundf(arc_cfg.speed_mm_s*10.0f),(unsigned long)lroundf(arc_cfg.max_w_dps*10.0f),
+                  (unsigned long)lroundf(arc_cfg.alpha_dps2),(unsigned long)lroundf(arc_cfg.entry_mm*10.0f),
+                  (unsigned long)lroundf(arc_cfg.exit_mm*10.0f),(unsigned long)lroundf(arc_cfg.angle_kp*100.0f),
+                  (unsigned long)lroundf(arc_cfg.gyro_rate_kp*100.0f),(unsigned long)lroundf(arc_cfg.heading_kp*100.0f),
+                  arc_cfg.max_pwm,arc_cfg.measured_brake);
         BT_Printf("MAZE,SEG,kind=ARC,preset=%s,x=%u,y=%u,dir=%u,target=%u,edge=%u,start10=%ld\r\n",
             TurnArc_KindName(arc_cfg.kind),px,py,dir,arc_dir,(unsigned)arc_approach.event,(long)lroundf(arc_start_mm*10.0f));
     }
@@ -2480,6 +2470,13 @@ static void countdown(uint32_t now){
 #if defined(USE_MPROF_CONTROLLER)
     BT_Printf("MAZE,STRAIGHT_CFG,law=SHARED_MPROF_V1,profile=%u,cap=%ld,speed_pps=%u\r\n",
               maze_straight_profile,(long)lroundf(StraightMotion_ProfileCap(&dw_cfg,maze_straight_profile)),dw_cfg.speed_pps);
+    BT_Printf("MAZE,FA_CFG,law=SHARED_MPROF_V1,kp_d100=%ld,ki_d100=%ld,kd_d100=%ld,kp_y100=%ld,kd_y100=%ld,kg100=%ld,max_pps=%u,max_pwm=%u,hold=0\r\n",
+              (long)lroundf(fa_cfg.kp_dist*100.0f),(long)lroundf(fa_cfg.ki_dist*100.0f),
+              (long)lroundf(fa_cfg.kd_dist*100.0f),(long)lroundf(fa_cfg.kp_yaw*100.0f),
+              (long)lroundf(fa_cfg.kd_yaw*100.0f),(long)lroundf(fa_cfg.kg*100.0f),fa_cfg.max_pps,fa_cfg.max_pwm);
+    BT_Printf("MAZE,PIVOT_CFG,law=SHARED_MPROF_V1,yaw_tol_cd=%u,gz_tol=%u,settle=%u,pwm=%u\r\n",
+              (unsigned)lroundf(PIVOT_MPROF_ANGLE_TOL_DEG*100.0f),(unsigned)PIVOT_MPROF_GYRO_TOL_DPS,
+              PIVOT_MPROF_SETTLE_TICKS,(unsigned)PIVOT_MPROF_PWM_CAP);
 #endif
 #ifdef MAZE_DIAG_CONTROLLER
     if(mode==5U)BT_Printf("MAZE,DB_CONFIG,b=%u,schema=%u,speed_pps=%u,diag_l=%u,diag_r=%u,side_l=%u,side_r=%u,front_l=%u,front_r=%u,post_cal=%u,post_l_on=%u,post_r_on=%u,post_l_off=%u,post_r_off=%u\r\n",

@@ -3,6 +3,7 @@
 #include "double_wall_core.h"
 #if defined(USE_MPROF_CONTROLLER)
 #include "straight_motion_core.h"
+#include "front_align_motion_core.h"
 #endif
 #include "drive_base.h"
 #include "front_align.h"
@@ -80,11 +81,20 @@ static float dw_heading_kp = 45.0f;
 static float leg_target_yaw = 0.0f;
 static uint8_t leg_yaw_valid = 0U;
 static FA_Core fa_pid;
+#if defined(USE_MPROF_CONTROLLER)
+static FA_Config dw_fa_cfg;
+static uint16_t dw_fa_open_l90,dw_fa_open_r90;
+static int32_t dw_fa_start_l,dw_fa_start_r;
+#endif
 static Flash_FACenter fa_center;
 static uint8_t fa_center_valid;
 static volatile uint8_t fa_begin_pending, fa_end_pending;
-static uint8_t fa_wall_l, fa_wall_r, fa_end_aligned;
-static uint16_t fa_ticks, fa_missing, fa_deb_l, fa_deb_r;
+static uint8_t fa_end_aligned;
+static uint16_t fa_ticks, fa_end_ticks;
+#if !defined(USE_MPROF_CONTROLLER)
+static uint8_t fa_wall_l, fa_wall_r;
+static uint16_t fa_missing, fa_deb_l, fa_deb_r;
+#endif
 static uint16_t fa_start_l90, fa_start_r90, fa_end_l90, fa_end_r90;
 static int32_t fa_end_ed, fa_end_ey;
 static const char *fa_end_why;
@@ -352,6 +362,15 @@ void DW_Start(const ModeMenu *m, uint8_t resources, uint32_t now) {
     BT_Printf("DW,LC_CONFIG,src=%s,status=%u\r\n",lc_st==FLASH_OK?"FLASH":lc_config_active?"BASELINE":"DISABLED",lc_st);
     Flash_FACenter loaded_fa = {0};
     uint8_t has_fa = (Flash_LoadFrontCenter(&loaded_fa) == FLASH_OK) ? 1U : 0U;
+#if defined(USE_MPROF_CONTROLLER)
+    IR_Simple_Calib_t fa_open={0};
+    if (dw_front_align && has_fa &&
+        (Flash_LoadIRCalibChecked(&fa_open)!=FLASH_OK || !fa_open.has_open_calib)) {
+        BT_SendString("DW,REJECT,reason=NEED_IR_OPEN_CALIB\r\n");return;
+    }
+    FA_ReadMotionConfig(&dw_fa_cfg);
+    dw_fa_open_l90=fa_open.open_l90;dw_fa_open_r90=fa_open.open_r90;
+#endif
     uint32_t x = lock();
     DW_ResetCalibration();
     fa_center_valid = has_fa;
@@ -456,6 +475,40 @@ void DW_Tick(void) {
     if ((uint32_t)(millis() - lease) >= ONEBOX_LEASE_TICKS) { stop("HOST_LOST", 0U); return; }
 
     if (phase == 8U) {
+#if defined(USE_MPROF_CONTROLLER)
+        ++fa_ticks;
+        int32_t l=Encoder_GetLeftCount(),r=Encoder_GetRightCount();
+        dl=l-start_l; dr=r-start_r;
+        stall_l=(fabsf(fa_pid.left_ref)>=120.0f && l==last_l)?stall_l+1U:0U;
+        stall_r=(fabsf(fa_pid.right_ref)>=120.0f && r==last_r)?stall_r+1U:0U;
+        last_l=l;last_r=r;
+        if(stall_l>=ONEBOX_STALL_TICKS || stall_r>=ONEBOX_STALL_TICKS){stop("FA_STALL",0U);return;}
+        if(!fresh()){stop("IR_STALE",0U);return;}
+        float yaw=0.0f,gz=0.0f;
+        if(!leg_yaw_valid || !DriveBase_ReadIMU(dw_mpu,&yaw,&gz)){stop("IMU_INVALID",0U);return;}
+        FA_MotionResult res=FA_MotionStep(&fa_pid,&dw_fa_cfg,fa_ticks,
+            ir.ema10_adc[IR_WALL_L90],ir.ema10_adc[IR_WALL_R90],
+            fa_center.l90,fa_center.r90,dw_fa_open_l90,dw_fa_open_r90,
+            fa_center.wall_off_l90,fa_center.wall_off_r90,gz,
+            l-dw_fa_start_l,r-dw_fa_start_r,DriveHeading_WrapDeg(leg_target_yaw-yaw));
+        if(res!=FA_MOTION_ACTIVE){
+            fa_end_ticks=fa_ticks;
+            fa_end_aligned=(res==FA_MOTION_SETTLED);
+            fa_end_l90=ir.ema10_adc[IR_WALL_L90];fa_end_r90=ir.ema10_adc[IR_WALL_R90];
+            fa_end_ed=(int32_t)(fa_pid.err_dist*10000.0f);
+            fa_end_ey=(int32_t)(fa_pid.err_yaw*10000.0f);
+            fa_end_why=res==FA_MOTION_SETTLED?"SETTLED":
+                       res==FA_MOTION_WALL_LOST?"WALL_LOST":
+                       res==FA_MOTION_TIMEOUT?"TIMEOUT":
+                       res==FA_MOTION_RANGE?"RANGE":"INVALID";
+            fa_end_pending=1U;
+            if(res==FA_MOTION_SETTLED)finish_corridor_leg();
+            else stop(fa_end_why,0U);
+            return;
+        }
+        DriveBase_StepFrontAlign(&dw_wheels,fa_pid.left_ref,fa_pid.right_ref,(float)dw_fa_cfg.max_pwm);
+        return;
+#else
         FA_Config fc = *FA_GetConfig();
         fc.hold = 0U;
         if (fc.max_pwm > DW_MAX_PWM) fc.max_pwm = DW_MAX_PWM;
@@ -469,6 +522,7 @@ void DW_Tick(void) {
         last_r = r;
         if (stall_l >= ONEBOX_STALL_TICKS || stall_r >= ONEBOX_STALL_TICKS) { stop("FA_STALL", 0U); return; }
         if (fa_ticks >= 3500U) {
+            fa_end_ticks=fa_ticks;
             fa_end_aligned = fa_pid.aligned;
             fa_end_l90 = ir.ema10_adc[IR_WALL_L90];
             fa_end_r90 = ir.ema10_adc[IR_WALL_R90];
@@ -490,6 +544,7 @@ void DW_Tick(void) {
             if (!fa_wall_l && !fa_wall_r) {
                 if (++fa_missing >= 25U) FA_Reset(&fa_pid);
                 if (fa_missing >= FA_LOSS_TICKS) {
+                    fa_end_ticks=fa_ticks;
                     fa_end_aligned = 0U;
                     fa_end_l90 = ir.ema10_adc[IR_WALL_L90];
                     fa_end_r90 = ir.ema10_adc[IR_WALL_R90];
@@ -507,6 +562,7 @@ void DW_Tick(void) {
                     return;
                 }
                 if (fa_pid.settle_ticks >= FA_SETTLE_TICKS) {
+                    fa_end_ticks=fa_ticks;
                     fa_end_aligned = 1U;
                     fa_end_l90 = ir.ema10_adc[IR_WALL_L90];
                     fa_end_r90 = ir.ema10_adc[IR_WALL_R90];
@@ -526,6 +582,7 @@ void DW_Tick(void) {
         }
         DriveBase_StepFrontAlign(&dw_wheels, fa_pid.left_ref, fa_pid.right_ref, (float)fc.max_pwm);
         return;
+#endif
     }
 
     if (++ticks >= timeout) { stop("TIMEOUT", 0U); return; }
@@ -557,7 +614,7 @@ void DW_Tick(void) {
     if(front==STRAIGHT_FRONT_FAULT){stop("FRONT_TOO_CLOSE",0U);return;}
     if(front==STRAIGHT_FRONT_END){
         DW_Reset(&pid);FA_Reset(&fa_pid);DriveBase_ResetWheels(&dw_wheels);
-        fa_ticks=0U;fa_missing=fa_deb_l=fa_deb_r=0U;fa_wall_l=fa_wall_r=1U;
+        fa_ticks=0U;dw_fa_start_l=l;dw_fa_start_r=r;
         stall_l=stall_r=0U;last_l=l;last_r=r;
         fa_start_l90=ir.ema10_adc[IR_WALL_L90];fa_start_r90=ir.ema10_adc[IR_WALL_R90];
         fa_begin_pending=1U;phase=8U;return;
@@ -754,18 +811,18 @@ void DW_Service(uint32_t now, MPU6050_Handle_t *mpu) {
 
     if (fa_end_pending) {
         uint8_t r_id, l_id, al;
-        uint16_t l90, r90;
+        uint16_t l90, r90, dur;
         int32_t ed, ey;
         const char *why;
         uint32_t x = lock();
         fa_end_pending = 0U;
         r_id = round_idx; l_id = leg_id; al = fa_end_aligned;
-        l90 = fa_end_l90; r90 = fa_end_r90;
+        l90 = fa_end_l90; r90 = fa_end_r90; dur=fa_end_ticks;
         ed = fa_end_ed; ey = fa_end_ey; why = fa_end_why;
         unlock(x);
-        BT_Printf("DW,FA_END,reason=%s,round=%u,leg=%u,aligned=%u,l90=%u,r90=%u,ed=%ld,ey=%ld\r\n",
+        BT_Printf("DW,FA_END,reason=%s,round=%u,leg=%u,aligned=%u,l90=%u,r90=%u,ed=%ld,ey=%ld,dur_ms=%u\r\n",
                   why ? why : "NONE", (unsigned)r_id, (unsigned)l_id, (unsigned)al,
-                  l90, r90, (long)ed, (long)ey);
+                  l90, r90, (long)ed, (long)ey, (unsigned)dur);
     }
 
     if (lc_event_pending) {

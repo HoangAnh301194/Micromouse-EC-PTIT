@@ -1030,9 +1030,13 @@ int Main_Runtime(void)
                     }
                     if (mpu_status==MPU6050_OK && mpu.calibrated &&
                         test_resource_mask == (TEST_RES_MPU|TEST_RES_ENCODER|TEST_RES_MOTOR) &&
-                        EncoderOneBox_StartPivot(&mpu,target))
+                        EncoderOneBox_StartPivot(&mpu,target)){
+#if defined(USE_MPROF_CONTROLLER)
+                        BT_Printf("PIVOT,START,target=%d,ref_pps=1150,pwm_max=1000,law=SHARED_MPROF_V1,yaw_tol_cd=160,gz_tol=20,settle=6\r\n",(int)target);
+#else
                         BT_Printf("PIVOT,START,target=%d,ref_pps=%d,pwm_max=%d\r\n",(int)target,(int)motion_config.cruise,ONEBOX_MAX_PWM);
-                    else ReportStartReject("PIVOT",test_resource_mask,TEST_RES_MPU|TEST_RES_ENCODER|TEST_RES_MOTOR,&mpu,mpu_status);
+#endif
+                    }else ReportStartReject("PIVOT",test_resource_mask,TEST_RES_MPU|TEST_RES_ENCODER|TEST_RES_MOTOR,&mpu,mpu_status);
                 } else if (mode_menu.page==MODE_MENU_PAGE_MPU && mode_menu.active_encoder_option==MODE_MENU_MPU_HOLD) {
                     if (mpu_status==MPU6050_OK && !mpu.calibrated && !mpu.calibrating) {
                         (void)MPU6050_Calibrate(&mpu); mpu_ready_reported=0U;

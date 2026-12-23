@@ -154,10 +154,52 @@ static void terminal_settle_regression(int8_t dir)
     assert(s.done && s.exit_reason==TURN_ARC_EXIT_YAW_GZ);
 }
 
+static void maze_config_parity(void)
+{
+    TurnArc_Config c, legacy, fast;
+    TurnArc_State s = {0};
+    assert(TurnArc_GetMaze90Config(TURN_ARC_SS90E, 1, 449.0f, 0, 1, &c));
+    assert(TurnArc_GetMaze90Config(TURN_ARC_SS90F, -1, 699.0f, 0, 1, &fast));
+    assert(c.speed_mm_s == TURN_ARC_MAZE_SPEED_MM_S && c.max_w_dps == 255.0f);
+    assert(c.alpha_dps2 == 6000.0f && c.entry_mm == 3.5f && c.exit_mm == 7.0f);
+    assert(c.angle_kp == 10.5f && c.gyro_rate_kp == 0.90f && c.heading_kp == 9.0f);
+    assert(c.max_pwm == 1000 && c.measured_brake == 1 && fast.measured_brake == 1);
+    assert(fast.speed_mm_s == c.speed_mm_s && fast.max_w_dps == c.max_w_dps);
+    assert(TurnArc_GetMaze90Config(TURN_ARC_SS90E, -1, 449.0f, 1, 1, &fast));
+    assert(fast.entry_mm == 2.5f && fast.dir == -1);
+    assert(TurnArc_GetMaze90Config(TURN_ARC_SS90E, 1, 449.0f, 0, 0, &legacy));
+    assert(!legacy.measured_brake && legacy.max_w_dps == 280.0f);
+    assert(legacy.angle_kp == 13.5f && legacy.gyro_rate_kp == 0.55f);
+    assert(TurnArc_GetMaze90Config(TURN_ARC_SS90E, 1, 250.0f, 0, 1, &fast));
+    assert(fast.speed_mm_s == 250.0f && fast.entry_mm == 32.0f);
+    assert(!TurnArc_GetMaze90Config(TURN_ARC_SS90E, 1, 170.0f, 0, 1, &fast));
+    assert(!TurnArc_GetMaze90Config(TURN_ARC_SS90F, 1, 335.0f, 0, 1, &fast));
+    assert(!TurnArc_GetMaze90Config(TURN_ARC_DS45, 1, 449.0f, 0, 1, &fast));
+
+    float l = -500.0f, r = 8000.0f;
+    TurnArc_MProfWheelRefs(&c, &l, &r);
+    assert(fabsf((l + r) - 7500.0f) < 0.001f);
+    assert(fabsf((r - l) - 8500.0f * (77.3f / 84.0f)) < 0.002f);
+    assert(l >= -8000.0f && r <= 8000.0f);
+    float before_l = l, before_r = r;
+    TurnArc_MProfWheelRefs(&legacy, &l, &r);
+    assert(l == before_l && r == before_r);
+
+    s.done = 1; s.exit_reason = TURN_ARC_EXIT_DISTANCE;
+    assert(!TurnArc_ExitSettled(&s, &c));
+    assert(TurnArc_ExitSettled(&s, &legacy));
+    s.exit_reason = TURN_ARC_EXIT_YAW_GZ;
+    assert(TurnArc_ExitSettled(&s, &c));
+    s.timed_out = 1;
+    assert(!TurnArc_ExitSettled(&s, &c));
+}
+
 int main(void)
 {
     TurnArc_Config c;
     TurnArc_State s;
+
+    maze_config_parity();
 
     /* 1. Bounds validation. */
     TurnArc_GetPreset(TURN_ARC_SS90E, 1, &c);
@@ -190,6 +232,14 @@ int main(void)
     assert(s.timed_out == 1U && s.done == 0U && s.left_ref_pps == 0.0f && s.right_ref_pps == 0.0f);
     assert(!TurnArc_Step(&s, &c, 0.0f, NAN, 0.0f, TURN_ARC_DT_S));
 
+    /* Shared arc projection from the same local origin, mirror left/right. */
+    for(int8_t dir=-1;dir<=1;dir+=2){
+        float f=0.0f,o=0.0f;
+        TurnArc_ProjectDelta(10.0f,0.0f,0.0f,dir,&f,&o);
+        assert(fabsf(f-10.0f)<0.01f && fabsf(o)<0.01f);
+        TurnArc_ProjectDelta(20.0f,dir*90.0f,dir*90.0f,dir,&f,&o);
+        assert(fabsf(f-10.0f)<0.01f && fabsf(o-20.0f)<0.01f);
+    }
     terminal_settle_regression(1);
     terminal_settle_regression(-1);
     measured_brake_regression(1);

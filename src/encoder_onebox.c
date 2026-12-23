@@ -13,6 +13,7 @@
 #if defined(USE_MPROF_CONTROLLER)
 #include "motion_profiles.h"
 #include "mprof_maze_adapter.h"
+#include "pivot_motion_core.h"
 #endif
 #include "stm32f4xx.h"
 
@@ -49,6 +50,8 @@ static int hold_direction;
 #if defined(USE_MPROF_CONTROLLER)
 static float last_scaled_gz_dps;
 static uint8_t last_has_gz;
+static uint8_t shared_mprof_pivot;
+static uint32_t shared_pivot_settle_ticks;
 #endif
 static float ScaledGz(float raw_gz_dps)
 {
@@ -225,9 +228,10 @@ void EncoderOneBox_Init(void)
     core.running = 0U;
     Unlock(irq);
 }
-static uint8_t StartMotion(MPU6050_Handle_t *mpu, int16_t target, int32_t speed_pps, uint8_t cells)
+static uint8_t StartMotion(MPU6050_Handle_t *mpu, int16_t target, int32_t speed_pps, uint8_t cells, uint8_t calibration_pivot)
 {
     MPU6050_Snapshot_t snap = {0};
+    (void)calibration_pivot;
     uint32_t irq=Lock();
     start_reject=0;
     if (cells>15U || (cells && (target || speed_pps<350 || speed_pps>850))) start_reject="INVALID_CELLS";
@@ -261,6 +265,8 @@ static uint8_t StartMotion(MPU6050_Handle_t *mpu, int16_t target, int32_t speed_
     else OneBoxCore_Start(&core, Encoder_GetLeftCount(), Encoder_GetRightCount());
     OneBoxSpeedPid_Reset(&pid_l); OneBoxSpeedPid_Reset(&pid_r);
 #if defined(USE_MPROF_CONTROLLER)
+    shared_mprof_pivot = target && !calibration_pivot;
+    shared_pivot_settle_ticks = 0U;
     last_scaled_gz_dps = mpu ? ScaledGz(snap.gyro_z_dps) : 0.0f;
     last_has_gz = mpu ? 1U : 0U;
     MProfDrive_Reset();
@@ -281,39 +287,39 @@ uint8_t EncoderOneBox_StartHeading(MPU6050_Handle_t *mpu) {
         uint32_t irq=Lock();
         if (phase!=3U || correcting || !hold_enabled || result_pending) { start_reject="MOTION_BUSY"; Unlock(irq); return 0; }
         phase=0;
-        if (!StartMotion(mpu,0,ONEBOX_SPEED_PPS,0U)) { phase=3U; Unlock(irq); return 0; }
+        if (!StartMotion(mpu,0,ONEBOX_SPEED_PPS,0U,0U)) { phase=3U; Unlock(irq); return 0; }
         hold_yaw=old; pivot_angle=RelativeYaw(snap.yaw_deg,old);
         Unlock(irq); return 1;
     }
-    return StartMotion(mpu,0,ONEBOX_SPEED_PPS,0U);
+    return StartMotion(mpu,0,ONEBOX_SPEED_PPS,0U,0U);
 }
 uint8_t EncoderOneBox_StartMulti(MPU6050_Handle_t *mpu, uint8_t cells, uint8_t speed_pct)
 {
     if (!cells || speed_pct<42U || speed_pct>100U) { start_reject="INVALID_MULTI_CONFIG"; return 0U; }
-    return StartMotion(mpu,0,850L*speed_pct/100L,cells);
+    return StartMotion(mpu,0,850L*speed_pct/100L,cells,0U);
 }
 uint8_t EncoderOneBox_StartHold(MPU6050_Handle_t *mpu)
 {
     if (!mpu) return 0;
     uint32_t irq=Lock();
-    if (!StartMotion(mpu,0,ONEBOX_SPEED_PPS,0U)) { Unlock(irq); return 0; }
+    if (!StartMotion(mpu,0,ONEBOX_SPEED_PPS,0U,0U)) { Unlock(irq); return 0; }
     Motor_LockOutputs(); hold_only=1; phase=3; motion_stage=6; hold_age=0;
     Unlock(irq); return 1;
 }
-uint8_t EncoderOneBox_Start(void) { return StartMotion(0,0,ONEBOX_SPEED_PPS,0U); }
+uint8_t EncoderOneBox_Start(void) { return StartMotion(0,0,ONEBOX_SPEED_PPS,0U,0U); }
 uint8_t EncoderOneBox_StartPivot(MPU6050_Handle_t *mpu, int16_t target) {
     if (target!=90 && target!=-90 && target!=180 && target!=-180) return 0U;
     pivot_pwm_cap = ONEBOX_MAX_PWM;
-    return StartMotion(mpu,target,(int32_t)motion_config.cruise,0U);
+    return StartMotion(mpu,target,(int32_t)motion_config.cruise,0U,0U);
 }
 uint8_t EncoderOneBox_StartFastPivot(MPU6050_Handle_t *mpu, int16_t target, uint16_t max_pwm) {
     if (target!=90 && target!=-90 && target!=180 && target!=-180) return 0U;
     pivot_pwm_cap = (max_pwm > ONEBOX_MAX_PWM && max_pwm <= 1000U) ? max_pwm : ONEBOX_MAX_PWM;
-    return StartMotion(mpu,target,1200,0U);
+    return StartMotion(mpu,target,1200,0U,0U);
 }
 uint8_t EncoderOneBox_StartCalibrationPivot(MPU6050_Handle_t *mpu, int16_t target) {
     if (target!=90 && target!=-90) return 0U;
-    return StartMotion(mpu,target,CAL_PIVOT_SPEED_PPS,0U);
+    return StartMotion(mpu,target,CAL_PIVOT_SPEED_PPS,0U,1U);
 }
 void EncoderOneBox_HostPing(void)
 {
@@ -421,10 +427,19 @@ void EncoderOneBox_ControlTick(void)
                            AbsF(Encoder_GetRightSpeedPPS())<=80.0f;
                 if (pivot_target) {
                     MPU6050_Snapshot_t snap;
+                    float angle_tol=MOTION_ANGLE_TOL, gyro_tol=MOTION_GYRO_TOL;
+                    float gyro_scale=1.0f;
+#if defined(USE_MPROF_CONTROLLER)
+                    if (shared_mprof_pivot) {
+                        angle_tol=PIVOT_MPROF_ANGLE_TOL_DEG;
+                        gyro_tol=PIVOT_MPROF_GYRO_TOL_DPS;
+                        gyro_scale=MPROF_GYRO_Z_SCALE;
+                    }
+#endif
                     ok=ok && MPU6050_GetSnapshot(pivot_mpu,&snap) && snap.valid &&
                         (uint32_t)(micros()-snap.completed_us)<=3000U &&
-                        AbsF(snap.gyro_z_dps)<=MOTION_GYRO_TOL &&
-                        AbsF(pivot_angle+RelativeYaw(snap.yaw_deg,pivot_previous_yaw)-pivot_target)<=MOTION_ANGLE_TOL;
+                        AbsF(snap.gyro_z_dps*gyro_scale)<=gyro_tol &&
+                        AbsF(pivot_angle+RelativeYaw(snap.yaw_deg,pivot_previous_yaw)-pivot_target)<=angle_tol;
                 } else {
                     ok=ok && AbsF((float)(result.count_l-core.target_counts))<=MOTION_COUNT_TOL &&
                         AbsF((float)(result.count_r-core.target_counts))<=MOTION_COUNT_TOL;
@@ -495,6 +510,37 @@ void EncoderOneBox_ControlTick(void)
         float angle = pivot_angle * sign;
         if (angle < -8.0f) { Finish(ONEBOX_REASON_IMU); return; }
         float remaining=pivot_target*sign-angle;
+#if defined(USE_MPROF_CONTROLLER)
+        if (shared_mprof_pivot) {
+            PivotMotionOutput p = PivotMotion_Step((float)pivot_target-pivot_angle,
+                                                  gz_dps,core.ticks,&shared_pivot_settle_ticks);
+            /* Existing safety limits and post-brake verification still belong to
+             * the standalone wrapper; only the MProf profile is shared. */
+            pivot_settling=p.in_band || AbsF(remaining) <= 4.5f;
+            motion_ref_l=p.left_pps; motion_ref_r=p.right_pps;
+            pd_p=p.p_term; pd_d=p.d_term; pd_limited=p.signed_pps;
+            motion_base=AbsF(p.signed_pps);
+            motion_stage=p.in_band?MOTION_SETTLE:
+                         motion_base>=1149.0f?MOTION_CRUISE:
+                         motion_base>=179.0f+4.5f*(float)core.ticks?MOTION_ACC:MOTION_DEC;
+            if (p.in_band) {
+                Motor_SetPairPermille(0,0);
+                OneBoxSpeedPid_Reset(&pid_l);
+                OneBoxSpeedPid_Reset(&pid_r);
+                MProfDrive_Reset();
+                if (p.done) Finish(ONEBOX_REASON_DONE);
+            } else {
+                int16_t pl=0,pr=0;
+                MProfDrive_StepPPS(p.left_pps,p.right_pps,
+                                   Encoder_GetLeftSpeedPPS(),Encoder_GetRightSpeedPPS(),
+                                   gz_dps,1U,0.0f,0U,
+                                   pivot_pwm_cap>ONEBOX_MAX_PWM?(float)pivot_pwm_cap:PIVOT_MPROF_PWM_CAP,
+                                   &pl,&pr);
+                Motor_SetPairPermille(pl,pr);
+            }
+            return;
+        }
+#endif
         float limit=(pivot_pwm_cap>ONEBOX_MAX_PWM)?(float)pivot_ref_pps:(float)motion_config.cruise;
 #if !defined(USE_MPROF_CONTROLLER)
         if (pivot_pwm_cap > ONEBOX_MAX_PWM) {

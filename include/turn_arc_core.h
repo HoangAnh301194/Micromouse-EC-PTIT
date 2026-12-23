@@ -10,6 +10,8 @@
 #define TURN_ARC_COUNTS_PER_MM  ((float)ONEBOX_TARGET_L / ONEBOX_CELL_MM)
 #define TURN_ARC_WHEEL_MAX_PPS  8000.0f
 #define TURN_ARC_DT_S           0.001f
+#define TURN_ARC_MAZE_SPEED_MM_S 335.0f
+#define TURN_ARC_OUT_MAX_MM (0.75f * ONEBOX_CELL_MM)
 
 typedef enum {
     TURN_ARC_SS90E = 0,
@@ -75,6 +77,23 @@ typedef struct {
 
 /* Populate factory-calibrated clothoid turn arc preset for 180 mm cell geometry. */
 void TurnArc_GetPreset(uint8_t kind, int8_t dir, TurnArc_Config *out);
+
+/* Shared calibrated maze SS90E/F configuration. mode_mm_s is the requested
+ * straight travel speed, not the capped arc speed. chained selects short entry.
+ * Returns 0 if unsupported kind or requested straight speed is too low. */
+uint8_t TurnArc_GetMaze90Config(uint8_t kind, int8_t dir, float mode_mm_s,
+                               uint8_t chained, uint8_t mprof, TurnArc_Config *out);
+
+/* Convert nominal differential to measured B_eff, preserving common speed.
+ * Apply once to already wheel-limited references, only for measured SS90. */
+void TurnArc_MProfWheelRefs(const TurnArc_Config *c, float *left_pps, float *right_pps);
+
+/* Measured mode may not treat distance fallback as angular success. */
+uint8_t TurnArc_ExitSettled(const TurnArc_State *s, const TurnArc_Config *c);
+/* Project axle distance onto the initial and outgoing orthogonal axes.
+ * Callers choose origin (maze cell center vs test arc-entry); delta math shared. */
+void TurnArc_ProjectDelta(float ds_mm,float prev_rel_deg,float rel_deg,int8_t dir,
+                          float *forward_mm,float *outgoing_mm);
 
 /* Return human-readable preset code ("SS90E", ..., "DD90"). */
 const char *TurnArc_KindName(uint8_t kind);

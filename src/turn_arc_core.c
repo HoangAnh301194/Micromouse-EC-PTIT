@@ -114,6 +114,62 @@ void TurnArc_GetPreset(uint8_t kind, int8_t dir, TurnArc_Config *out)
     }
 }
 
+uint8_t TurnArc_GetMaze90Config(uint8_t kind, int8_t dir, float mode_mm_s,
+                               uint8_t chained, uint8_t mprof, TurnArc_Config *out)
+{
+    if (!out || (kind != TURN_ARC_SS90E && kind != TURN_ARC_SS90F) ||
+        !isfinite(mode_mm_s)) return 0U;
+    TurnArc_GetPreset(kind, dir, out);
+    if (mode_mm_s < out->speed_mm_s) return 0U;
+    const float angle_kp = mprof ? 10.5f : 13.5f;
+    if (mode_mm_s >= TURN_ARC_MAZE_SPEED_MM_S) {
+        out->speed_mm_s = TURN_ARC_MAZE_SPEED_MM_S;
+        out->max_w_dps = mprof ? 255.0f : 280.0f;
+        out->alpha_dps2 = 6000.0f;
+        out->entry_mm = chained ? 2.5f : 3.5f;
+        out->exit_mm = 7.0f;
+        out->gyro_rate_kp = mprof ? 0.90f : 0.55f;
+    } else {
+        float ratio = mode_mm_s / out->speed_mm_s;
+        float max_w = fminf(600.0f, out->max_w_dps * ratio);
+        float w_pps_per_dps = 0.5f * TURN_ARC_WHEEL_BASE_MM *
+                              TURN_ARC_DEG_TO_RAD_F * TURN_ARC_COUNTS_PER_MM;
+        float wheel_cap_w = (TURN_ARC_WHEEL_MAX_PPS -
+                             mode_mm_s * TURN_ARC_COUNTS_PER_MM - 80.0f) / w_pps_per_dps;
+        out->speed_mm_s = mode_mm_s;
+        out->max_w_dps = fmaxf(120.0f, fminf(max_w, wheel_cap_w));
+        out->alpha_dps2 = fminf(5500.0f, out->alpha_dps2 * ratio * ratio);
+    }
+    out->angle_kp = angle_kp;
+    out->heading_kp = 9.0f;
+    out->measured_brake = mprof ? 1U : 0U;
+    return TurnArc_ConfigValid(out);
+}
+
+void TurnArc_MProfWheelRefs(const TurnArc_Config *c, float *left_pps, float *right_pps)
+{
+    if (!c || !left_pps || !right_pps || !c->measured_brake ||
+        (c->kind != TURN_ARC_SS90E && c->kind != TURN_ARC_SS90F)) return;
+    float mid_ref = 0.5f * (*left_pps + *right_pps);
+    float diff_ref = 0.5f * (*right_pps - *left_pps) * (77.3f / 84.0f);
+    *left_pps = mid_ref - diff_ref;
+    *right_pps = mid_ref + diff_ref;
+}
+
+uint8_t TurnArc_ExitSettled(const TurnArc_State *s, const TurnArc_Config *c)
+{
+    return s && c && s->done && !s->timed_out &&
+           (!c->measured_brake || s->exit_reason == TURN_ARC_EXIT_YAW_GZ);
+}
+
+void TurnArc_ProjectDelta(float ds_mm,float prev_rel_deg,float rel_deg,int8_t dir,
+                          float *forward_mm,float *outgoing_mm)
+{
+    float mid=0.5f*(prev_rel_deg+rel_deg)*TURN_ARC_DEG_TO_RAD_F;
+    if(forward_mm)*forward_mm+=ds_mm*cosf(mid);
+    if(outgoing_mm)*outgoing_mm+=(float)dir*ds_mm*sinf(mid);
+}
+
 uint8_t TurnArc_ConfigValid(const TurnArc_Config *c)
 {
     return c &&
