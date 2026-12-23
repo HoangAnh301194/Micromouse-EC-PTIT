@@ -24,9 +24,10 @@ LC_CAL_KEYS = ('ms','kind','repeat','x100','enc_l','enc_r','L0','R0','L45','R45'
 MAZE_LEGACY_KEYS = ('ms','mode','st','x','y','dir','l0','r0','l90','r90','wl','wr','wf','dl','dr','sp_l','sp_r','pwm_l','pwm_r','yaw_cd','gz_cd','target')
 MAZE_DIAG_IR_KEYS = ('l45','r45')
 MAZE_KEYS = MAZE_LEGACY_KEYS + MAZE_DIAG_IR_KEYS
+MAZE_DEBUG_KEYS = ("schema","source",'seq','ms','st','next_st','x','y','dir','step','ticks','dl','dr','sp_l','sp_r','yaw_cd','gz_cd','yaw_err_cd','target','ref_l_pps','ref_r_pps','v_ref_mm_s','w_target_cd','w_cmd_cd','w_ref_cd','a_ref_mm_s2','alpha_ref_cd_s2','ff_long_mv','ff_yaw_mv','fb_long_mv','fb_yaw_mv','int_v_mv','int_w_mv','u_l_mv','u_r_mv','vm_raw_mv','vm_eff_mv','vm_age_ms','headroom_mv','pwm_req_l','pwm_req_r','pwm_app_l','pwm_app_r','reverse_l_ms','reverse_r_ms','flags','fa_dist_e4','fa_yaw_e4','fa_settle','arc_phase','arc_exit_reason','arc_fwd10','arc_out10','arc_lat10','arc_exit_travel10','steer10','steer_state','brake_state','ir_l90','ir_r90','fa_ref_l90','fa_ref_r90')
 MTEST_LEGACY_KEYS = ("t_ms", "pwm_l", "pwm_r", "pps_l", "pps_r", "cnt_l", "cnt_r", "ref_l", "ref_r")
 MTEST_KEYS = MTEST_LEGACY_KEYS + ("yaw_cd", "vbat_mv")
-DATA_PREFIXES = ("DGC_CSV,", "LC_CAL_CSV,", "MAZE_CSV,", "MTEST,DATA,", "DW_CSV,", "DW,CAL_SAMPLE,", "FA_CSV,", "FA,CAL_SAMPLE,", "TURN_CSV,", "TURN_OBS,", "DIAG_CSV,", "CAL_IR,", "PIVOT_CSV,", "MPU,", "IR,", "ENC,", "ALL,", "ONEBOX_CSV,", "ENC_CSV,", "CSV,", "DATA,", "MW,", "WI,", "WS,")
+DATA_PREFIXES = ("MAZE_DBG,", "DGC_CSV,", "LC_CAL_CSV,", "MAZE_CSV,", "MTEST,DATA,", "DW_CSV,", "DW,CAL_SAMPLE,", "FA_CSV,", "FA,CAL_SAMPLE,", "TURN_CSV,", "TURN_OBS,", "DIAG_CSV,", "CAL_IR,", "PIVOT_CSV,", "MPU,", "IR,", "ENC,", "ALL,", "ONEBOX_CSV,", "ENC_CSV,", "CSV,", "DATA,", "MW,", "WI,", "WS,")
 MENU_NAVIGATION_PREFIXES = (
     "Mode ", "Selected mode ", "System Test ", "System Test:",
     "Selected test ", "Encoder Test:", "Encoder Test option ",
@@ -212,6 +213,13 @@ def sensor_test_csv(line, host_time=None):
                 or any(not 0<=d[k]<=4095 for k in ("L0","R0","L45","R45","L90","R90"))):
             return None
         return ("LC_CAL", LC_CAL_KEYS, tuple(fields[k] for k in LC_CAL_KEYS))
+    if line.startswith("MAZE_DBG,"):
+        values = tuple(line.strip().split(",")[1:])
+        if len(values) != len(MAZE_DEBUG_KEYS) or values[0] != "1" or values[1] not in ("0","1"):
+            return None
+        if not all(_DECIMAL.fullmatch(v) for v in values):
+            return None
+        return ("MAZE_DEBUG", MAZE_DEBUG_KEYS, values)
     if line.startswith("MAZE_CSV,"):
         fields = {}
         for item in line.strip().split(",")[1:]:
@@ -456,6 +464,7 @@ class DualSessionLog:
         self._dw_fa_path = None
         self._dw_fa_ctx = ("", "")
         self._maze_event_file = None
+        self._maze_debug_file = None
         self._turn_event_file = None
         self._turn_event_path = None
         self._turn_obs_file = None
@@ -472,6 +481,9 @@ class DualSessionLog:
         self.last_saved_path = None
 
     def _close_active(self):
+        if self._maze_debug_file:
+            self._maze_debug_file.close()
+            self._maze_debug_file = None
         if self._maze_event_file:
             self._maze_event_file.close()
             self._maze_event_file = None
@@ -922,6 +934,15 @@ class DualSessionLog:
             # Reject non-System-Test telemetry instead of producing mixed CSV.
             return None
         sensor, headers, values = record
+        if sensor == "MAZE_DEBUG":
+            if self.active_sensor != "MAZE" or not self._streaming or self._active_file is None:
+                return None
+            path = self.paths["MAZE"]
+            if self._maze_debug_file is None:
+                self._maze_debug_file = path.with_suffix(".debug.csv").open("x",encoding="utf-8",buffering=1)
+                self._maze_debug_file.write(",".join(headers)+"\n")
+            self._maze_debug_file.write(",".join(values)+"\n")
+            return path
         if sensor == "TURN_OBS":
             if self.active_sensor != "TURN" or not self._streaming or self._active_file is None:
                 return None

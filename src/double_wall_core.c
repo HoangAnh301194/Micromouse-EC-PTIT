@@ -4,6 +4,30 @@
 #include <math.h>
 /* Locked SEARCH v4 default for enc-269 (0.39735 mm/cnt, 130 g): e_rms=0.096, e_max=0.260, pwm_pk=496. */
 const DW_Config DW_Default = {1100.0f, 0.0f, 15.0f, 300.0f, 1130U, 5U, 4.5f};
+void DW_ProfileDefaults(DW_ProfileBank *bank) {
+    static const DW_ProfileBank defaults={1U,{
+        {110000U,0U,1500U,300U,1130U,5U,3U,450U,1U,1U},
+        {95000U,0U,1800U,420U,2517U,5U,3U,380U,1U,1U},
+        {85000U,0U,1600U,520U,3775U,5U,3U,320U,1U,1U}
+    }};
+    if(bank)*bank=defaults;
+}
+uint8_t DW_ProfileDecode(const uint32_t *v,DW_Config *cfg,uint8_t *rounds,uint8_t *fa,uint8_t *gyro) {
+    if(!v || !cfg || v[0]>300000U || v[1]>100000U || v[2]>10000U ||
+       v[3]>3500U || v[4]<DW_SPEED_MIN_PPS || v[4]>DW_SPEED_MAX_PPS ||
+       v[5]<1U || v[5]>15U || v[6]<1U || v[6]>10U || v[7]>2000U || v[8]>1U || v[9]>1U)return 0U;
+    *cfg=(DW_Config){v[0]/100.0f,v[1]/100.0f,v[2]/100.0f,(float)v[3],(uint16_t)v[4],(uint8_t)v[5],v[7]/100.0f};
+    if(rounds)*rounds=(uint8_t)v[6];
+    if(fa)*fa=(uint8_t)v[8];
+    if(gyro)*gyro=(uint8_t)v[9];
+    return DW_ConfigValid(cfg);
+}
+uint8_t DW_ProfileBankValid(const DW_ProfileBank *bank) {
+    DW_Config c;
+    if(!bank || bank->version!=1U)return 0U;
+    for(unsigned i=0;i<DW_PROFILE_COUNT;i++)if(!DW_ProfileDecode(bank->field[i],&c,0,0,0))return 0U;
+    return 1U;
+}
 static float clip(float v, float a, float b) { return v < a ? a : v > b ? b : v; }
 uint8_t DW_ConfigValid(const DW_Config *c) {
     return c && c->kp >= 0 && c->kp <= 3000 && c->ki >= 0 && c->ki <= 1000 &&

@@ -38,6 +38,14 @@ float DriveProfile_Ramp(const DriveProfile_Config *cfg,
                         int32_t remaining_counts,
                         float base_pps);
 
+/* Explore corridor longitudinal envelope in PPS. Distance is remaining
+ * counts to the current verified stopping target, not cumulative leg length.
+ * A newly extended target may relax braking, but upward reference slew
+ * remains bounded. Downward safety limits take priority. */
+float DriveProfile_ExplorePps(float desired_pps, float end_pps,
+                             int32_t remaining_counts, float prev_pps,
+                             float accel_pps2, float decel_pps2, float dt_s);
+
 /* Apply steering-priority desaturation when outer wheel exceeds max_wheel_pps,
  * shifting both wheel references down symmetrically while preserving differential. */
 void DriveBase_DesaturateDiff(float base_pps,

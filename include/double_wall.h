@@ -14,6 +14,6 @@ void DW_ResetCalibration(void);
 void DW_Live(void);
 void DW_Start(const ModeMenu *menu,uint8_t resources,uint32_t now);
 void DW_OnPivotResult(uint8_t reason,int32_t pivot_dl,int32_t pivot_dr);
-uint8_t DW_Consume(char c,const ModeMenu *menu,uint32_t now);
+uint8_t DW_Consume(char c,const ModeMenu *menu,uint32_t now,uint8_t resources,uint8_t other_busy);
 #endif
 #endif

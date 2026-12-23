@@ -89,7 +89,7 @@
 #define PATH_START_ACCEL_MM_S2 1800.0f
 #define PATH_RAD 0.01745329252f
 enum { IDLE, COUNTDOWN, OBSERVE, STRAIGHT, PIVOT, ALIGN, BRAKE,
-       ARRIVED, TURNED, ALIGNED, PREMOVE, COMPLETE, FAILED, ARC, SMOOTH_PATH, PATH_ARRIVED };
+       ARRIVED, TURNED, ALIGNED, PREMOVE, COMPLETE, FAILED, ARC, SMOOTH_PATH, PATH_ARRIVED, SIDE_VERIFY };
 enum { LOCAL_OFF, LOCAL_SELECT, LOCAL_WAIT_HAND, LOCAL_RUN };
 static MazeGrid grid;
 static volatile uint8_t phase, key_latch;
@@ -106,6 +106,9 @@ static uint8_t smooth_cache_count;
 static const char * volatile failure;
 static uint8_t brake_next, armed_mode, returning, finish_after_turn, next_dir;
 static uint8_t endpoint_align_req, side_align_dir, side_align_final, full_map_done;
+/* One pre-map alignment per cell/heading; reset the scope each run. */
+static uint8_t prealign_pending,prealign_dir;
+static uint16_t prealign_step=UINT16_MAX,side_verify_skip_step=UINT16_MAX;
 static uint8_t px,py,dir,flash_ok,mode,seen_goal;
 static uint16_t steps,explore_pps=MAZE_RUN_SLOW_DEFAULT_PPS,fast_pps=1760U; /* ~0.70 m/s on enc-269 */
 static MazePlannerWorkspace fast_workspace;
@@ -137,6 +140,10 @@ static volatile MazeTraceSample trace_buf[MAZE_TRACE_CAP];
 static volatile uint8_t trace_head, trace_count, trace_dump_pending;
 static uint8_t prev_steer_state, prev_brake_state, arc_defer_logged, steer_slew_ticks;
 static float steer_smoothed;
+#if defined(USE_MPROF_CONTROLLER)
+static float maze_explore_prev_pps;
+#define MAZE_EXPLORE_RISE_PPS2 5200.0f
+#endif
 static void evq_push(uint8_t type, uint8_t a, uint8_t b, uint8_t c, uint8_t d,
                      int32_t i1, int32_t i2, int32_t i3, int32_t i4) {
     uint8_t next = (uint8_t)((evq_head + 1U) & (MAZE_EVQ_CAP - 1U));
@@ -250,7 +257,7 @@ const char *MazeRun_StateText(void){
     switch(phase){
     case COUNTDOWN:return "COUNTDOWN";
     case STRAIGHT:case PIVOT:case ALIGN:case BRAKE:case ARC:case SMOOTH_PATH:return "RUNNING";
-    case OBSERVE:case ARRIVED:case TURNED:case ALIGNED:case PREMOVE:case PATH_ARRIVED:return "MAPPING";
+    case OBSERVE:case ARRIVED:case TURNED:case ALIGNED:case PREMOVE:case PATH_ARRIVED:case SIDE_VERIFY:return "MAPPING";
     case FAILED:return "STOPPED";
     case COMPLETE:return "SAVING";
     default:
@@ -260,6 +267,9 @@ const char *MazeRun_StateText(void){
         return "G / KEY START";
     }
 }
+#if defined(MAZE_MPROF_DEBUG)
+static void maze_debug_reset(void);
+#endif
 static void fail(const char *why){
     uint32_t p=irq_lock();
     if(phase!=IDLE && phase!=FAILED){
@@ -629,6 +639,7 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
     uint32_t p=irq_lock();
     run_mpu=mpu; mode=sm; returning=seen_goal=finish_after_turn=0U;px=py=dir=0U;steps=0U;
     endpoint_align_req=full_map_done=0U;side_align_dir=side_align_final=0xFFU;
+    prealign_pending=0U;prealign_dir=0xFFU;prealign_step=side_verify_skip_step=UINT16_MAX;
     arc_armed=arc_started_pending=arc_pose_pending=0U;arc_entry_lat_mm=0.0f;arc_chain_count=0U;
     if(sm==2U)memset(grid.visited,0,sizeof grid.visited);
     fast_terminal_pps=fminf(MAZE_ARC_SPEED_MM_S,(float)fast_pps/TURN_ARC_COUNTS_PER_MM)*TURN_ARC_COUNTS_PER_MM;
@@ -636,17 +647,15 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
 #if defined(USE_MPROF_CONTROLLER)
     dw_cfg=DW_Default;dw_cfg.speed_pps=sm_fast?fast_pps:explore_pps;
     dw_cfg.cells=1U;
-    if(sm_fast){
-        if(fast_pps>=3200U){
-            dw_cfg.kp=850.0f;dw_cfg.ki=0.0f;dw_cfg.kd=16.0f;dw_cfg.kg=3.2f;
-            dw_cfg.cap=520.0f;
-        }else{
-            dw_cfg.kp=950.0f;dw_cfg.ki=0.0f;dw_cfg.kd=18.0f;dw_cfg.kg=3.8f;
-            dw_cfg.cap=fminf(420.0f,0.22f*(float)dw_cfg.speed_pps);
-        }
-    }else{
-        dw_cfg.kp=1100.0f;dw_cfg.ki=0.0f;dw_cfg.kd=15.0f;dw_cfg.kg=4.5f;
-        dw_cfg.cap=fminf(300.0f,0.28f*(float)dw_cfg.speed_pps);
+    /* Gains from the same bank used by the manual Double Wall tuner.
+     * Maze PPS settings remain authoritative for actual run speed. */
+    DW_ProfileBank bank;
+    if(Flash_LoadDWProfiles(&bank)!=FLASH_OK)DW_ProfileDefaults(&bank);
+    uint8_t profile=sm_fast?(fast_pps>=3200U?2U:1U):0U;
+    DW_Config profile_cfg;
+    if(DW_ProfileDecode(bank.field[profile],&profile_cfg,0,0,0)){
+        dw_cfg.kp=profile_cfg.kp;dw_cfg.ki=profile_cfg.ki;dw_cfg.kd=profile_cfg.kd;dw_cfg.kg=profile_cfg.kg;
+        dw_cfg.cap=profile==2U?profile_cfg.cap:fminf(profile_cfg.cap,(profile==0U?0.28f:0.22f)*(float)dw_cfg.speed_pps);
     }
     wheel_cfg=DriveWheel_CorridorDefault;wheel_cfg.max_pwm=SLOW_PWM;
     pivot_cfg=wheel_cfg;pivot_cfg.max_pwm=SLOW_PIVOT_PWM;pivot_cfg.ff.ks=120.0f;pivot_cfg.ff.kv=0.145f;
@@ -671,6 +680,9 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
     center_min_l=center_min_r=4095U;center_max_l=center_max_r=0U;
     center_l=saved_l;center_r=saved_r;countdown_seconds=last_countdown=seconds;failure=0;
     map_tx=0U;
+    #if defined(MAZE_MPROF_DEBUG)
+    maze_debug_reset();
+    #endif
     phase=COUNTDOWN;
     irq_unlock(p);
     queue_map("RUN_START");
@@ -689,6 +701,12 @@ static void reset_leg(int32_t l,int32_t r,int32_t offset_counts){
     DW_Reset(&dw);LC_Reset(&lc);
 #if defined(USE_MPROF_CONTROLLER)
     if(offset_counts==0L)MProfDrive_Reset();
+    maze_explore_prev_pps = offset_counts>0L ? arc_cfg.speed_mm_s*TURN_ARC_COUNTS_PER_MM : 0.0f;
+    if(offset_counts>0L && arc_cfg.measured_brake){
+        /* Resume continuous straight ramp from measured exit speed, not cruise. */
+        maze_explore_prev_pps=clampf(0.5f*(Encoder_GetLeftSpeedPPS()+Encoder_GetRightSpeedPPS()),
+                                     0.0f,maze_explore_prev_pps);
+    }
 #endif
     start_l=last_l=l;start_r=last_r=r;
     dl=dr=0;ticks=settle_ticks=stall_l=stall_r=0U;imu_stale_ticks=0U;
@@ -759,7 +777,7 @@ static uint8_t try_start_arc(int32_t avg,float heading_error,uint16_t fl,uint16_
         if(status!=TAA_START_ARC && dist_mm<wait_mm)return 0U;
         if(status==TAA_START_ARC && dist_mm<min_start_mm)return 0U;
         uint8_t reason=0U;
-        if(speed<0.70f*arc_cfg.speed_mm_s)reason=4U;
+        if(speed<(arc_cfg.measured_brake?0.85f:0.70f)*arc_cfg.speed_mm_s)reason=4U;
         else if(speed>1.30f*arc_cfg.speed_mm_s)reason=5U;
         else if(fabsf(gz)>50.0f)reason=6U;
         else if(fabsf(heading_error)>8.0f)reason=7U;
@@ -796,7 +814,7 @@ static uint8_t try_start_arc(int32_t avg,float heading_error,uint16_t fl,uint16_
     uint8_t reason=0U;
     if(status!=TAA_START_ARC)reason=3U;
     else if(arc_approach.cell!=0)reason=9U;
-    else if(speed<0.75f*arc_cfg.speed_mm_s)reason=4U;
+    else if(speed<(arc_cfg.measured_brake?0.85f:0.75f)*arc_cfg.speed_mm_s)reason=4U;
     else if(speed>1.25f*arc_cfg.speed_mm_s)reason=5U;
     else if(fabsf(gz)>25.0f)reason=6U;
     else if(fl>=fa_ref.l90 && fr>=fa_ref.r90)reason=8U;
@@ -1131,7 +1149,288 @@ static uint8_t front_wall_visible(uint16_t fl,uint16_t fr){
     uint16_t f_lost_r=(ir_cal.open_r90<fa_ref.r90)?(uint16_t)(ir_cal.open_r90+(fa_ref.r90-ir_cal.open_r90)/6U):(uint16_t)(fa_ref.wall_off_r90/2U);
     return (uint8_t)(fl>=f_lost_l && fr>=f_lost_r);
 }
-void MazeRun_Tick(void){
+
+#if defined(MAZE_MPROF_DEBUG)
+#define MAZE_DBG_N 128U
+#define MAZE_DBG_COLS 60U
+/* Preserve wide timestamp, count and angular fields; tightly pack the rest. */
+typedef struct { int32_t wide[12]; int16_t narrow[48]; } MazeDebugSample;
+typedef struct { int32_t v[MAZE_DBG_COLS]; } MazeDebugValues;
+static int16_t maze_debug_i16(int32_t v){return (int16_t)(v>32767?32767:(v<-32768?-32768:v));}
+static int32_t maze_debug_value(const MazeDebugSample *s,uint16_t col){
+    switch(col){
+        case 0U:return s->wide[0];
+        case 1U:return s->wide[1];
+        case 8U:return s->wide[2];
+        case 9U:return s->wide[3];
+        case 10U:return s->wide[4];
+        case 16U:return s->wide[5];
+        case 14U:return s->wide[6];
+        case 20U:return s->wide[7];
+        case 21U:return s->wide[8];
+        case 22U:return s->wide[9];
+        case 24U:return s->wide[10];
+        case 35U:return s->wide[11];
+        case 2U:return s->narrow[0];
+        case 3U:return s->narrow[1];
+        case 4U:return s->narrow[2];
+        case 5U:return s->narrow[3];
+        case 6U:return s->narrow[4];
+        case 7U:return s->narrow[5];
+        case 11U:return s->narrow[6];
+        case 12U:return s->narrow[7];
+        case 13U:return s->narrow[8];
+        case 15U:return s->narrow[9];
+        case 17U:return s->narrow[10];
+        case 18U:return s->narrow[11];
+        case 19U:return s->narrow[12];
+        case 23U:return s->narrow[13];
+        case 25U:return s->narrow[14];
+        case 26U:return s->narrow[15];
+        case 27U:return s->narrow[16];
+        case 28U:return s->narrow[17];
+        case 29U:return s->narrow[18];
+        case 30U:return s->narrow[19];
+        case 31U:return s->narrow[20];
+        case 32U:return s->narrow[21];
+        case 33U:return s->narrow[22];
+        case 34U:return s->narrow[23];
+        case 36U:return s->narrow[24];
+        case 37U:return s->narrow[25];
+        case 38U:return s->narrow[26];
+        case 39U:return s->narrow[27];
+        case 40U:return s->narrow[28];
+        case 41U:return s->narrow[29];
+        case 42U:return s->narrow[30];
+        case 43U:return s->narrow[31];
+        case 44U:return s->narrow[32];
+        case 45U:return s->narrow[33];
+        case 46U:return s->narrow[34];
+        case 47U:return s->narrow[35];
+        case 48U:return s->narrow[36];
+        case 49U:return s->narrow[37];
+        case 50U:return s->narrow[38];
+        case 51U:return s->narrow[39];
+        case 52U:return s->narrow[40];
+        case 53U:return s->narrow[41];
+        case 54U:return s->narrow[42];
+        case 55U:return s->narrow[43];
+        case 56U:return s->narrow[44];
+        case 57U:return s->narrow[45];
+        case 58U:return s->narrow[46];
+        case 59U:return s->narrow[47];
+        default:return 0;
+    }
+}
+static MazeDebugSample maze_dbg[MAZE_DBG_N];
+static volatile uint16_t maze_dbg_head, maze_dbg_count;
+static uint32_t maze_dbg_seq, maze_dbg_last_ms, maze_dbg_sent_seq;
+static uint32_t maze_dbg_drop, maze_dbg_dump_start, maze_dbg_result_ms;
+static uint16_t maze_dbg_dump_pos, maze_dbg_dump_count;
+static uint8_t maze_dbg_dumping, maze_dbg_finished;
+static int32_t Q(float x, float scale) { return isfinite(x) ? (int32_t)lroundf(x*scale) : 0; }
+
+static void maze_debug_reset(void){
+    maze_dbg_head=maze_dbg_count=0U;
+    maze_dbg_seq=maze_dbg_last_ms=maze_dbg_sent_seq=maze_dbg_drop=0U;
+    maze_dbg_dump_start=maze_dbg_result_ms=0U;
+    maze_dbg_dump_pos=maze_dbg_dump_count=0U;
+    maze_dbg_dumping=maze_dbg_finished=0U;
+}
+static void maze_debug_capture(uint8_t old_st){
+    if(old_st!=STRAIGHT && old_st!=PIVOT && old_st!=ALIGN && old_st!=ARC &&
+       old_st!=SMOOTH_PATH && old_st!=BRAKE)return;
+    uint32_t now=millis();
+    if(maze_dbg_count && (uint32_t)(now-maze_dbg_last_ms)<5U && old_st==phase)return;
+    maze_dbg_last_ms=now;
+    MProfDriveDebug md;
+    Motor_Diagnostics_t motor;
+    MProfDrive_GetDebug(&md);
+    Motor_GetDiagnostics(&motor);
+    uint32_t flags=(md.valid?1U:0U)|(md.has_gz?2U:0U)|(md.vm_fresh?4U:0U)|
+        (md.out.saturated?8U:0U)|(md.out.fault?16U:0U)|(md.pwm_scaled?32U:0U)|
+        (motor.outputs_locked?64U:0U)|(motor.brake_active?128U:0U)|
+        (md.fa_assist?256U:0U)|(md.fa_reset?512U:0U);
+    /* Fields must stay in sync with MAZE_DEBUG_KEYS, schema 1. */
+    MazeDebugValues sample={{++maze_dbg_seq,
+        now-started,
+        old_st,
+        phase,
+        px,
+        py,
+        dir,
+        steps,
+        ticks,
+        dl,
+        dr,
+        Encoder_GetLeftSpeedPPS(),
+        Encoder_GetRightSpeedPPS(),
+        Q(yaw,100.0f),
+        Q(gz,100.0f),
+        Q(DriveHeading_WrapDeg(target_yaw-yaw),100.0f),
+        target_counts,
+        Q(md.ref_l_pps,1.0f),
+        Q(md.ref_r_pps,1.0f),
+        Q(md.ref.v_ref_m_s,1000.0f),
+        old_st==ARC?Q(arc.w_target_dps,100.0f):0,
+        old_st==ARC?Q(arc.w_cmd_dps,100.0f):0,
+        Q(md.ref.omega_ref_rad_s,5729.577951f),
+        Q(md.ref.a_ref_m_s2,1000.0f),
+        Q(md.ref.alpha_ref_rad_s2,5729.577951f),
+        Q(md.out.u_ff_long_v,1000.0f),
+        Q(md.out.u_ff_yaw_v,1000.0f),
+        Q(md.out.u_fb_long_v,1000.0f),
+        Q(md.out.u_fb_yaw_v,1000.0f),
+        Q(md.int_v_v,1000.0f),
+        Q(md.int_w_v,1000.0f),
+        Q(md.out.u_l_v,1000.0f),
+        Q(md.out.u_r_v,1000.0f),
+        md.vm_raw_mv,
+        Q(md.out.vm_eff_v,1000.0f),
+        md.vm_age_ms,
+        Q(md.out.fb_headroom_v,1000.0f),
+        motor.target_left,
+        motor.target_right,
+        motor.ramped_left,
+        motor.ramped_right,
+        motor.reverse_wait_left,
+        motor.reverse_wait_right,
+        flags,
+        old_st==ALIGN?Q(fa.err_dist,10000.0f):0,
+        old_st==ALIGN?Q(fa.err_yaw,10000.0f):0,
+        old_st==ALIGN?fa.settle_ticks:0,
+        old_st==ARC?arc.phase:0,
+        old_st==ARC?arc.exit_reason:0,
+        old_st==ARC?Q(arc_forward_mm,10.0f):0,
+        old_st==ARC?Q(arc_outgoing_mm,10.0f):0,
+        Q(arc_entry_lat_mm,10.0f),
+        old_st==ARC&&(arc.phase==TURN_ARC_PHASE_EXIT||arc.done)?Q(arc_last_mm-arc_start_mm-arc.exit_start_mm,10.0f):0,
+        old_st==STRAIGHT?Q(steer_smoothed,10.0f):0,
+        prev_steer_state,
+        prev_brake_state,
+        ir.ema10_adc[IR_WALL_L90],
+        ir.ema10_adc[IR_WALL_R90],
+        fa_ref.l90,
+        fa_ref.r90}};
+    MazeDebugSample *dst=&maze_dbg[maze_dbg_head];
+    dst->wide[0]=sample.v[0];
+    dst->wide[1]=sample.v[1];
+    dst->wide[2]=sample.v[8];
+    dst->wide[3]=sample.v[9];
+    dst->wide[4]=sample.v[10];
+    dst->wide[5]=sample.v[16];
+    dst->wide[6]=sample.v[14];
+    dst->wide[7]=sample.v[20];
+    dst->wide[8]=sample.v[21];
+    dst->wide[9]=sample.v[22];
+    dst->wide[10]=sample.v[24];
+    dst->wide[11]=sample.v[35];
+    dst->narrow[0]=maze_debug_i16(sample.v[2]);
+    dst->narrow[1]=maze_debug_i16(sample.v[3]);
+    dst->narrow[2]=maze_debug_i16(sample.v[4]);
+    dst->narrow[3]=maze_debug_i16(sample.v[5]);
+    dst->narrow[4]=maze_debug_i16(sample.v[6]);
+    dst->narrow[5]=maze_debug_i16(sample.v[7]);
+    dst->narrow[6]=maze_debug_i16(sample.v[11]);
+    dst->narrow[7]=maze_debug_i16(sample.v[12]);
+    dst->narrow[8]=maze_debug_i16(sample.v[13]);
+    dst->narrow[9]=maze_debug_i16(sample.v[15]);
+    dst->narrow[10]=maze_debug_i16(sample.v[17]);
+    dst->narrow[11]=maze_debug_i16(sample.v[18]);
+    dst->narrow[12]=maze_debug_i16(sample.v[19]);
+    dst->narrow[13]=maze_debug_i16(sample.v[23]);
+    dst->narrow[14]=maze_debug_i16(sample.v[25]);
+    dst->narrow[15]=maze_debug_i16(sample.v[26]);
+    dst->narrow[16]=maze_debug_i16(sample.v[27]);
+    dst->narrow[17]=maze_debug_i16(sample.v[28]);
+    dst->narrow[18]=maze_debug_i16(sample.v[29]);
+    dst->narrow[19]=maze_debug_i16(sample.v[30]);
+    dst->narrow[20]=maze_debug_i16(sample.v[31]);
+    dst->narrow[21]=maze_debug_i16(sample.v[32]);
+    dst->narrow[22]=maze_debug_i16(sample.v[33]);
+    dst->narrow[23]=maze_debug_i16(sample.v[34]);
+    dst->narrow[24]=maze_debug_i16(sample.v[36]);
+    dst->narrow[25]=maze_debug_i16(sample.v[37]);
+    dst->narrow[26]=maze_debug_i16(sample.v[38]);
+    dst->narrow[27]=maze_debug_i16(sample.v[39]);
+    dst->narrow[28]=maze_debug_i16(sample.v[40]);
+    dst->narrow[29]=maze_debug_i16(sample.v[41]);
+    dst->narrow[30]=maze_debug_i16(sample.v[42]);
+    dst->narrow[31]=maze_debug_i16(sample.v[43]);
+    dst->narrow[32]=maze_debug_i16(sample.v[44]);
+    dst->narrow[33]=maze_debug_i16(sample.v[45]);
+    dst->narrow[34]=maze_debug_i16(sample.v[46]);
+    dst->narrow[35]=maze_debug_i16(sample.v[47]);
+    dst->narrow[36]=maze_debug_i16(sample.v[48]);
+    dst->narrow[37]=maze_debug_i16(sample.v[49]);
+    dst->narrow[38]=maze_debug_i16(sample.v[50]);
+    dst->narrow[39]=maze_debug_i16(sample.v[51]);
+    dst->narrow[40]=maze_debug_i16(sample.v[52]);
+    dst->narrow[41]=maze_debug_i16(sample.v[53]);
+    dst->narrow[42]=maze_debug_i16(sample.v[54]);
+    dst->narrow[43]=maze_debug_i16(sample.v[55]);
+    dst->narrow[44]=maze_debug_i16(sample.v[56]);
+    dst->narrow[45]=maze_debug_i16(sample.v[57]);
+    dst->narrow[46]=maze_debug_i16(sample.v[58]);
+    dst->narrow[47]=maze_debug_i16(sample.v[59]);
+    maze_dbg_head=(uint16_t)((maze_dbg_head+1U)%MAZE_DBG_N);
+    if(maze_dbg_count<MAZE_DBG_N)maze_dbg_count++;
+}
+static uint8_t maze_debug_send(const MazeDebugSample *s,uint8_t source){
+    char line[640];
+    int n=snprintf(line,sizeof line,"MAZE_DBG,1,%u",source);
+    if(n<0 || n>=(int)sizeof line)return 0U;
+    for(uint16_t i=0;i<MAZE_DBG_COLS;i++){
+        int k=snprintf(line+n,sizeof line-(size_t)n,",%ld",(long)maze_debug_value(s,i));
+        if(k<0 || k>=(int)(sizeof line-(size_t)n))return 0U;
+        n+=k;
+    }
+    if(n+2>=(int)sizeof line)return 0U;
+    line[n++]='\r';line[n++]='\n';
+    return BT_TrySendData((const uint8_t*)line,(uint16_t)n);
+}
+static void maze_debug_live(void){
+    MazeDebugSample s; uint8_t have=0U;
+    uint32_t p=irq_lock();
+    if(maze_dbg_count){s=maze_dbg[(maze_dbg_head+MAZE_DBG_N-1U)%MAZE_DBG_N];have=1U;}
+    irq_unlock(p);
+    if(!have || (uint32_t)maze_debug_value(&s,0U)==maze_dbg_sent_seq)return;
+    maze_dbg_sent_seq=(uint32_t)maze_debug_value(&s,0U);
+    BT_Profile_t bt;BT_GetProfile(&bt);
+    /* Always prioritize the legacy CSV and Maze events over debug live rows. */
+    if(bt.tx_queue>1600U || !maze_debug_send(&s,0U))maze_dbg_drop++;
+}
+/* Only after the robot is locked. Drain incrementally; never wait in an ISR.
+ * The result retains the actual run duration, excluding delivery time. */
+static uint8_t maze_debug_drain(uint32_t now){
+    if(maze_dbg_finished)return 1U;
+    if(!maze_dbg_dumping){
+        uint32_t p=irq_lock();
+        maze_dbg_dump_count=maze_dbg_count;
+        maze_dbg_dump_pos=(uint16_t)((maze_dbg_head+MAZE_DBG_N-maze_dbg_count)%MAZE_DBG_N);
+        irq_unlock(p);
+        maze_dbg_result_ms=now-started;
+        maze_dbg_dump_start=now;
+        maze_dbg_dumping=1U;
+        BT_Printf("MAZE,DEBUG_DUMP,rows=%u,live_drops=%lu,schema=1\r\n",
+                  maze_dbg_dump_count,(unsigned long)maze_dbg_drop);
+    }
+    if(maze_dbg_dump_count && now-maze_dbg_dump_start<6000U){
+        BT_Profile_t bt; BT_GetProfile(&bt);
+        if(bt.tx_queue<1600U && maze_debug_send(&maze_dbg[maze_dbg_dump_pos],1U)){
+            maze_dbg_dump_pos=(uint16_t)((maze_dbg_dump_pos+1U)%MAZE_DBG_N);
+            maze_dbg_dump_count--;
+        }
+        if(maze_dbg_dump_count)return 0U;
+    }
+    BT_Printf("MAZE,DEBUG_END,unsent=%u,live_drops=%lu\r\n",
+              maze_dbg_dump_count,(unsigned long)maze_dbg_drop);
+    maze_dbg_finished=1U;
+    return 1U;
+}
+#endif
+
+static void maze_run_tick_core(void){
     uint8_t st=phase;if(st==IDLE || st==FAILED)return;
     if(Board_ButtonPressed()){key_latch=1U;fail("STOP");return;}
     if(Board_GetClockFault()){fail("CLOCK_FAULT");return;}
@@ -1379,6 +1678,27 @@ void MazeRun_Tick(void){
     const DriveProfile_Config *dp=(mode==2U && !arc_armed)?&maze_stop_profile:&DriveProfile_CorridorDefault;
     int32_t ramp_rem=(arc_armed || is_fast_mode())?target_counts:rem;
     float ramp=DriveProfile_Ramp(dp,ramp_ticks,target_counts,ramp_rem,base);
+#if defined(USE_MPROF_CONTROLLER)
+    if(mode==2U){
+        if(!arc_armed){
+            /* Startup ramp only: the stop envelope uses physical distance to
+             * the latest verified target. Do not scale the brake window by
+             * cumulative cell count. If the planner extends the target late,
+             * upward command slew prevents a discontinuity. */
+            float startup=DriveProfile_Ramp(&maze_stop_profile,ramp_ticks,
+                                            ONEBOX_TARGET_L,ONEBOX_TARGET_L,base);
+            float ref=DriveProfile_ExplorePps(base*startup,maze_stop_profile.min_end_pps,
+                                              rem,maze_explore_prev_pps,
+                                              MAZE_EXPLORE_RISE_PPS2,FAST_DECEL_PPS2,0.001f);
+            ramp=(base>0.0f)?ref/base:0.0f;
+            maze_explore_prev_pps=ref;
+        }else{
+            /* Preserve the existing arc approach envelope and remember its
+             * output for the safe fallback if approach is aborted. */
+            maze_explore_prev_pps=base*ramp;
+        }
+    }
+#endif
     float ref_l=0.0f,ref_r=0.0f;
     DriveBase_DesaturateDiff(base*ramp,steer*ramp,DW_WHEEL_MAX,
                              200.0f,&ref_l,&ref_r);
@@ -1395,6 +1715,15 @@ void MazeRun_Tick(void){
                                   Encoder_GetLeftSpeedPPS(),Encoder_GetRightSpeedPPS(),&pl,&pr);
 #endif
     Motor_SetPairPermille(pl,pr);
+}
+void MazeRun_Tick(void){
+#if defined(MAZE_MPROF_DEBUG)
+    uint8_t old_st=phase;
+#endif
+    maze_run_tick_core();
+#if defined(MAZE_MPROF_DEBUG)
+    maze_debug_capture(old_st);
+#endif
 }
 static int classify_mid(uint16_t v,uint16_t on,uint16_t off){
     uint16_t mid=(uint16_t)(off+((uint32_t)(side_wall_on(on,off)-off)*2U)/5U);
@@ -1440,6 +1769,10 @@ static uint8_t update_and_flood(uint8_t cx,uint8_t cy,uint8_t mask,uint8_t revis
             grid.end_mode==2U?"EXPLORE_RETURN":(grid.end_mode?"RETURN_START":"SAVE_STOP"));
         if(grid.end_mode)returning=1U;
         else {next_dir=dir;finish_after_turn=1U;}
+    }
+    /* Re-observing a stopped goal must not undo the prior lookahead STOP. */
+    if(seen_goal && !returning && grid.end_mode==0U && Maze_InGoal(&grid,cx,cy)){
+        next_dir=dir;finish_after_turn=1U;
     }
     if(returning){
         if(grid.end_mode==2U && !full_map_done){
@@ -1509,6 +1842,10 @@ static void arm_arc(void){
         cfg.angle_kp=MAZE_ARC_ANGLE_KP;
         cfg.heading_kp=9.0f;
     }
+#if defined(USE_MPROF_CONTROLLER)
+    /* Both 90 deg maze primitives use the same measured-rate braking envelope. */
+    cfg.measured_brake=(cfg.kind==TURN_ARC_SS90E || cfg.kind==TURN_ARC_SS90F);
+#endif
     TAA_Config approach={cfg.dir,TAA_FEATURE_EITHER,0.0f,0.0f};
 
     uint32_t p=irq_lock();
@@ -1601,10 +1938,12 @@ static uint8_t report_arc(void){
         preset,steps,px,py,dir,(long)lroundf(arc_forward_mm*10.0f),(long)lroundf(arc_outgoing_mm*10.0f));
     return 1U;
 }
-static uint8_t pick_side_align_wall(void){
+static uint8_t pick_side_align_wall(uint8_t mask){
     uint8_t left_d=(uint8_t)((dir+3U)&3U),right_d=(uint8_t)((dir+1U)&3U);
     uint8_t has_l=(uint8_t)((grid.known[py][px]&grid.walls[py][px]&(1U<<left_d))!=0U);
     uint8_t has_r=(uint8_t)((grid.known[py][px]&grid.walls[py][px]&(1U<<right_d))!=0U);
+    /* Explore mode has a fresh sensor mask; do not trust a stale mapped wall. */
+    if(mode==2U){has_l=(uint8_t)(has_l && (mask&1U));has_r=(uint8_t)(has_r && (mask&2U));}
     if(next_dir==left_d && has_l)return left_d;
     if(next_dir==right_d && has_r)return right_d;
     if(has_l)return left_d;
@@ -1616,7 +1955,7 @@ static void dispatch_cell_action(uint8_t from_phase,uint8_t mask,uint32_t now){
     if(endpoint_align_req || (mode==2U && next_dir==((dir+2U)&3U))){
         endpoint_align_req=0U;
         if((mask&4U) || next_dir!=dir){
-            uint8_t sw=pick_side_align_wall();
+            uint8_t sw=side_verify_skip_step==steps?0xFFU:pick_side_align_wall(mask);
             if(sw!=0xFFU){
                 side_align_final=next_dir;
                 side_align_dir=sw;
@@ -1624,13 +1963,60 @@ static void dispatch_cell_action(uint8_t from_phase,uint8_t mask,uint32_t now){
             }
         }
     }
-    if((mask&4U) && (finish_after_turn || next_dir!=dir)){
+    if((mask&4U) && (finish_after_turn || next_dir!=dir) &&
+       !(prealign_step==steps && prealign_dir==dir)){
         if(begin_motion(from_phase,ALIGN,dir,now))BT_Printf("MAZE,SEG,kind=ALIGN,x=%u,y=%u,dir=%u\r\n",px,py,dir);
     }else if(next_dir!=dir){
         if(begin_motion(from_phase,PIVOT,next_dir,now))BT_Printf("MAZE,SEG,kind=PIVOT,x=%u,y=%u,dir=%u,target=%u\r\n",px,py,dir,next_dir);
     }else if(finish_after_turn)set_wait(from_phase,COMPLETE,now);
     else set_wait(from_phase,PREMOVE,now);
 }
+/* Reflectance from a very close front wall contaminates side ADCs.
+ * Do not publish/update ANY edge until front alignment and a fresh 5-scan vote. */
+static uint8_t prealign_before_map(uint32_t now,const IR_WallSnapshot *s){
+    if(mode!=2U || !(obs_mask&4U))return 0U;
+    uint16_t fl=s->ema10_adc[IR_WALL_L90],fr=s->ema10_adc[IR_WALL_R90];
+    uint8_t near=(fl>=(uint32_t)fa_ref.l90*13U/10U && fr>=(uint32_t)fa_ref.r90*13U/10U) ||
+                 fl>=3900U || fr>=3900U;
+    if(!near || !front_wall_visible(fl,fr))return 0U;
+    if(prealign_step==steps && prealign_dir==dir){fail("MAP_ALIGN_NEAR");return 1U;}
+    prealign_pending=1U;
+    BT_Printf("MAZE,MAP_PREALIGN,x=%u,y=%u,dir=%u,l0=%u,r0=%u,l90=%u,r90=%u\r\n",
+              px,py,dir,s->ema10_adc[IR_WALL_L0],s->ema10_adc[IR_WALL_R0],fl,fr);
+    if(begin_motion(OBSERVE,ALIGN,dir,now))BT_Printf("MAZE,SEG,kind=ALIGN,x=%u,y=%u,dir=%u\r\n",px,py,dir);
+    return 1U;
+}
+
+/* A map wall is only a candidate for optional side alignment. After pivot,
+ * wait with motors locked for five fresh consistent front observations. */
+static void side_verify_service(uint32_t now){
+    IR_WallSnapshot s;
+    if(now-phase_ms>OBS_TIMEOUT){fail("SIDE_WALL_AMBIGUOUS");return;}
+    if(now-phase_ms<15U || !stopped() || Control_GetWallIRSnapshot(&s)!=IR_WALL_VALID || s.scan_count==last_scan)return;
+    last_scan=s.scan_count;
+    int mask=sense(&s);
+    if(mask<0){obs_n=0U;return;}
+    uint16_t fl=s.ema10_adc[IR_WALL_L90],fr=s.ema10_adc[IR_WALL_R90];
+    uint8_t front=(uint8_t)(mask&4U);
+    if((front!=0U)!=front_wall_visible(fl,fr)){obs_n=0U;return;}
+    if(!obs_n || obs_mask!=front){obs_mask=front;obs_n=1U;}
+    else if(obs_n<5U)obs_n++;
+    if(obs_n<5U)return;
+    BT_Printf("MAZE,SIDE_ALIGN_VERIFY,x=%u,y=%u,dir=%u,wall=%u,l90=%u,r90=%u\r\n",
+              px,py,dir,front?1U:0U,fl,fr);
+    if(front){
+        if(begin_motion(SIDE_VERIFY,ALIGN,dir,now))BT_Printf("MAZE,SEG,kind=ALIGN,x=%u,y=%u,dir=%u\r\n",px,py,dir);
+        return;
+    }
+    /* Fixed maze borders cannot be revised. Fast routes must not silently
+     * change a verified route while running; stop and explore again. */
+    int nx=px+dx[dir],ny=py+dy[dir];
+    if(mode!=2U || nx<0 || ny<0 || nx>=grid.size || ny>=grid.size){fail("MAP_FRONT_MISMATCH");return;}
+    if(!put_wall_at(px,py,dir,0U,1U)){fail("MAP_CONFLICT");return;}
+    side_verify_skip_step=steps;
+    set_wait(SIDE_VERIFY,OBSERVE,now);
+}
+
 static void plan_cell(uint32_t now){
     if(phase!=OBSERVE)return;
     if(is_fast_mode()){
@@ -1970,6 +2356,9 @@ static void telemetry(uint32_t now){
         (long)l,(long)r,(long)Encoder_GetLeftSpeedPPS(),(long)Encoder_GetRightSpeedPPS(),pl,pr,(long)lroundf(a*100.0f),(long)lroundf(g*100.0f),(long)t,
         v.ema10_adc[IR_WALL_L45],v.ema10_adc[IR_WALL_R45]);
     if(n<=0 || n>=(int)sizeof line || !BT_TrySendData((const uint8_t*)line,(uint16_t)n))log_drops++;
+#if defined(MAZE_MPROF_DEBUG)
+    maze_debug_live();
+#endif
     if(pending)BT_Printf("MAZE,LC,step=%u,edge=%u,side=%u,cell=%ld,dx100=%ld,cum100=%ld\r\n",steps,(unsigned)ev.edge_kind,(unsigned)ev.side_used,(long)ev.cell_index,(long)lroundf(ev.dx_err_mm*100.0f),(long)cum);
 }
 static void countdown(uint32_t now){
@@ -2004,6 +2393,9 @@ static void countdown(uint32_t now){
     }
     if(!center_l || !center_r){fail("NEED_CENTERED_START");return;}
     north_yaw=a;Board_StatusLed(1U);started=now;last_log=now;
+#if defined(MAZE_MPROF_DEBUG)
+    maze_debug_reset();
+#endif
     BT_Printf("MAZE,START,mode=%u,size=%u,end_mode=%u,speed_pps=%u,pwm_max=%u,pwm_reserve=%u,pivot_pwm_max=%u,gx1=%u,gy1=%u,gx2=%u,gy2=%u,lr=%u,rr=%u,fast_pps=%u,arc_safe_pps=%u,arc_speed10=%u,recheck=%u\r\n",
        mode,grid.size,grid.end_mode,dw_cfg.speed_pps,(unsigned)wheel_cfg.max_pwm,(unsigned)SLOW_STEER_RESERVE_PWM,(unsigned)SLOW_PIVOT_PWM,grid.gx1,grid.gy1,grid.gx2,grid.gy2,center_l,center_r,fast_pps,(unsigned)MAZE_ARC_WHEEL_SAFE_PPS,(unsigned)lroundf(MAZE_ARC_SPEED_MM_S*10.0f),slow_recheck);
 #ifdef MAZE_DIAG_CONTROLLER
@@ -2174,9 +2566,18 @@ void MazeRun_Service(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t resources,u
         uint32_t p=irq_lock();
         int32_t cur_pos=straight_position();
         int32_t lookahead_pos=cur_pos-seg_last_center_counts;
+#if defined(USE_MPROF_CONTROLLER)
+        /* Match the verified legacy geometry (~120 mm); still require the
+         * existing five stable IR observations and verified map edge.
+         * At 1130 PPS this leaves ~151 counts before center, vs ~109 counts
+         * needed by the physical braking envelope. */
+        const int32_t lookahead_counts=(int32_t)((ONEBOX_TARGET_L*2L)/3L);
+#else
+        const int32_t lookahead_counts=(int32_t)((ONEBOX_TARGET_L*5L)/6L);
+#endif
         uint8_t lookahead=phase==STRAIGHT && !seg_decided &&
             seg_cells_done==seg_reported_cells &&
-            lookahead_pos>=(int32_t)((ONEBOX_TARGET_L*5L)/6L);
+            lookahead_pos>=lookahead_counts;
         irq_unlock(p);
         if(lookahead){
             IR_WallSnapshot s;
@@ -2229,7 +2630,9 @@ void MazeRun_Service(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t resources,u
         px=(uint8_t)nx;py=(uint8_t)ny;steps++;
         BT_Printf("MAZE,SEG_DONE,kind=STRAIGHT,steps=%u,x=%u,y=%u,dl=%ld,dr=%ld,target=%ld\r\n",steps,px,py,(long)dl,(long)dr,(long)seg_cell_end_counts);
         if(is_fast_mode())BT_Printf("MAZE,POSE,x=%u,y=%u,dir=%u\r\n",px,py,dir);
-        if(seg_decided)dispatch_cell_action(ARRIVED,obs_mask,now);
+        /* A stopped exploration cell gets a fresh vote even if lookahead
+         * already planned a turn. This can also repair a previously known edge. */
+        if(seg_decided && mode!=2U)dispatch_cell_action(ARRIVED,obs_mask,now);
         else set_wait(ARRIVED,OBSERVE,now);
     }else if(st==ALIGNED){
         float a,g;
@@ -2239,6 +2642,11 @@ void MazeRun_Service(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t resources,u
             (unsigned long)(now-started),px,py,dir,(long)lroundf(a*100.0f),
             ir.ema10_adc[IR_WALL_L90],ir.ema10_adc[IR_WALL_R90],(long)dl,(long)dr,(unsigned long)(now-phase_ms));
         BT_Printf("MAZE,SEG_DONE,kind=ALIGN,x=%u,y=%u,dir=%u,yaw_cd=%ld\r\n",px,py,dir,(long)lroundf(a*100.0f));
+        if(prealign_pending){
+            prealign_pending=0U;prealign_step=steps;prealign_dir=dir;
+            BT_Printf("MAZE,MAP_REOBSERVE,x=%u,y=%u,dir=%u\r\n",px,py,dir);
+            set_wait(ALIGNED,OBSERVE,now);return;
+        }
         if(next_dir!=dir){
             if(begin_motion(ALIGNED,PIVOT,next_dir,now))BT_Printf("MAZE,SEG,kind=PIVOT,x=%u,y=%u,dir=%u,target=%u\r\n",px,py,dir,next_dir);
         }else if(finish_after_turn)set_wait(ALIGNED,COMPLETE,now);
@@ -2248,9 +2656,11 @@ void MazeRun_Service(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t resources,u
         dir=next_dir;BT_Printf("MAZE,SEG_DONE,kind=PIVOT,x=%u,y=%u,dir=%u,yaw_cd=%ld\r\n",px,py,dir,(long)lroundf(a*100.0f));
         if(side_align_dir!=0xFFU && dir==side_align_dir){
             side_align_dir=0xFFU;next_dir=side_align_final;side_align_final=0xFFU;
-            if(begin_motion(TURNED,ALIGN,dir,now))BT_Printf("MAZE,SEG,kind=ALIGN,x=%u,y=%u,dir=%u\r\n",px,py,dir);
+            set_wait(TURNED,SIDE_VERIFY,now);
         }else if(finish_after_turn)set_wait(TURNED,COMPLETE,now);
         else set_wait(TURNED,PREMOVE,now);
+    }else if(st==SIDE_VERIFY){
+        side_verify_service(now);
     }else if(st==OBSERVE || st==PREMOVE){
         if(is_fast_mode()){
             if(now-phase_ms>OBS_TIMEOUT){fail("NOT_SETTLED");return;}
@@ -2277,8 +2687,8 @@ void MazeRun_Service(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t resources,u
         if(mask<0){obs_n=0U;return;}
         if(obs_n==0U || obs_mask!=(uint8_t)mask){obs_mask=(uint8_t)mask;obs_n=1U;}else if(obs_n<5U)obs_n++;
         if(obs_n<5U)return;
-        if(st==OBSERVE)plan_cell(now);
-        else if((obs_mask&4U) && mode==2U){phase=OBSERVE;plan_cell(now);}
+        if(st==OBSERVE){if(!prealign_before_map(now,&s))plan_cell(now);}
+        else if((obs_mask&4U) && mode==2U)set_wait(PREMOVE,OBSERVE,now);
         else if((obs_mask&4U) || !Maze_CanMove(&grid,px,py,dir,MAZE_FLOOD_VERIFIED))fail("FRONT_NOT_OPEN");
         else if(try_smooth_path())return;
         else if(begin_motion(PREMOVE,STRAIGHT,dir,now)){
@@ -2287,9 +2697,12 @@ void MazeRun_Service(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t resources,u
         }
     }else if(st==COMPLETE || st==FAILED){
         Motor_LockOutputs();Board_StatusLed(0U);
+        if(st==COMPLETE && !stopped()){if(now-phase_ms>1000U)fail("NOT_SETTLED");return;}
+#if defined(MAZE_MPROF_DEBUG)
+        if(!maze_debug_drain(now))return;
+#endif
         const char *why=failure?failure:"DONE";
         if(st==COMPLETE){
-            if(!stopped()){if(now-phase_ms>1000U)fail("NOT_SETTLED");return;}
             if(mode==2U){
                 (void)Maze_IsOptimalConverged(&grid);if(grid.explore_runs<UINT16_MAX)grid.explore_runs++;
                 if(phase==COMPLETE && save_map(&grid,resources)!=FLASH_OK)why="FLASH_SAVE";
@@ -2306,8 +2719,12 @@ void MazeRun_Service(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t resources,u
                 (long)lroundf((ex*fx+ey*fy)*100),(long)lroundf(path_last_ir_bias*100),(long)lroundf(path_last_correction*100),
                 (long)lroundf(path_distance*100),(long)lroundf(gz*100));
         }
+        uint32_t result_ms=now-started;
+#if defined(MAZE_MPROF_DEBUG)
+        result_ms=maze_dbg_result_ms;
+#endif
         BT_Printf("MAZE,RESULT,reason=%s,mode=%u,ms=%lu,steps=%u,x=%u,y=%u,dir=%u,solved=%u,locked=%u,drops=%lu,ev_drops=%lu\r\n",
-            why,mode,(unsigned long)(now-started),steps,px,py,dir,grid.solved_flag,(unsigned)Motor_OutputsLocked(),(unsigned long)log_drops,(unsigned long)ev_drops);
+            why,mode,(unsigned long)result_ms,steps,px,py,dir,grid.solved_flag,(unsigned)Motor_OutputsLocked(),(unsigned long)log_drops,(unsigned long)ev_drops);
         uint32_t p=irq_lock();phase=IDLE;irq_unlock(p);
         hand_state=hand_timing=0U;values();queue_map("MAZE");
     }

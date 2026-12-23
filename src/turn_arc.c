@@ -621,7 +621,8 @@ uint8_t TA_Consume(char c, const ModeMenu *m, uint32_t now)
             values[7] / 100.0f,
             values[8] / 100.0f,
             values[9] / 100.0f,
-            (uint16_t)values[10]
+            (uint16_t)values[10],
+            0U /* legacy standalone turn test */
         };
         TA_Course plan = {(uint8_t)values[11], (uint8_t)values[12],
                           (uint16_t)values[13], (uint16_t)values[14]};

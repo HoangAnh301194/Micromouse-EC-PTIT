@@ -3,7 +3,13 @@
 
 /* Tuned for enc-269 (453 counts/180 mm = 0.39735 mm/cnt, 130 g):
  * brisk 1350 PPS (~0.54 m/s) approach + firm corner settle to avoid 4s ALIGN_TIMEOUT. */
+#if defined(USE_MPROF_CONTROLLER)
+/* Accepted interactive Hold baseline, 2026-12-23 15:49, enc-269.
+ * MazeRun explicitly requests hold=0; keep that termination policy. */
+const FA_Config FA_Default = {2200.0f, 110.0f, 15.0f, 1100.0f, 11.0f, 0.90f, 1600U, 650U, 1U};
+#else
 const FA_Config FA_Default = {1150.0f, 110.0f, 15.0f, 750.0f, 11.0f, 0.90f, 1350U, 650U, 1U};
+#endif
 
 static float clip(float v, float a, float b) { return v < a ? a : (v > b ? b : v); }
 
@@ -72,7 +78,11 @@ uint8_t FA_Step(FA_Core *s, const FA_Config *c,
         s->i_dist = 0.0f;
         v_cmd = 0.0f;
     } else {
+#if defined(USE_MPROF_CONTROLLER)
+        float p_d = FA_ApproachDistP(c->kp_dist, s->err_dist);
+#else
         float p_d = c->kp_dist * s->err_dist;
+#endif
         float d_d = c->kd_dist * s->d_dist;
         float next_i = (c->ki_dist > 0.0f)
                            ? clip(s->i_dist + c->ki_dist * s->err_dist * dt, -cap, cap)
@@ -100,6 +110,15 @@ uint8_t FA_Step(FA_Core *s, const FA_Config *c,
         s->settle_ticks = 0U;
     }
 
+#if defined(USE_MPROF_CONTROLLER)
+    /* A new distant target must not jump directly to the full boosted PPS.
+     * Bound increasing forward demand at ~3.18 m/s² on enc-269; braking
+     * or reducing demand remains immediate. Reverse remains unchanged. */
+    if (v_cmd > 0.0f) {
+        float rise_limit=fmaxf(0.0f,s->v_ref)+8000.0f*dt;
+        v_cmd=fminf(v_cmd,rise_limit);
+    }
+#endif
     /* Steering-priority desaturation keeps both wheel commands within +/-max_pps. */
     v_lim = cap - fabsf(w_cmd);
     if (v_lim < 0.0f) {
@@ -112,6 +131,49 @@ uint8_t FA_Step(FA_Core *s, const FA_Config *c,
     s->left_ref  = v_cmd - w_cmd;
     s->right_ref = v_cmd + w_cmd;
     return 1U;
+}
+
+float FA_ApproachDistP(float kp_dist, float err_dist)
+{
+    if (!isfinite(kp_dist) || !isfinite(err_dist) || kp_dist < 0.0f) return 0.0f;
+    /* Sensor error is normalized ADC, not calibrated distance (mm).
+     * Increase far-approach urgency smoothly from e=0.10 to e=0.50.
+     * Preserve the near-center and reverse response, and leave D/I intact. */
+    float t=clip((err_dist-0.10f)/0.40f,0.0f,1.0f);
+    float boost=1.0f+0.80f*t*t*(3.0f-2.0f*t);
+    return kp_dist*err_dist*boost;
+}
+
+uint8_t FA_ResetAxisIntegral(float ref_pps, float meas_pps, int8_t *last_sign)
+{
+    if (!last_sign || !isfinite(ref_pps) || !isfinite(meas_pps)) return 0U;
+    if (fabsf(ref_pps) < 1.0f && fabsf(meas_pps) < 30.0f) {
+        *last_sign = 0;
+        return 1U;
+    }
+    if (fabsf(ref_pps) < 40.0f) return 0U;
+    int8_t sign = ref_pps > 0.0f ? 1 : -1;
+    uint8_t reset = *last_sign && sign != *last_sign;
+    *last_sign = sign;
+    return reset;
+}
+
+int16_t FA_BreakawayAssist(float ref_pps, float meas_pps, int16_t pwm,
+                           float vm_v, float max_pwm)
+{
+    if (!isfinite(ref_pps) || !isfinite(meas_pps) ||
+        !isfinite(vm_v) || !isfinite(max_pwm) ||
+        vm_v < 1.0f || max_pwm <= 0.0f) return pwm;
+    /* 0.95 V approximates the measured 125-permille unloaded breakaway at
+     * around 7.7 V. Taper to zero as speed rises; cap added assist at 150‰. */
+    float ref_blend = clip((fabsf(ref_pps)-55.0f)/85.0f, 0.0f, 1.0f);
+    float speed_blend = clip((90.0f-fabsf(meas_pps))/60.0f, 0.0f, 1.0f);
+    float floor_pwm = fminf(fminf(150.0f,max_pwm),
+                             950.0f/vm_v*ref_blend*speed_blend);
+    if (floor_pwm <= 0.0f) return pwm;
+    float sign = ref_pps > 0.0f ? 1.0f : -1.0f;
+    if (sign*(float)pwm >= floor_pwm) return pwm;
+    return (int16_t)lroundf(sign*floor_pwm);
 }
 
 int16_t FA_StepWheelPid(OneBoxSpeedPid *s, float reference, float measured, float max_pwm)

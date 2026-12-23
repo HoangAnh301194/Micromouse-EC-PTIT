@@ -4,6 +4,10 @@
 
 #define TURN_ARC_PI_F         3.14159265f
 #define TURN_ARC_DEG_TO_RAD_F (TURN_ARC_PI_F / 180.0f)
+/* MProf SS90E: inner alpha limit ~3151 deg/s^2, motor reversal guard 30 ms. */
+#define TURN_ARC_BRAKE_ALPHA 3000.0f
+#define TURN_ARC_BRAKE_LAG_S 0.030f
+#define TURN_ARC_BRAKE_V_MIN_RATIO 0.65f
 
 static float clamp_f(float v, float lo, float hi)
 {
@@ -49,6 +53,7 @@ void TurnArc_GetPreset(uint8_t kind, int8_t dir, TurnArc_Config *out)
     out->gyro_rate_kp = 0.58f;
     out->heading_kp = 6.0f;
     out->max_pwm = 1000U;
+    out->measured_brake = 0U;
 
     switch (kind) {
     case TURN_ARC_SS90F:
@@ -118,7 +123,8 @@ uint8_t TurnArc_ConfigValid(const TurnArc_Config *c)
            isfinite(c->angle_kp) && c->angle_kp >= 1.0f && c->angle_kp <= 20.0f &&
            isfinite(c->gyro_rate_kp) && c->gyro_rate_kp >= 0.0f && c->gyro_rate_kp <= 5.0f &&
            isfinite(c->heading_kp) && c->heading_kp >= 0.5f && c->heading_kp <= 20.0f &&
-           c->max_pwm >= 200U && c->max_pwm <= 1000U;
+           c->max_pwm >= 200U && c->max_pwm <= 1000U &&
+           c->measured_brake <= 1U;
 }
 
 void TurnArc_Reset(TurnArc_State *s)
@@ -185,6 +191,7 @@ uint8_t TurnArc_Step(TurnArc_State *s,
 
     if (s->elapsed_s >= s->timeout_s) {
         s->timed_out = 1U;
+        s->exit_reason = TURN_ARC_EXIT_TIMEOUT;
         s->phase = TURN_ARC_PHASE_IDLE;
         s->v_ref_mm_s = s->w_target_dps = s->w_cmd_dps = 0.0f;
         s->left_ref_pps = s->right_ref_pps = 0.0f;
@@ -233,8 +240,23 @@ uint8_t TurnArc_Step(TurnArc_State *s,
                 if (rem_mag <= theta_decel) s->phase = TURN_ARC_PHASE_DECEL;
             }
 
+            float brake_alpha = fminf(c->alpha_dps2, TURN_ARC_BRAKE_ALPHA);
+            if (c->measured_brake) {
+                /* Use the faster of current demand and actual rate toward the goal.
+                 * A rate away from the goal does not contribute to stopping distance. */
+                float w_stop = fmaxf(w_mag, dir * gz_dps);
+                float theta_stop = w_stop * TURN_ARC_BRAKE_LAG_S +
+                                   w_stop * w_stop / (2.0f * brake_alpha);
+                if (rem_mag <= theta_stop) s->phase = TURN_ARC_PHASE_DECEL;
+            }
+
             if (s->phase == TURN_ARC_PHASE_DECEL) {
                 float w_env = sqrtf(2.0f * c->alpha_dps2 * rem_mag);
+                if (c->measured_brake) {
+                    /* Solve rem >= w*lag + w^2/(2*alpha) for the rate cap. */
+                    float alag = brake_alpha * TURN_ARC_BRAKE_LAG_S;
+                    w_env = sqrtf(alag * alag + 2.0f * brake_alpha * rem_mag) - alag;
+                }
                 float w_prop = rem_mag * c->angle_kp;
                 float min_w = (c->kind == TURN_ARC_SD45 || c->kind == TURN_ARC_DS45 ||
                                c->kind == TURN_ARC_SD135 || c->kind == TURN_ARC_DS135 ||
@@ -243,6 +265,11 @@ uint8_t TurnArc_Step(TurnArc_State *s,
             }
 
             s->v_ref_mm_s = c->speed_mm_s;
+            if (c->measured_brake && s->phase == TURN_ARC_PHASE_DECEL) {
+                /* Avoid widening the turn excessively when angular speed drops. */
+                s->v_ref_mm_s *= clamp_f(w_mag / c->max_w_dps,
+                                         TURN_ARC_BRAKE_V_MIN_RATIO, 1.0f);
+            }
             s->w_target_dps = dir * w_mag;
             s->w_cmd_dps = clamp_f(s->w_target_dps + c->gyro_rate_kp * (s->w_target_dps - gz_dps),
                                    -900.0f, 900.0f);
@@ -257,13 +284,15 @@ uint8_t TurnArc_Step(TurnArc_State *s,
         s->angle_error_deg = -exit_err;
         if (exit_traveled >= c->exit_mm &&
             ((fabsf(gz_dps) <= 45.0f && fabsf(exit_err) <= 1.5f) || exit_traveled >= c->exit_mm + 12.0f)) {
+            s->exit_reason = (fabsf(gz_dps) <= 45.0f && fabsf(exit_err) <= 1.5f)
+                ? TURN_ARC_EXIT_YAW_GZ : TURN_ARC_EXIT_DISTANCE;
             s->done = 1U;
             s->phase = TURN_ARC_PHASE_IDLE;
             s->v_ref_mm_s = s->w_target_dps = s->w_cmd_dps = 0.0f;
             s->left_ref_pps = s->right_ref_pps = 0.0f;
             return 1U;
         }
-        s->v_ref_mm_s = c->speed_mm_s;
+        s->v_ref_mm_s = c->speed_mm_s * (c->measured_brake ? TURN_ARC_BRAKE_V_MIN_RATIO : 1.0f);
         s->w_target_dps = 0.0f;
         s->w_cmd_dps = clamp_f(-c->heading_kp * exit_err - c->gyro_rate_kp * gz_dps,
                                -c->max_w_dps, c->max_w_dps);

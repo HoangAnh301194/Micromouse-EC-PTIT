@@ -57,6 +57,77 @@ static void run_closed_loop(uint8_t kind, int8_t dir, float initial_yaw)
     assert(seen[TURN_ARC_PHASE_EXIT] == 1U);
 }
 
+
+/* Replay the critical pre-exit condition: nominal speed alone would brake
+ * at 5.4 deg; actual 280 deg/s needs ~21.5 deg with driver lag. */
+static void measured_brake_regression(int8_t dir)
+{
+    TurnArc_Config c;
+    TurnArc_State s;
+    TurnArc_GetPreset(TURN_ARC_SS90E, dir, &c);
+    c.speed_mm_s = 335.0f;
+    c.max_w_dps = 255.0f;
+    c.alpha_dps2 = 6000.0f;
+    c.angle_kp = 10.5f;
+    c.gyro_rate_kp = 0.90f;
+    c.heading_kp = 9.0f;
+    c.entry_mm = 3.5f;
+    c.exit_mm = 7.0f;
+    for (int enabled = 0; enabled <= 1; ++enabled) {
+        c.measured_brake = (uint8_t)enabled;
+        TurnArc_Start(&s, &c, 0.0f);
+        s.phase = TURN_ARC_PHASE_CRUISE;
+        s.w_target_dps = dir * 255.0f;
+        assert(TurnArc_Step(&s, &c, 100.0f, dir * 70.0f, dir * 280.0f, 0.001f));
+        if (enabled) {
+            assert(s.phase == TURN_ARC_PHASE_DECEL);
+            assert(fabsf(s.w_target_dps) < 255.0f);
+            assert(fabsf(s.w_cmd_dps) < fabsf(s.w_target_dps));
+            assert(s.v_ref_mm_s < c.speed_mm_s);
+            assert(s.v_ref_mm_s >= 0.65f * c.speed_mm_s);
+        } else {
+            assert(s.phase == TURN_ARC_PHASE_CRUISE);
+            assert(fabsf(s.w_target_dps) == 255.0f);
+            assert(s.v_ref_mm_s == c.speed_mm_s);
+        }
+    }
+}
+
+/* Simple delayed plant: not fitted to the actual robot. Check smooth entry
+ * into braking and completion with symmetric signs, not physical geometry. */
+static void delayed_brake_run(uint8_t kind, int8_t dir, unsigned lag)
+{
+    TurnArc_Config c;
+    TurnArc_State s;
+    TurnArc_GetPreset(kind, dir, &c);
+    c.measured_brake = 1U;
+    c.speed_mm_s = 335.0f; c.max_w_dps = 255.0f; c.alpha_dps2 = 6000.0f;
+    c.entry_mm = 3.5f; c.exit_mm = 7.0f; c.angle_kp = 10.5f;
+    c.gyro_rate_kp = 0.90f; c.heading_kp = 9.0f;
+    TurnArc_Start(&s, &c, 0.0f);
+    float yaw = 0.0f, dist = 0.0f, w = 0.0f;
+    float delay[31] = {0};
+    unsigned first_decel = 0;
+    for (unsigned i = 0; i < 2000 && !s.done && !s.timed_out; ++i) {
+        assert(TurnArc_Step(&s, &c, dist, yaw, w, 0.001f));
+        if (s.phase == TURN_ARC_PHASE_DECEL && !first_decel) {
+            first_decel = i;
+            assert(dir * s.angle_error_deg > 10.0f);
+        }
+        float target = delay[i % lag];
+        delay[i % lag] = s.w_cmd_dps;
+        float dw = (target - w) * 0.10f;
+        w += fmaxf(-3.0f, fminf(3.0f, dw));
+        yaw += w * 0.001f;
+        dist += s.v_ref_mm_s * 0.001f;
+    }
+    printf("Delayed %s dir=%d lag=%u: err=%.2f gz=%.1f reason=%u\n",
+           TurnArc_KindName(kind), dir, lag, s.angle_error_deg, w, s.exit_reason);
+    assert(first_decel && s.done && !s.timed_out);
+    assert(fabsf(s.angle_error_deg) <= 5.0f);
+    assert(s.exit_reason == TURN_ARC_EXIT_YAW_GZ);
+}
+
 int main(void)
 {
     TurnArc_Config c;
@@ -93,6 +164,14 @@ int main(void)
     assert(s.timed_out == 1U && s.done == 0U && s.left_ref_pps == 0.0f && s.right_ref_pps == 0.0f);
     assert(!TurnArc_Step(&s, &c, 0.0f, NAN, 0.0f, TURN_ARC_DT_S));
 
+    measured_brake_regression(1);
+    measured_brake_regression(-1);
+    for(uint8_t kind=TURN_ARC_SS90E;kind<=TURN_ARC_SS90F;kind++){
+        delayed_brake_run(kind, 1, 20);
+        delayed_brake_run(kind, -1, 20);
+        delayed_brake_run(kind, 1, 30);
+        delayed_brake_run(kind, -1, 30);
+    }
     puts("Turn arc native tests: PASS");
     return 0;
 }

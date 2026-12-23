@@ -1,5 +1,6 @@
 #include "mprof_maze_adapter.h"
 #include "encoder_onebox_core.h"
+#include "front_align_core.h"
 #include "ir_sensor.h"
 #include "motion_profiles.h"
 #include "system_timer.h"
@@ -12,6 +13,15 @@
 #define MPROF_MAX_ALPHA_RAD_S2 55.0f
 
 static MProfMazeAdapter g_mprof_drive;
+static int8_t g_fa_v_sign, g_fa_w_sign;
+static uint8_t g_drive_fault;
+#if defined(MAZE_MPROF_DEBUG)
+static MProfDriveDebug g_drive_debug;
+void MProfDrive_GetDebug(MProfDriveDebug *out)
+{
+    if (out) *out = g_drive_debug;
+}
+#endif
 
 static float ClampF(float x, float lo, float hi)
 {
@@ -88,6 +98,7 @@ void MProfMaze_StepStraight(MProfMazeAdapter *ad,
 {
     InvDynRef ref;
     InvDynOutput out;
+    if (ad == &g_mprof_drive) g_drive_fault = 1U;
     float w_ir_corr = 0.0f;
     float w_cmd;
 
@@ -137,7 +148,19 @@ void MProfMaze_StepStraight(MProfMazeAdapter *ad,
 
     InvDyn_Step(&ad->inner, &ref, v_meas_m_s, omega_meas_rad_s,
                 &ad->vm, now_ms, dt_s, &out);
+    if (ad == &g_mprof_drive) g_drive_fault = out.fault;
 
+#if defined(MAZE_MPROF_DEBUG)
+    if (ad == &g_mprof_drive) {
+        g_drive_debug.ref = ref;
+        g_drive_debug.out = out;
+        g_drive_debug.int_v_v = ad->inner.int_v_v;
+        g_drive_debug.int_w_v = ad->inner.int_w_v;
+        g_drive_debug.vm_fresh = VMComp_IsFresh(&ad->vm, now_ms);
+        g_drive_debug.vm_age_ms = ad->vm.initialized ? (int32_t)(now_ms-ad->vm.last_valid_ms) : -1;
+        g_drive_debug.valid = 1U;
+    }
+#endif
     *pwm_l_out = out.pwm_l;
     *pwm_r_out = out.pwm_r;
 }
@@ -153,6 +176,11 @@ void MProfDrive_Reset(void)
 {
     EnsureGlobalDrive();
     MProfMaze_Reset(&g_mprof_drive);
+    g_fa_v_sign = g_fa_w_sign = 0;
+    g_drive_fault = 0U;
+#if defined(MAZE_MPROF_DEBUG)
+    g_drive_debug = (MProfDriveDebug){0};
+#endif
 }
 
 void MProfDrive_StepPPS(float ref_l_pps,
@@ -176,7 +204,17 @@ void MProfDrive_StepPPS(float ref_l_pps,
     EnsureGlobalDrive();
 
     now_ms = millis();
-    MProfMaze_UpdateVmMv(&g_mprof_drive, IR_GetVbatInstantMv(), now_ms);
+    uint16_t raw_mv = IR_GetVbatInstantMv();
+#if defined(MAZE_MPROF_DEBUG)
+    g_drive_debug.valid = 0U;
+    g_drive_debug.ref_l_pps = ref_l_pps;
+    g_drive_debug.ref_r_pps = ref_r_pps;
+    g_drive_debug.vm_raw_mv = raw_mv;
+    g_drive_debug.has_gz = has_gz && isfinite(gz_dps_scaled);
+    g_drive_debug.pwm_scaled = 0U;
+    g_drive_debug.fa_assist = g_drive_debug.fa_reset = 0U;
+#endif
+    MProfMaze_UpdateVmMv(&g_mprof_drive, raw_mv, now_ms);
 
     v_ref_m_s = 0.5f * (ref_l_pps + ref_r_pps) * m_per_cnt;
     w_ref_rad_s = (ref_r_pps - ref_l_pps) * m_per_cnt / MPROF_DRIVE_TRACK_M;
@@ -195,6 +233,9 @@ void MProfDrive_StepPPS(float ref_l_pps,
     if (isfinite(max_pwm) && max_pwm >= 0.0f && max_pwm < 1000.0f) {
         float peak = fmaxf(fabsf((float)pl), fabsf((float)pr));
         if (peak > max_pwm && peak > 0.0f) {
+#if defined(MAZE_MPROF_DEBUG)
+            g_drive_debug.pwm_scaled = 1U;
+#endif
             float scale = max_pwm / peak;
             pl = (int16_t)lroundf((float)pl * scale);
             pr = (int16_t)lroundf((float)pr * scale);
@@ -203,4 +244,62 @@ void MProfDrive_StepPPS(float ref_l_pps,
 
     *pwm_l_out = pl;
     *pwm_r_out = pr;
+}
+
+void MProfDrive_StepFrontAlignPPS(float ref_l_pps, float ref_r_pps,
+                                 float meas_l_pps, float meas_r_pps,
+                                 float gz_dps_scaled, uint8_t has_gz,
+                                 float max_pwm, int16_t *pwm_l_out,
+                                 int16_t *pwm_r_out)
+{
+    if (!pwm_l_out || !pwm_r_out) return;
+    if (!isfinite(ref_l_pps) || !isfinite(ref_r_pps) ||
+        !isfinite(meas_l_pps) || !isfinite(meas_r_pps) ||
+        !isfinite(max_pwm) || max_pwm <= 0.0f) {
+        *pwm_l_out = *pwm_r_out = 0;
+        return;
+    }
+    EnsureGlobalDrive();
+    float v_ref = 0.5f*(ref_l_pps+ref_r_pps);
+    float w_ref = 0.5f*(ref_r_pps-ref_l_pps);
+    float v_meas = 0.5f*(meas_l_pps+meas_r_pps);
+    float w_meas = 0.5f*(meas_r_pps-meas_l_pps);
+    if (has_gz && isfinite(gz_dps_scaled)) {
+        w_meas = gz_dps_scaled*MPROF_DRIVE_DEG_TO_RAD*MPROF_DRIVE_TRACK_M/
+                 (2.0f*MOTION_MM_PER_COUNT*0.001f);
+    }
+
+    /* At a settled zero target hold must not preserve residual PI voltage.
+     * Keep normal closed-loop braking if wheels are still moving. */
+    if (fabsf(ref_l_pps)<1.0f && fabsf(ref_r_pps)<1.0f &&
+        fabsf(meas_l_pps)<30.0f && fabsf(meas_r_pps)<30.0f &&
+        fabsf(w_meas)<30.0f) {
+        MProfDrive_Reset();
+        *pwm_l_out = *pwm_r_out = 0;
+#if defined(MAZE_MPROF_DEBUG)
+        g_drive_debug.fa_reset = 3U;
+#endif
+        return;
+    }
+
+    uint8_t reset_v = FA_ResetAxisIntegral(v_ref, v_meas, &g_fa_v_sign);
+    uint8_t reset_w = FA_ResetAxisIntegral(w_ref, w_meas, &g_fa_w_sign);
+    if (reset_v) g_mprof_drive.inner.int_v_v = 0.0f;
+    if (reset_w) g_mprof_drive.inner.int_w_v = 0.0f;
+    MProfDrive_StepPPS(ref_l_pps, ref_r_pps, meas_l_pps, meas_r_pps,
+                      gz_dps_scaled, has_gz, 0.0f, 0U, max_pwm,
+                      pwm_l_out, pwm_r_out);
+    if (!g_drive_fault) {
+        float vm_v = VMComp_GetEffectiveV(&g_mprof_drive.vm,millis());
+        int16_t old_l = *pwm_l_out, old_r = *pwm_r_out;
+        *pwm_l_out = FA_BreakawayAssist(ref_l_pps,meas_l_pps,old_l,vm_v,max_pwm);
+        *pwm_r_out = FA_BreakawayAssist(ref_r_pps,meas_r_pps,old_r,vm_v,max_pwm);
+#if defined(MAZE_MPROF_DEBUG)
+        g_drive_debug.fa_assist = (old_l != *pwm_l_out ? 1U : 0U) |
+                                  (old_r != *pwm_r_out ? 2U : 0U);
+#endif
+    }
+#if defined(MAZE_MPROF_DEBUG)
+    g_drive_debug.fa_reset = reset_v | (reset_w << 1U);
+#endif
 }

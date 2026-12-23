@@ -122,10 +122,9 @@ void DriveBase_StepFrontAlign(DriveWheel_Pair *wheels,
 #if defined(USE_MPROF_CONTROLLER)
     uint8_t has_gz = (s_yaw_seeded && (uint32_t)(micros() - s_last_imu_us) <= 5000U) ? 1U : 0U;
     (void)wheels;
-    MProfDrive_StepPPS(left_ref_pps, right_ref_pps,
+    MProfDrive_StepFrontAlignPPS(left_ref_pps, right_ref_pps,
                        Encoder_GetLeftSpeedPPS(), Encoder_GetRightSpeedPPS(),
-                       s_last_gz_dps, has_gz, 0.0f, 0U, max_pwm,
-                       &pwm_l, &pwm_r);
+                       s_last_gz_dps, has_gz, max_pwm, &pwm_l, &pwm_r);
 #else
     if (wheels) {
         pwm_l = FA_StepWheelPid(&wheels->left, left_ref_pps, Encoder_GetLeftSpeedPPS(), max_pwm);

@@ -667,8 +667,11 @@ class Dashboard:
         ttk.Label(status_bar, text="Menu / Calibration — trạng thái và thao tác",
                   style="Muted.TLabel").pack(side="left")
         ttk.Button(status_bar, text="Clear", command=self.clear_status).pack(side="right")
-        self.dw_panel=ttk.LabelFrame(right,text="Wall PID + Gyro Fusion (RAM)",padding=5)
-        self.dw_vars=[tk.StringVar(value=v) for v in ("1100.0","0.0","15.0","300","1130","5","3","4.5")]
+        self.dw_panel=ttk.LabelFrame(right,text="Wall PID + Gyro Fusion (Flash)",padding=5)
+        self.dw_vars=[tk.StringVar(value="") for _ in range(8)]
+        self.dw_profile=0;self.dw_flash_ready=False;self.dw_request_id=0;self.dw_expected=None
+        self.dw_profile_names=("SEARCH","FAST","SPEED")
+        self.dw_profile_buttons=[]
         self.dw_front_align=tk.BooleanVar(value=True)
         self.dw_gyro_fb=tk.BooleanVar(value=True)
         self.dw_entries=[];self.dw_ack=None;self.dw_pending=False;self.dw_valid=False
@@ -681,8 +684,13 @@ class Dashboard:
         self.dw_fa_chk.grid(row=4,column=0,columnspan=4,sticky="w",pady=(2,1))
         self.dw_gyro_chk=ttk.Checkbutton(self.dw_panel,text="Gyro khi mất 2 tường (mask=0 -> Heading Hold)",variable=self.dw_gyro_fb,command=lambda:self._update_test_controls() if hasattr(self,"status_text") and not getattr(self,"dw_updating",False) else None)
         self.dw_gyro_chk.grid(row=5,column=0,columnspan=4,sticky="w",pady=(1,2))
-        self.dw_apply=ttk.Button(self.dw_panel,text="Apply PID / Speed",command=self.apply_dw);self.dw_apply.grid(row=6,column=0,columnspan=4)
-        ttk.Label(self.dw_panel,textvariable=self.dw_note,wraplength=350).grid(row=7,column=0,columnspan=4)
+        for i,name in enumerate(self.dw_profile_names):
+            b=ttk.Button(self.dw_panel,text=name,command=lambda j=i:self.select_dw_profile(j))
+            b.grid(row=6,column=i,sticky="ew",padx=2,pady=3);self.dw_profile_buttons.append(b)
+        self.dw_selected_note=tk.StringVar(value="No Flash profile loaded")
+        ttk.Label(self.dw_panel,textvariable=self.dw_selected_note).grid(row=7,column=0,columnspan=4)
+        self.dw_apply=ttk.Button(self.dw_panel,text="Save to Flash",command=self.apply_dw);self.dw_apply.grid(row=8,column=0,columnspan=4)
+        ttk.Label(self.dw_panel,textvariable=self.dw_note,wraplength=350).grid(row=9,column=0,columnspan=4)
 
         self.fa_panel=ttk.LabelFrame(right,text="Front Wall Align — L90/R90 -> Flash + PID",padding=5)
         self.fa_vars=[tk.StringVar(value=v) for v in ("2200","220","55","2000","40","3.8","1600","620")]
@@ -1324,14 +1332,31 @@ class Dashboard:
             if not all(0<=x<=lim for x,lim in zip(v,(3000,1000,100,3500,8000,15,10,20))) or v[4]<357 or v[5]<1 or v[6]<1 or any(x!=int(x) for x in v[3:7]):return None
             return tuple(round(x*100) for x in v[:3])+tuple(int(x) for x in v[3:7])+(round(v[7]*100), 1 if self.dw_front_align.get() else 0, 1 if self.dw_gyro_fb.get() else 0)
         except (ValueError,OverflowError):return None
+    def _dw_request(self, profile, values=None):
+        if self.dw_pending or self.test_stream_running or self.onebox_start_pending or not self.menu_ready or self.active_test_name not in ("Double Wall Forward","Double Wall Calibration"):return
+        if not 0<=profile<3:return
+        fields=(profile,) if values is None else tuple(values)+(profile,)
+        if self.reader._enqueue(("w"+"".join(f"{x:06d}" for x in fields)+";").encode("ascii")):
+            self.dw_pending=True;self.dw_ack=None;self.dw_flash_ready=False
+            self.dw_expected=(profile,values);self.dw_request_id+=1
+            self.dw_note.set("Reading profile from STM32 Flash..." if values is None else "Writing and verifying STM32 Flash...")
+            self._update_test_controls()
+            request=self.dw_request_id
+            self.root.after(3500,lambda:self.dw_timeout(request))
+
+    def select_dw_profile(self, profile):
+        self._dw_request(profile)
+
     def apply_dw(self):
         v=self.dw_values()
-        if v is None or self.dw_pending or self.test_stream_running or self.onebox_start_pending or not self.menu_ready or self.active_test_name not in ("Double Wall Forward","Double Wall Calibration"):return
-        if self.reader._enqueue(("w"+"".join(f"{x:06d}" for x in v)+";").encode("ascii")):
-            self.dw_pending=True;self.dw_ack=None;self.dw_note.set("Waiting for ACK");self._update_test_controls()
-            self.root.after(1600,self.dw_timeout)
-    def dw_timeout(self):
-        if self.dw_pending:self.dw_pending=False;self.dw_ack=None;self.dw_note.set("ACK timeout; Apply again");self._update_test_controls()
+        if v is None or not self.dw_flash_ready:return
+        self._dw_request(self.dw_profile,v)
+
+    def dw_timeout(self,request):
+        if self.dw_pending and request==self.dw_request_id:
+            self.dw_pending=False;self.dw_ack=None;self.dw_flash_ready=False;self.dw_expected=None
+            self.dw_note.set("Flash ACK timeout; select profile to read actual value")
+            self._update_test_controls()
     def fa_values(self):
         try:
             v=[float(x.get()) for x in self.fa_vars]
@@ -1483,14 +1508,17 @@ class Dashboard:
         dw_visible=self.menu_ready and self.active_test_name in ("Double Wall Forward","Double Wall Calibration")
         if dw_visible:
             if not self.dw_panel.winfo_manager():self.dw_panel.pack(fill="x",before=self.pid_status_bar,pady=4)
-            editable=not self.dw_pending and not self.test_stream_running and not self.onebox_start_pending
+            selectable=not self.dw_pending and not self.test_stream_running and not self.onebox_start_pending
+            editable=selectable and self.dw_flash_ready
+            for i,b in enumerate(self.dw_profile_buttons):
+                b.configure(state="normal" if selectable else "disabled",text=("● " if self.dw_flash_ready and i==self.dw_profile else "")+self.dw_profile_names[i])
             for e in self.dw_entries:e.configure(state="normal" if editable else "disabled")
             self.dw_fa_chk.configure(state="normal" if editable else "disabled")
             self.dw_gyro_chk.configure(state="normal" if editable else "disabled")
             self.dw_apply.configure(state="normal" if editable else "disabled")
             confirmed=self.dw_ack is not None and self.dw_values()==self.dw_ack and not self.dw_pending
         else:
-            self.dw_panel.pack_forget();self.dw_ack=None;self.dw_pending=False
+            self.dw_panel.pack_forget();self.dw_ack=None;self.dw_pending=False;self.dw_flash_ready=False;self.dw_expected=None
         fa_visible=self.menu_ready and self.active_test_name in ("Front Align Calibrate","Front Align Saved")
         if fa_visible:
             if not self.fa_panel.winfo_manager():self.fa_panel.pack(fill="x",before=self.pid_status_bar,pady=4)
@@ -1888,7 +1916,7 @@ class Dashboard:
             return
         if self.active_test_name in ("Double Wall Forward","Double Wall Calibration"):
             if command==b"G":
-                if self.dw_ack is None or self.dw_values()!=self.dw_ack or self.dw_pending or self.test_stream_running or self.onebox_start_pending:return
+                if not self.dw_flash_ready or self.dw_ack is None or self.dw_values()!=self.dw_ack or self.dw_pending or self.test_stream_running or self.onebox_start_pending:return
                 self.reader.motion_lease.set()
             if self.reader.send_menu(command):
                 if command==b"G":self.onebox_start_pending=True
@@ -2255,7 +2283,7 @@ class Dashboard:
                 self.reader.motion_lease.clear()
                 self.onebox_start_pending = False
                 self.test_stream_running = page == 5 and active == 0 and stream
-                self.dw_ack=None;self.dw_pending=False;self.dw_valid=False
+                self.dw_ack=None;self.dw_pending=False;self.dw_valid=False;self.dw_flash_ready=False;self.dw_expected=None
                 self.fa_ack=None;self.fa_pending=False;self.fa_saved=False
                 self.active_test_name = (
                     "IR Test" if page==5 and active==0 else
@@ -2270,13 +2298,29 @@ class Dashboard:
         if line.startswith("DW,VALUES,") and self.active_test_name in ("Double Wall Forward","Double Wall Calibration"):
             try:
                 d=dict(x.split("=",1) for x in line.split(",")[2:])
-                v=tuple(int(d[k]) for k in ("kp100","ki100","kd100","cap","speed_pps","cells"))+(int(d.get("rounds","1")),int(d.get("kg100","150")),int(d.get("front_align","1")),int(d.get("gyro_fb","1")))
-                self.dw_ack=v;self.dw_valid=d["valid"]=="1";self.dw_pending=False;self.dw_updating=True
+                if "profile" not in d or "flash" not in d:
+                    self.dw_pending=False;self.dw_flash_ready=False;self.dw_ack=None
+                    self.dw_note.set("Update firmware: Flash profile protocol required");self._update_test_controls()
+                    return
+                profile=int(d["profile"])
+                if not 0<=profile<3:raise ValueError("invalid profile")
+                if d["flash"]!="1":
+                    if not self.dw_pending:self.select_dw_profile(profile)
+                    return
+                v=tuple(int(d[k]) for k in ("kp100","ki100","kd100","cap","speed_pps","cells"))+(int(d["rounds"]),int(d["kg100"]),int(d["front_align"]),int(d["gyro_fb"]))
+                expected=self.dw_expected
+                match=expected is None or (profile==expected[0] and (expected[1] is None or v==expected[1]))
+                self.dw_profile=profile;self.dw_flash_ready=True;self.dw_valid=d["valid"]=="1"
+                self.dw_ack=v if match else None;self.dw_pending=False;self.dw_expected=None;self.dw_updating=True
                 for i,x in enumerate(v[:8]):self.dw_vars[i].set(str(x/100 if (i<3 or i==7) else x))
-                self.dw_front_align.set(v[8]==1)
-                self.dw_gyro_fb.set(v[9]==1)
-                self.dw_updating=False;self.dw_note.set("Start: centered WALL calibration, then automatic drive. Clear hands.");self._update_test_controls()
-            except (ValueError,KeyError):self.dw_updating=False;self.dw_ack=None;self.dw_note.set("Firmware requires matching Speed PPS protocol");self._update_test_controls()
+                self.dw_front_align.set(v[8]==1);self.dw_gyro_fb.set(v[9]==1)
+                self.dw_updating=False
+                self.dw_selected_note.set(f"{self.dw_profile_names[profile]} | verified Flash")
+                self.dw_note.set("Flash verified. Start: center robot, calibration, automatic drive." if match else "ACK mismatch; select profile again to confirm Flash.")
+                self._update_test_controls()
+            except (ValueError,KeyError):
+                self.dw_updating=False;self.dw_ack=None;self.dw_flash_ready=False;self.dw_pending=False
+                self.dw_note.set("Invalid Flash profile reply");self._update_test_controls()
         elif line.startswith("DW,CAL_STAGE,COMPLETE,"):
             self.dw_note.set("L0/R0 calibration complete — clear hands; automatic start")
         elif line.startswith("DW,COUNTDOWN,"):
@@ -2296,6 +2340,8 @@ class Dashboard:
         elif line.startswith(("DW,RESULT,","DW,CAL_RESULT,","DW,REJECT,")):
             self.reader.motion_lease.clear();self.onebox_start_pending=False;self.test_stream_running=False;self.dw_pending=False
             if line.startswith("DW,CAL_RESULT,"):self.dw_valid="valid=1" in line
+            if line.startswith("DW,REJECT,") and "PROFILE_" in line:
+                self.dw_flash_ready=False;self.dw_ack=None;self.dw_expected=None
             self.dw_note.set(line);self._update_test_controls()
         elif line.startswith("FA,VALUES,") and self.active_test_name in ("Front Align Calibrate","Front Align Saved"):
             try:

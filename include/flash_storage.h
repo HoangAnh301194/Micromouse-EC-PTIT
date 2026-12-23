@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include "flash_legacy_types.h"
 #include "longitudinal_cal_core.h"
+#include "double_wall_core.h"
 
 /* F411CEUx 512 KiB flash; Sectors 0..5 = app (linker 256 KiB),
  * 6 = calibration data, 7 = maze data. The first 1024 bytes of
@@ -33,6 +34,9 @@ typedef enum {
   FLASH_ERR_VERIFY,
   FLASH_ERR_FORMAT
 } Flash_Status_t;
+/* One CRC-protected bank for all profiles, independent from DW center calibration. */
+Flash_Status_t Flash_SaveDWProfiles(const DW_ProfileBank *bank);
+Flash_Status_t Flash_LoadDWProfiles(DW_ProfileBank *bank);
 
 
 typedef struct {

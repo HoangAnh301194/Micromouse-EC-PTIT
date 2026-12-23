@@ -75,4 +75,25 @@ void MProfDrive_StepPPS(float ref_l_pps,
                         int16_t *pwm_l_out,
                         int16_t *pwm_r_out);
 
-#endif /* MPROF_MAZE_ADAPTER_H */
+/* Dedicated stationary/low-speed alignment path; all other motions keep
+ * the shared original StepPPS behavior. */
+void MProfDrive_StepFrontAlignPPS(float ref_l_pps, float ref_r_pps,
+                                 float meas_l_pps, float meas_r_pps,
+                                 float gz_dps_scaled, uint8_t has_gz,
+                                 float max_pwm, int16_t *pwm_l_out,
+                                 int16_t *pwm_r_out);
+
+#if defined(MAZE_MPROF_DEBUG)
+typedef struct {
+    InvDynRef ref;
+    InvDynOutput out;
+    float ref_l_pps, ref_r_pps, int_v_v, int_w_v;
+    uint16_t vm_raw_mv;
+    int32_t vm_age_ms;
+    uint8_t valid, has_gz, vm_fresh, pwm_scaled, fa_assist, fa_reset;
+} MProfDriveDebug;
+void MProfDrive_GetDebug(MProfDriveDebug *out);
+#endif
+
+#endif
+ /* MPROF_MAZE_ADAPTER_H */

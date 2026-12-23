@@ -477,7 +477,11 @@ static void verify_defer_speed_and_handoff(void) {
     assert(phase == PIVOT && next_dir == 3U);
     locked = 1U; phase = TURNED; imu_yaw = grid_yaw(3U);
     MazeRun_Service(&m, &mpu, RES_ALL, 700U, 0U);
-    assert(dir == 3U && phase == ALIGN && side_align_dir == 0xFFU && next_dir == 0U);
+    assert(dir == 3U && phase == SIDE_VERIFY && side_align_dir == 0xFFU && next_dir == 0U);
+    speed_l=speed_r=0.0f;
+    sensors.ema10_adc[IR_WALL_L90]=sensors.ema10_adc[IR_WALL_R90]=800U;
+    for(unsigned i=0;i<5U;i++){++sensors.scan_count;side_verify_service(720U+i);}
+    assert(phase==ALIGN);
     locked = 1U; phase = ALIGNED; imu_yaw = grid_yaw(3U);
     MazeRun_Service(&m, &mpu, RES_ALL, 800U, 0U);
     assert(phase == PIVOT && next_dir == 0U);
@@ -534,7 +538,93 @@ static void verify_motion_limits(void) {
     puts("PASS hard three-arc cap, centered pivot, and weaker wall detection");
 }
 
+
+static void setup_mapping_case(void) {
+    setup(1U);
+    assert(Maze_Init(&grid,6U,5U,5U,5U,5U,0U));
+    px=3U;py=2U;dir=3U;steps=21U;mode=2U;
+    phase=OBSERVE;locked=1U;
+    speed_l=speed_r=0.0f;
+    prealign_pending=0U;prealign_step=side_verify_skip_step=UINT16_MAX;
+    prealign_dir=side_align_dir=side_align_final=0xFFU;
+    endpoint_align_req=finish_after_turn=0U;
+    ir_cal.wall_on_l0=458U;ir_cal.wall_off_l0=245U;
+    ir_cal.wall_on_r0=501U;ir_cal.wall_off_r0=266U;
+    ir_cal.open_l90=ir_cal.open_r90=32U;
+    fa_ref.l90=1176U;fa_ref.r90=1418U;
+    fa_ref.wall_on_l90=1800U;fa_ref.wall_on_r90=1900U;
+    obs_n=0U;last_scan=0U;phase_ms=0U;
+}
+
+static void mapping_replay(void) {
+    ModeMenu m={0};
+    m.page=MODE_MENU_PAGE_MAIN; m.focus=m.selected=1U;
+    setup_mapping_case();
+    assert(Maze_SetEdge(&grid,3U,2U,2U,0U));
+    assert(Maze_SetEdge(&grid,3U,2U,0U,0U));
+    sensors.ema10_adc[IR_WALL_L0]=675U;
+    sensors.ema10_adc[IR_WALL_R0]=558U;
+    sensors.ema10_adc[IR_WALL_L90]=3337U;
+    sensors.ema10_adc[IR_WALL_R90]=3841U;
+    obs_mask=(uint8_t)sense(&sensors);
+    assert(obs_mask==7U);
+    assert(prealign_before_map(20U,&sensors) && phase==ALIGN && prealign_pending);
+    assert(!(grid.walls[2][3]&(WALL_N|WALL_S))); /* No phantom write. */
+    locked=1U;phase=ALIGNED;imu_yaw=grid_yaw(dir);
+    MazeRun_Service(&m,&mpu,RES_ALL,400U,0U);
+    assert(phase==OBSERVE && !prealign_pending && prealign_step==steps && prealign_dir==dir);
+    sensors.ema10_adc[IR_WALL_L0]=98U;sensors.ema10_adc[IR_WALL_R0]=76U;
+    sensors.ema10_adc[IR_WALL_L90]=1244U;sensors.ema10_adc[IR_WALL_R90]=1406U;
+    assert(sense(&sensors)==4);
+    for(unsigned i=0;i<4U;i++){++sensors.scan_count;MazeRun_Service(&m,&mpu,RES_ALL,420U+i,0U);}
+    assert(phase==OBSERVE && !(grid.known[2][3]&WALL_W));
+    ++sensors.scan_count;MazeRun_Service(&m,&mpu,RES_ALL,425U,0U);
+    assert((grid.walls[2][3]&WALL_W) && !(grid.walls[2][3]&(WALL_N|WALL_S)));
+    assert(phase!=ALIGN); /* No repeated front align at same pose. */
+
+    /* Previously mapped false west wall: do not unlock motors or clear it
+     * on a single or repeated stale sample; clear both reciprocal bits
+     * only after five fresh open samples, then plan again. */
+    setup_mapping_case();
+    px=4U;py=4U;dir=3U;steps=24U;phase=SIDE_VERIFY;
+    assert(Maze_SetEdge(&grid,4U,4U,3U,1U));
+    sensors.ema10_adc[IR_WALL_L90]=28U;sensors.ema10_adc[IR_WALL_R90]=38U;
+    ++sensors.scan_count;side_verify_service(20U);
+    for(unsigned i=0;i<10U;i++)side_verify_service(21U+i);
+    assert(phase==SIDE_VERIFY && obs_n==1U && locked && (grid.walls[4][4]&WALL_W));
+    for(unsigned i=0;i<4U;i++){++sensors.scan_count;side_verify_service(40U+i);}
+    assert(phase==OBSERVE && locked && side_verify_skip_step==steps);
+    assert(!(grid.walls[4][4]&WALL_W) && !(grid.walls[4][3]&WALL_E));
+
+    /* A genuine wall still gets aligned, only after the stable vote. */
+    setup_mapping_case();phase=SIDE_VERIFY;
+    sensors.ema10_adc[IR_WALL_L90]=1200U;sensors.ema10_adc[IR_WALL_R90]=1450U;
+    for(unsigned i=0;i<4U;i++){++sensors.scan_count;side_verify_service(20U+i);}
+    assert(phase==SIDE_VERIFY && locked);
+    ++sensors.scan_count;side_verify_service(25U);
+    assert(phase==ALIGN && !locked);
+
+    /* A fast route mismatch or missing fixed border must stop safely. */
+    for(unsigned i=0;i<2U;i++){
+        setup_mapping_case();phase=SIDE_VERIFY;
+        mode=i==0U?3U:2U; px=i==0U?4U:0U;dir=3U;
+        assert(Maze_SetEdge(&grid,px,py,dir,1U) || px==0U);
+        sensors.ema10_adc[IR_WALL_L90]=28U;sensors.ema10_adc[IR_WALL_R90]=38U;
+        for(unsigned n=0;n<5U;n++){++sensors.scan_count;side_verify_service(20U+n);}
+        assert(phase==FAILED && locked && strcmp(failure,"MAP_FRONT_MISMATCH")==0);
+        assert(grid.walls[py][px]&WALL_W);
+    }
+
+    /* A genuine stopped goal observed twice keeps End=0 terminal state. */
+    setup_mapping_case();px=py=5U;dir=0U;
+    assert(update_and_flood(px,py,6U,1U) && seen_goal && finish_after_turn);
+    assert(update_and_flood(px,py,6U,1U) && finish_after_turn);
+    puts("PASS pre-align before map, fresh re-observation, side verification, boundary and goal preservation");
+}
+
 int main(int argc,char **argv) {
+    mapping_replay();
+    if(argc==2 && strcmp(argv[1],"--mapping-only")==0)return 0;
     verify_motion_limits();
     if(argc==2 && strcmp(argv[1],"--limits-only")==0){
         complete_turn(1U,3U);
@@ -615,7 +705,7 @@ def main():
             "-Wl,--gc-sections", "-Wl,--wrap=DriveWheel_StepSigned", "-Wl,--wrap=DriveWheel_StepForwardReserve", "-lm", "-o", str(binary),
         ], check=True)
         subprocess.run([str(binary), *sys.argv[1:]], check=True)
-    if "--limits-only" in sys.argv[1:]:
+    if "--limits-only" in sys.argv[1:] or "--mapping-only" in sys.argv[1:]:
         return
     print("PASS all eight presets in automatic routes, both directions, map clearance and pivot fallback")
 

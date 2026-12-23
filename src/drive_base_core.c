@@ -69,6 +69,20 @@ float DriveProfile_Ramp(const DriveProfile_Config *cfg,
     return (accel_scale < decel_scale) ? accel_scale : decel_scale;
 }
 
+float DriveProfile_ExplorePps(float desired_pps, float end_pps,
+                             int32_t remaining_counts, float prev_pps,
+                             float accel_pps2, float decel_pps2, float dt_s)
+{
+    if (!isfinite(desired_pps) || !isfinite(end_pps) || !isfinite(prev_pps) ||
+        !isfinite(accel_pps2) || !isfinite(decel_pps2) || !isfinite(dt_s) ||
+        desired_pps <= 0.0f || end_pps < 0.0f || accel_pps2 <= 0.0f ||
+        decel_pps2 <= 0.0f || dt_s <= 0.0f || dt_s > 0.02f) return 0.0f;
+    float remaining = (float)(remaining_counts > 0L ? remaining_counts : 0L);
+    float brake_cap = sqrtf(end_pps * end_pps + 2.0f * decel_pps2 * remaining);
+    float rise_cap = fmaxf(0.0f, prev_pps) + accel_pps2 * dt_s;
+    return fminf(desired_pps, fminf(brake_cap, rise_cap));
+}
+
 void DriveBase_DesaturateDiff(float base_pps,
                               float steer_pps,
                               float max_wheel_pps,

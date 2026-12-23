@@ -44,6 +44,7 @@ typedef struct {
     float gyro_rate_kp;
     float heading_kp;
     uint16_t max_pwm;
+    uint8_t measured_brake; /* Opt-in MazeRun MProf SS90E only. */
 } TurnArc_Config;
 
 typedef enum {

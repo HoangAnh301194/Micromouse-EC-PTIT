@@ -18,9 +18,11 @@
 #include "stm32f4xx.h"
 #include <math.h>
 #include <stdlib.h>
+#include <string.h>
 
 static DW_Config cfg = {1100.0f, 0.0f, 15.0f, 300.0f, 1130U, 5U, 4.5f};
 static uint8_t dw_rounds = 3U;
+static uint8_t dw_profile=0U,dw_flash_verified=0U;
 static MPU6050_Handle_t *dw_mpu = 0;
 static DriveWheel_Pair dw_wheels;
 #define DW_WHEEL_LIMIT_PPS 8000.0f
@@ -106,16 +108,57 @@ void DW_Live(void) {
               (unsigned long)v.scan_count);
 }
 
-void DW_Report(void) {
+static uint8_t dw_load_profile(const DW_ProfileBank *bank,uint8_t profile) {
+    if(profile>=DW_PROFILE_COUNT || !DW_ProfileDecode(bank->field[profile],&cfg,&dw_rounds,&dw_front_align,&dw_gyro_fallback))return 0U;
+    dw_profile=profile;return 1U;
+}
+static void dw_report_values(void) {
     Flash_FACenter tmp;
     uint8_t fa_saved = (!phase) ? (Flash_LoadFrontCenter(&tmp) == FLASH_OK ? 1U : 0U) : fa_center_valid;
-    BT_Printf("DW,VALUES,kp100=%lu,ki100=%lu,kd100=%lu,kg100=%lu,cap=%lu,speed_pps=%u,cells=%u,rounds=%u,valid=%u,lr=%u,rr=%u,busy=%u,front_align=%u,fa_saved=%u,gyro_fb=%u,lc_en=%u\r\n",
-              (unsigned long)(cfg.kp * 100), (unsigned long)(cfg.ki * 100), (unsigned long)(cfg.kd * 100),
-              (unsigned long)(cfg.kg * 100), (unsigned long)cfg.cap, (unsigned)cfg.speed_pps,
+    BT_Printf("DW,VALUES,kp100=%lu,ki100=%lu,kd100=%lu,kg100=%lu,cap=%lu,speed_pps=%u,cells=%u,rounds=%u,valid=%u,lr=%u,rr=%u,busy=%u,front_align=%u,fa_saved=%u,gyro_fb=%u,lc_en=%u,profile=%u,flash=%u\r\n",
+              (unsigned long)lroundf(cfg.kp * 100), (unsigned long)lroundf(cfg.ki * 100), (unsigned long)lroundf(cfg.kd * 100),
+              (unsigned long)lroundf(cfg.kg * 100), (unsigned long)cfg.cap, (unsigned)cfg.speed_pps,
               (unsigned)cfg.cells, (unsigned)dw_rounds, (unsigned)center_valid,
               (unsigned)center.left, (unsigned)center.right, (unsigned)phase,
               (unsigned)dw_front_align, (unsigned)fa_saved, (unsigned)dw_gyro_fallback,
-              (unsigned)dw_lc_enabled);
+              (unsigned)dw_lc_enabled,(unsigned)dw_profile,(unsigned)dw_flash_verified);
+}
+
+void DW_Report(void) {
+    if(!phase && !result_pending){
+        DW_ProfileBank bank;
+        dw_flash_verified=(Flash_LoadDWProfiles(&bank)==FLASH_OK && dw_load_profile(&bank,dw_profile));
+    }
+    dw_report_values();
+}
+static Flash_Status_t dw_save_bank(const DW_ProfileBank *bank,uint8_t resources) {
+    if(!Motor_OutputsLocked())return FLASH_ERR_UNSAFE_STATE;
+    uint8_t running=Control_IsRunning();
+    if(running){Control_SetTestResources(0U);IR_Stop();Control_Stop();}
+    Motor_LockOutputs();
+    Flash_Status_t st=Flash_SaveDWProfiles(bank);
+    if(running){Control_Start();Control_SetTestResources(resources);}
+    return st;
+}
+static void dw_profile_request(uint8_t profile,const uint32_t *values,uint8_t resources) {
+    DW_ProfileBank bank,verified;
+    DW_Config checked;
+    if(profile>=DW_PROFILE_COUNT || (values && !DW_ProfileDecode(values,&checked,0,0,0))){
+        BT_SendString("DW,REJECT,reason=PROFILE_CONFIG\r\n");return;
+    }
+    Flash_Status_t st=Flash_LoadDWProfiles(&bank);
+    uint8_t changed=0U;
+    if(st==FLASH_ERR_NOT_FOUND){DW_ProfileDefaults(&bank);changed=1U;}
+    else if(st!=FLASH_OK){BT_Printf("DW,REJECT,reason=PROFILE_FLASH,code=%u\r\n",(unsigned)st);return;}
+    if(values && memcmp(bank.field[profile],values,sizeof bank.field[profile])){
+        memcpy(bank.field[profile],values,sizeof bank.field[profile]);changed=1U;
+    }
+    if(changed)st=dw_save_bank(&bank,resources);
+    if(st==FLASH_OK)st=Flash_LoadDWProfiles(&verified);
+    if(st!=FLASH_OK || memcmp(&verified,&bank,sizeof bank) || !dw_load_profile(&verified,profile)){
+        BT_Printf("DW,REJECT,reason=PROFILE_FLASH,code=%u\r\n",(unsigned)(st==FLASH_OK?FLASH_ERR_VERIFY:st));return;
+    }
+    dw_flash_verified=1U;dw_report_values();
 }
 
 static void stop(const char *why, uint8_t brake) {
@@ -815,19 +858,29 @@ void DW_Service(uint32_t now, MPU6050_Handle_t *mpu) {
     }
 }
 
-uint8_t DW_Consume(char c, const ModeMenu *m, uint32_t now) {
+uint8_t DW_Consume(char c, const ModeMenu *m, uint32_t now,uint8_t resources,uint8_t other_busy) {
     static uint8_t active, count, bad;
-    static uint32_t values[10], begin;
+    static uint32_t values[11], begin;
     if (c == 'P' || c == 'N' || c == 'K' || c == '?' || c == 'H' || c == 'G') { active = 0U; return 0U; }
     if (c == 'w') {
         active = 1U; count = bad = 0U; begin = now;
-        for (unsigned j = 0; j < 10; j++) values[j] = 0U;
+        for (unsigned j = 0; j < 11; j++) values[j] = 0U;
         return 1U;
     }
     if (!active) return 0U;
     if (now - begin > 1000U) { active = 0U; return 1U; }
     if (c == ';') {
         active = 0U;
+        /* w + 6 digits selects/reads a bank slot, w + 66 digits saves
+         * ten existing fields plus explicit slot. Old w36..60 remain RAM only. */
+        if(count==6U || count==66U){
+            uint32_t profile=values[count==6U?0U:10U];
+            if(bad || profile>=DW_PROFILE_COUNT || !selected(m) || phase || result_pending ||
+               other_busy || m->stream_running || !Motor_OutputsLocked()){
+                BT_SendString("DW,REJECT,reason=PROFILE_GUARD\r\n");return 1U;
+            }
+            dw_profile_request((uint8_t)profile,count==66U?values:0,resources);return 1U;
+        }
         float kg = (count >= 48U) ? (values[7] / 100.f) : cfg.kg;
         DW_Config next = { values[0] / 100.f, values[1] / 100.f, values[2] / 100.f,
                            (float)values[3], (uint16_t)values[4], (uint8_t)values[5], kg };
@@ -843,11 +896,11 @@ uint8_t DW_Consume(char c, const ModeMenu *m, uint32_t now) {
             dw_rounds = rounds;
             dw_front_align = front_align;
             dw_gyro_fallback = gyro_fb;
-            DW_Report();
+            dw_flash_verified=0U;dw_report_values();
         } else {
             BT_SendString("DW,REJECT,reason=CONFIG\r\n");
         }
-    } else if (c >= '0' && c <= '9' && count < 60U) {
+    } else if (c >= '0' && c <= '9' && count < 66U) {
         values[count / 6U] = values[count / 6U] * 10U + (uint32_t)(c - '0');
         count++;
     } else {

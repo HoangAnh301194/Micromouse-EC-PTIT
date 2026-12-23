@@ -12,6 +12,22 @@ SOURCE = r'''
 int main(void) {
  DW_Core s={0}; DW_Config c=DW_Default;
  assert(DW_ConfigValid(&c));
+ DW_ProfileBank bank;
+ DW_ProfileDefaults(&bank);
+ assert(DW_ProfileBankValid(&bank));
+ assert(sizeof bank==124U);
+ DW_Config pc; uint8_t rounds,fa,gyro;
+ for(unsigned i=0;i<DW_PROFILE_COUNT;i++){
+   assert(DW_ProfileDecode(bank.field[i],&pc,&rounds,&fa,&gyro));
+   assert(pc.speed_pps==(i==0?1130U:i==1?2517U:3775U));
+   assert(rounds==3U && fa==1U && gyro==1U);
+ }
+ bank.field[1][0]=123456U;
+ assert(DW_ProfileDecode(bank.field[1],&pc,&rounds,&fa,&gyro));
+ assert(fabsf(pc.kp-1234.56f)<0.01f && bank.field[0][0]==110000U && bank.field[2][0]==85000U);
+ bank.field[1][4]=66536U;assert(!DW_ProfileBankValid(&bank)); /* reject cast/wrap */
+ DW_ProfileDefaults(&bank);bank.field[2][6]=0U;assert(!DW_ProfileBankValid(&bank));
+ DW_ProfileDefaults(&bank);bank.version=2U;assert(!DW_ProfileBankValid(&bank));
  assert(DW_Step(&s,&c,1800,1400,1800,1400,DW_DT));
  assert(s.error==0 && s.left==c.speed_pps && s.right==c.speed_pps && s.d==0);
  assert(DW_Step(&s,&c,2200,1100,1800,1400,DW_DT));

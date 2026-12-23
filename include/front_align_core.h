@@ -51,6 +51,19 @@ uint8_t FA_Step(FA_Core *s, const FA_Config *c,
                 uint16_t l90, uint16_t r90,
                 uint16_t ref_l90, uint16_t ref_r90,
                 float gz_dps, float dt);
+/* MProf approach gain schedule: boost only forward approach far from wall,
+ * retain original proportional response near the setpoint and when backing. */
+float FA_ApproachDistP(float kp_dist, float err_dist);
+
+/* MProf-only FA helpers; do not change the legacy wheel-PID path.
+ * Equivalent wheel PPS on each body axis. Reset after true direction change
+ * or settled zero demand, not on small sign jitter. */
+uint8_t FA_ResetAxisIntegral(float ref_pps, float meas_pps, int8_t *last_sign);
+/* Bounded voltage-domain static-friction assist, tapered by reference and
+ * measured speed. Uses existing PWM limit and never assists zero demand. */
+int16_t FA_BreakawayAssist(float ref_pps, float meas_pps, int16_t pwm,
+                           float vm_v, float max_pwm);
+
 int16_t FA_StepWheelPid(OneBoxSpeedPid *s, float reference, float measured, float max_pwm);
 
 #endif

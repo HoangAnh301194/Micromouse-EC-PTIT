@@ -18,7 +18,13 @@ typedef struct {
     float integral, derivative, previous, error_l, error_r, error, p, i, d, raw, output, base, left, right;
     uint8_t initialized, wall_mask;
 } DW_Core;
+#define DW_PROFILE_COUNT 3U
+#define DW_PROFILE_FIELDS 10U
+typedef struct { uint32_t version; uint32_t field[DW_PROFILE_COUNT][DW_PROFILE_FIELDS]; } DW_ProfileBank;
 extern const DW_Config DW_Default;
+void DW_ProfileDefaults(DW_ProfileBank *bank);
+uint8_t DW_ProfileDecode(const uint32_t *v,DW_Config *cfg,uint8_t *rounds,uint8_t *fa,uint8_t *gyro);
+uint8_t DW_ProfileBankValid(const DW_ProfileBank *bank);
 uint8_t DW_ConfigValid(const DW_Config *c);
 void DW_Reset(DW_Core *s);
 uint8_t DW_Step(DW_Core *s, const DW_Config *c, uint16_t l, uint16_t r, uint16_t lr, uint16_t rr, float dt);
