@@ -1292,7 +1292,7 @@ void MazeRun_Tick(void){
         lookahead_obs_n=0U;
         int32_t corr_counts=lc_active?(int32_t)lroundf(clampf(lc.cumulative_corr_mm,-12.0f,12.0f)/MOTION_MM_PER_COUNT):0L;
         seg_cell_end_counts=(int32_t)(seg_cells_done+1U)*ONEBOX_TARGET_L-corr_counts;
-        if(seg_cell_end_counts<avg+200L)seg_cell_end_counts=avg+200L;
+        if(seg_cell_end_counts<avg+(int32_t)(ONEBOX_TARGET_L/10L))seg_cell_end_counts=avg+(int32_t)(ONEBOX_TARGET_L/10L);
         if(!is_fast_mode())target_counts=seg_cell_end_counts;
     }
     rem=target_counts-avg;
@@ -2160,7 +2160,8 @@ void MazeRun_Service(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t resources,u
         int32_t cur_pos=straight_position();
         int32_t lookahead_pos=cur_pos-seg_last_center_counts;
         uint8_t lookahead=phase==STRAIGHT && !seg_decided &&
-            seg_cells_done==seg_reported_cells && lookahead_pos>=1600L;
+            seg_cells_done==seg_reported_cells &&
+            lookahead_pos>=(int32_t)((ONEBOX_TARGET_L*5L)/6L);
         irq_unlock(p);
         if(lookahead){
             IR_WallSnapshot s;
