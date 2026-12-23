@@ -19,7 +19,7 @@
 #include <math.h>
 #include <stdlib.h>
 
-static DW_Config cfg = {3000.0f, 0.0f, 25.0f, 3500.0f, 7500U, 6U, 6.5f};
+static DW_Config cfg = {1100.0f, 0.0f, 15.0f, 300.0f, 1130U, 5U, 4.5f};
 static uint8_t dw_rounds = 3U;
 static MPU6050_Handle_t *dw_mpu = 0;
 static DriveWheel_Pair dw_wheels;
@@ -48,7 +48,8 @@ static int32_t leg_done_dl, leg_done_dr;
 enum {
     DW_ACT_FINISH = 0U,
     DW_ACT_PIVOT_TO_RET = 1U,
-    DW_ACT_PIVOT_TO_FWD = 2U
+    DW_ACT_PIVOT_TO_FWD = 2U,
+    DW_ACT_PIVOT_TO_DONE = 3U
 };
 
 static uint32_t arm_good_since;
@@ -321,6 +322,13 @@ void DW_OnPivotResult(uint8_t p_reason, int32_t pivot_dl, int32_t pivot_dr) {
     leg_done_dl = pivot_dl;
     leg_done_dr = pivot_dr;
     leg_done_pending = 1U;
+    if (next_act == DW_ACT_PIVOT_TO_DONE) {
+        /* Final 180 deg turn complete: robot is back at initial heading, ready for next run. */
+        next_act = DW_ACT_FINISH;
+        stop("DONE", 1U);
+        unlock(x);
+        return;
+    }
     stage_started = millis();
     arm_good_mask = 0xFFU;
     arm_good_since = stage_started;
@@ -344,8 +352,8 @@ static void finish_corridor_leg(void) {
     } else if (round_idx < dw_rounds) {
         next_act = DW_ACT_PIVOT_TO_FWD;
     } else {
-        next_act = DW_ACT_FINISH;
-        reason = "DONE";
+        /* Turn 180 deg back to initial heading at the end of the final round. */
+        next_act = DW_ACT_PIVOT_TO_DONE;
     }
     DW_Reset(&pid);
     FA_Reset(&fa_pid);

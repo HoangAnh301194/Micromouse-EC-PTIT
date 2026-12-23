@@ -1,0 +1,28 @@
+[
+  {
+    "tag": "DW_FAST_T1",
+    "profile": "FAST",
+    "trial": 1,
+    "speed_pps": 2517,
+    "reason": "DONE",
+    "dur_ms": 22485,
+    "fa_ends": [
+      "DW,FA_END,reason=SETTLED,round=1,leg=1,aligned=1,l90=931,r90=1091,ed=256,ey=150",
+      "DW,FA_END,reason=SETTLED,round=1,leg=3,aligned=1,l90=1021,r90=1198,ed=-200,ey=143",
+      "DW,FA_END,reason=SETTLED,round=2,leg=1,aligned=1,l90=995,r90=1196,ed=-133,ey=24",
+      "DW,FA_END,reason=SETTLED,round=2,leg=3,aligned=1,l90=977,r90=1148,ed=12,ey=136",
+      "DW,FA_END,reason=SETTLED,round=3,leg=3,aligned=1,l90=1021,r90=1177,ed=-157,ey=230",
+      "DW,FA_END,reason=SETTLED,round=4,leg=1,aligned=1,l90=983,r90=1115,ed=69,ey=310",
+      "DW,FA_END,reason=SETTLED,round=4,leg=3,aligned=1,l90=972,r90=1120,ed=86,ey=233",
+      "DW,FA_END,reason=SETTLED,round=5,leg=1,aligned=1,l90=1035,r90=1170,ed=-176,ey=326",
+      "DW,FA_END,reason=SETTLED,round=5,leg=3,aligned=1,l90=1019,r90=1157,ed=-110,ey=305"
+    ],
+    "samples": 214,
+    "e_rms": 0.2769,
+    "e_max": 0.6979,
+    "yaw_max_deg": 350.95,
+    "gz_max_dps": 160.2,
+    "sp_mean_pps": 1991.6,
+    "pwm_peak": 669
+  }
+]

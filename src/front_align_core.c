@@ -1,7 +1,9 @@
 #include "front_align_core.h"
 #include <math.h>
 
-const FA_Config FA_Default = {4800.0f, 700.0f, 55.0f, 4500.0f, 50.0f, 4.5f, 3200U, 700U, 1U};
+/* Tuned for enc-269 (453 counts/180 mm = 0.39735 mm/cnt, 130 g):
+ * brisk 1350 PPS (~0.54 m/s, >2.2x legacy 239 mm/s) approach + exact 453/2410 SI-scaled gains near setpoint. */
+const FA_Config FA_Default = {950.0f, 70.0f, 15.0f, 700.0f, 10.5f, 0.85f, 1350U, 650U, 1U};
 
 static float clip(float v, float a, float b) { return v < a ? a : (v > b ? b : v); }
 

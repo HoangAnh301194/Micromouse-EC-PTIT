@@ -6,6 +6,28 @@
 ---
 
 ## 1. Giả thiết vật lý
+
+### Cấu hình robot sau khi thay động cơ
+
+[robot_physics.h](../../include/robot_physics.h) chứa các hằng số cơ khí dùng chung cho firmware. Bảng ở mục 9 ghi hệ số riêng của hai motor theo kết quả Phase 1.1.
+
+| Đại lượng | Giá trị sử dụng | Cơ sở |
+|---|---:|---|
+| Khối lượng cân được | 119 g | Cấu hình pin hiện tại. Cân lại khi đổi pin |
+| Khối lượng tính toán | 0.120 kg | Tạm lấy 120 g cho mô hình thân xe |
+| Động cơ và hộp số | GA12-N20 1500 RPM, 9.6:1 | 9.6 vòng rotor cho mỗi vòng bánh |
+| Đường kính / bán kính bánh | 34 / 17 mm | Kích thước danh định |
+| Khoảng cách tâm hai bánh | 84 mm | Tay đòn mỗi bên 42 mm theo cấu hình firmware |
+| Encoder sau giải mã | 269 count/vòng bánh | 0.397079 mm/count khi lăn thuần túy |
+| Driver và lấy mẫu | TB6612FNG, PWM 30 kHz, VM 1 kHz | Dùng PWM thực cấp cho mỗi bánh |
+| Điện cảm L | Bỏ qua thành phần L·di/dt | L chưa đo, giữ giá trị null trong dữ liệu nhận dạng |
+
+Khi chạy thẳng, lăn thuần túy và chia đều tải, quán tính tịnh tiến quy về mỗi bánh là $J_{load}=mr^2/2=1.734\times10^{-5}\,\mathrm{kg\,m^2}$. Cộng với $J_0$ ở mục 9 cho dự báo $J_{eff,L}=2.13445\times10^{-5}$ và $J_{eff,R}=2.14010\times10^{-5}\,\mathrm{kg\,m^2}$. Đây là dự báo cần kiểm chứng trên sàn. Khi dùng mô hình ngược mục 8 với mômen tải $mar/2$, giữ $k_A$ không tải để tránh tính hai lần quán tính tịnh tiến. Quán tính quay thân xe quanh trục Z vẫn cần xác định riêng.
+
+Hai bài thử cũ `wall_pid_4cell_96m` và `maze_sensor_capture_96m` trong [platformio_legacy.ini](../../platformio_legacy.ini) còn dùng 1430 count/vòng trong phép quy đổi hoặc thông tin log. Chỉ dùng dữ liệu đúng cấu hình 269 count/vòng cho mô hình này.
+
+### Giả thiết mô hình động cơ
+
 1. **Động học điện nhanh hơn thang `1 ms`:** $L \dot{i} \approx 0$ ở bước thời gian $T_s = 1\text{ ms}$ ($\tau_e = L/R$ chưa nhận dạng được do không có cảm biến dòng; đây là giả thiết rút gọn bậc nhất).
 2. **Điện áp trung bình PWM lý tưởng:** Trong chế độ Drive/Short-Brake `30 kHz`, điện áp tương đương đầu cực là $u(t) = \frac{PWM_{\text{applied}}(t)}{1000} V_M(t)$ (chưa tách riêng sụt áp bão hòa MOSFET $V_{DS(on)}$ hoặc tiếp xúc chổi than thành hàm phi tuyến riêng).
 3. **Chuyển đổi điện–cơ lý tưởng hệ SI:** $K_{t,w} = K_{e,w}$ (hiệu suất hộp số $\eta$ được hấp thụ vào khối tương đương quy về trục bánh xe).
@@ -27,7 +49,7 @@ Trong hệ SI với tổn hao hộp số lý tưởng: $K_{t,w}\;[\text{N}\cdot\
 
 ## 4. Quy đổi qua hộp số
 Đặt tỷ số truyền $N = \omega_m / \omega_w$ ($\omega_m$: tốc độ rotor, $\omega_w$: tốc độ bánh):
-- **Tỷ số truyền danh định:** $N_{\text{nom}} = 9.6$ (`GA12-N20 1500 RPM @ 6V`, [include/encoder_onebox_core.h](../../include/encoder_onebox_core.h#L8)).
+- **Tỷ số truyền dùng cho mô hình:** $N = 9.6$ theo [cấu hình robot](../../include/robot_physics.h). Khi dùng hệ số đã quy đổi về trục bánh ở mục 9, chỉ áp dụng trực tiếp các hệ số này.
 - **Tỷ số suy ra từ encoder:** $N_{\text{enc}} = \frac{269}{28} \approx 9.607$ dưới giả thiết encoder Hall phía sau rotor là loại `7 PPR × 4 = 28 counts/vòng rotor`.
 - **Quan hệ quy đổi:** $K_{e,w} = N K_{e,m}$, $K_{t,w} = N K_{t,m}$, $J_0 = N^2 J_m + J_{\text{wheel}}$. Vì không đo trực tiếp trục rotor trước hộp số, toàn bộ bảng tham số vật lý được báo cáo nhất quán ở **hệ quy chiếu trục bánh xe**.
 
@@ -101,6 +123,8 @@ Nguồn duy nhất: [results/motor_system_identification_phase1_1/motor_paramete
 - Tham số suy ra $J_0 \propto 1/R$ nhạy tuyến tính với sai số đo $R$ (`±5%` trên $R$ dịch $J_0$ khoảng `±5%`).
 
 ## 12. So sánh riêng module động cơ với Type6
+Đối chiếu [mã điều khiển Type6 tại 6e151e0](https://github.com/satoshihamasuna/micromouse_type6/blob/6e151e0c063c094d1d902b9bf53f1cc86416421b/mouse_type6/Core/CPP/Task/Src/ctrl_task.cpp#L115-L205) cho thấy Type6 **có bù trước điện áp dựa trên mô hình vật lý**. Mã dùng khối lượng, quán tính thân, gia tốc dọc và góc để dự báo dòng từng bánh, tính sụt áp điện trở và sức phản điện động, rồi ghép phản hồi vận tốc và tốc độ góc. Phép tính này bỏ qua động học điện cảm. Xem [phân tích điều khiển, perception và kế hoạch thử tốc độ cao trên PTIT](TYPE6_HIGH_SPEED.md).
+
 Theo tài liệu tham chiếu [deep-research-report.md](file:///C:/Users/HoangAnh/.gemini/antigravity/brain/7035320c-314b-44d4-8357-de6420c74917/.user_uploaded/media_1797397424685_634302c6.md#L1035-L1039):
 - **Type6 (`satoshihamasuna/micromouse_type6`):** dùng `STM32F411CEU6`, 2 brushed DC `Holyton HT02`, 2 driver `DRV8835` và encoder `MA702`; trong mã công khai được khảo sát không có mô hình first-principles $(R, L, K_e, K_t, J)$ tích hợp đầy đủ trong bộ điều khiển.
 - **Hệ hiện tại (`Micromouse-EC-PTIT`):** dùng `STM32F411CEU6`, 2 motor hộp số `GA12-N20 1500 RPM (~9.6:1)`, 1 driver kép `TB6612FNG` (`30 kHz`), encoder từ Hall `269 PPR`, cộng thêm phép đo `VM 1 kHz` tại `PA7` và đã nhận dạng định lượng tách bạch `Powered / Hi-Z Coast / Static Breakaway` cho cả 2 bánh. Không suy diễn/so sánh số liệu chưa được công bố của Type6.

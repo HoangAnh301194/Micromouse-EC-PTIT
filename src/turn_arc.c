@@ -3,6 +3,9 @@
 #include "turn_arc_core.h"
 #include "turn_arc_approach.h"
 #include "drive_base.h"
+#if defined(USE_MPROF_CONTROLLER)
+#include "mprof_maze_adapter.h"
+#endif
 #include "double_wall.h"
 #include "front_align.h"
 #include "diag_straight.h"
@@ -452,6 +455,16 @@ void TA_Tick(void)
         float diff_pps = (w_cmd_dps / TA_PPS_TO_DPS) * 0.5f;
         arc.left_ref_pps = v_cmd_pps - diff_pps;
         arc.right_ref_pps = v_cmd_pps + diff_pps;
+#if defined(USE_MPROF_CONTROLLER)
+        {
+            int16_t b_pwm_l = 0, b_pwm_r = 0;
+            MProfDrive_StepPPS(arc.left_ref_pps, arc.right_ref_pps,
+                               sample.sp_l, sample.sp_r,
+                               sample.gz, sample.imu, 0.0f, 0U,
+                               (float)cfg.max_pwm, &b_pwm_l, &b_pwm_r);
+            Motor_SetPairPermille(b_pwm_l, b_pwm_r);
+        }
+#else
         OneBoxGains gl, gr;
         EncoderOneBox_GetGains(&gl, &gr);
         int16_t b_pwm_l = OneBoxSpeedPid_StepSignedFFCap(&ta_wheels.left, &gl, &motion_ff_l,
@@ -459,6 +472,7 @@ void TA_Tick(void)
         int16_t b_pwm_r = OneBoxSpeedPid_StepSignedFFCap(&ta_wheels.right, &gr, &motion_ff_r,
                                                          arc.right_ref_pps, sample.sp_r, (float)cfg.max_pwm);
         Motor_SetPairPermille(b_pwm_l, b_pwm_r);
+#endif
         return;
     }
     if (!sample.imu) { stop("MPU_STALE", 1U); return; }
@@ -486,6 +500,16 @@ void TA_Tick(void)
         if (arc.done) { stop("DONE", 1U); return; }
     }
 
+#if defined(USE_MPROF_CONTROLLER)
+    {
+        int16_t pwm_l = 0, pwm_r = 0;
+        MProfDrive_StepPPS(arc.left_ref_pps, arc.right_ref_pps,
+                           sample.sp_l, sample.sp_r,
+                           sample.gz, sample.imu, 0.0f, 0U,
+                           (float)cfg.max_pwm, &pwm_l, &pwm_r);
+        Motor_SetPairPermille(pwm_l, pwm_r);
+    }
+#else
     OneBoxGains gl, gr;
     EncoderOneBox_GetGains(&gl, &gr);
     int16_t pwm_l = OneBoxSpeedPid_StepSignedFFCap(&ta_wheels.left, &gl, &motion_ff_l,
@@ -493,6 +517,7 @@ void TA_Tick(void)
     int16_t pwm_r = OneBoxSpeedPid_StepSignedFFCap(&ta_wheels.right, &gr, &motion_ff_r,
                                                    arc.right_ref_pps, sample.sp_r, (float)cfg.max_pwm);
     Motor_SetPairPermille(pwm_l, pwm_r);
+#endif
 }
 
 void TA_Service(uint32_t now, MPU6050_Handle_t *mpu)

@@ -5,6 +5,9 @@
 #endif
 #include "diag_straight.h"
 #include "drive_base.h"
+#if defined(USE_MPROF_CONTROLLER)
+#include "mprof_maze_adapter.h"
+#endif
 #include "double_wall.h"
 #include "front_align.h"
 #include "turn_arc.h"
@@ -48,13 +51,20 @@ typedef struct {
 static Diag_Config cfg = {
 #ifdef DIAG_TEST_RECOVERY
     4U, 2000U,
+#elif defined(USE_MPROF_CONTROLLER)
+    2U,      /* 2 half-cells = 1 full diagonal cell (~254.6 mm) */
+    1760U,   /* speed_pps (~0.70 m/s on enc-269) */
 #else
     2U,      /* 2 half-cells = 1 full diagonal cell (~254.6 mm) */
     5500U,   /* speed_pps */
 #endif
     45.0f,   /* heading_kp (PPS/deg) */
     5.0f,    /* gyro_kd (PPS/(deg/s)) */
+#if defined(USE_MPROF_CONTROLLER) && !defined(DIAG_TEST_RECOVERY)
+    650.0f,  /* cap_pps */
+#else
     2500.0f, /* cap_pps */
+#endif
 #ifdef DIAG_TEST_RECOVERY
     1U,
 #else
@@ -381,10 +391,18 @@ static void diag_shared_tick(float yaw_deg,float gz_dps){
             u*=test_corridor_scale;
         }
         last_steer_h=sh;last_steer_p=test_out.steer_pps;last_steer_u=u;
+#if defined(USE_MPROF_CONTROLLER)
+        DriveBase_DesaturateDiff(base,u,DIAG_WHEEL_LIMIT_PPS,fminf(300.0f,0.5f*base),&last_ref_l,&last_ref_r);
+#else
         DriveBase_DesaturateDiff(base,u,DIAG_WHEEL_LIMIT_PPS,fminf(1200,0.6f*base),&last_ref_l,&last_ref_r);
+#endif
     }
     int16_t pl=0,pr=0;
+#if defined(USE_MPROF_CONTROLLER)
+    MProfDrive_StepPPS(last_ref_l,last_ref_r,sl,sr,gz_dps,1U,0.0f,0U,1000.0f,&pl,&pr);
+#else
     DriveWheel_StepSigned(&diag_wheels,&DriveWheel_CorridorDefault,last_ref_l,last_ref_r,sl,sr,&pl,&pr);
+#endif
     Motor_SetPairPermille(pl,pr);
 }
 #endif

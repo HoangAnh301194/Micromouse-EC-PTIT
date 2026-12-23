@@ -1,0 +1,42 @@
+{
+  "result": "ONEBOX,RESULT,reason=TOLERANCE,L=632,R=632,ms=136,locked=1",
+  "metrics": {
+    "L": {
+      "samples": 1,
+      "mean_ref_pps": 1893.0,
+      "mean_meas_pps": 1257.0,
+      "steady_state_error_pps": 636.0,
+      "steady_state_error_pct": 33.6,
+      "mae_pps": 636.0,
+      "rmse_pps": 636.0,
+      "max_abs_error_pps": 636,
+      "rise_time_10_90_ms": "N/A (insufficient steady segment)",
+      "overshoot_pct": "N/A (insufficient steady segment)",
+      "settling_time_5pct_ms": "N/A (insufficient steady segment)",
+      "steady_std_pps": 0.0,
+      "pwm_sat_pct": 100.0,
+      "nonzero_pwm_when_ref_zero": 0,
+      "pwm_basis": "applied"
+    },
+    "R": {
+      "samples": 1,
+      "mean_ref_pps": 1920.0,
+      "mean_meas_pps": 1149.0,
+      "steady_state_error_pps": 771.0,
+      "steady_state_error_pct": 40.16,
+      "mae_pps": 771.0,
+      "rmse_pps": 771.0,
+      "max_abs_error_pps": 771,
+      "rise_time_10_90_ms": "N/A (insufficient steady segment)",
+      "overshoot_pct": "N/A (insufficient steady segment)",
+      "settling_time_5pct_ms": "N/A (insufficient steady segment)",
+      "steady_std_pps": 0.0,
+      "pwm_sat_pct": 100.0,
+      "nonzero_pwm_when_ref_zero": 0,
+      "pwm_basis": "applied"
+    },
+    "lr_mean_abs_diff_pps": 55.67,
+    "telemetry_hz": 25.42,
+    "samples_total": 7
+  }
+}

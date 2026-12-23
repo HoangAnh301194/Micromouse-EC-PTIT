@@ -27,7 +27,6 @@
 #include "turn_arc_core.h"
 #if defined(USE_MPROF_CONTROLLER)
 #include "mprof_maze_adapter.h"
-static MProfMazeAdapter mprof_ad;
 #endif
 #include "mode_test_resources.h"
 #include "flash_storage.h"
@@ -59,7 +58,13 @@ static MProfMazeAdapter mprof_ad;
 #define CENTER_TOL_COUNTS 240L
 #define ARC_APPROACH_LIMIT_MM 110.0f
 #define ARC_EXIT_MAX_MM (0.75f * ONEBOX_CELL_MM)
+#if defined(USE_MPROF_CONTROLLER)
+#define FAST_DECEL_PPS2 6800.0f /* ~2.70 m/s^2 tire-safe braking on enc-269 */
+#define ARC_ENTRY_OFFSET_COUNTS ((int32_t)(93.1f / MOTION_MM_PER_COUNT + 0.5f))
+#else
 #define FAST_DECEL_PPS2 16000.0f
+#define ARC_ENTRY_OFFSET_COUNTS 1246L
+#endif
 #define FAST_TURN_PRESET TURN_ARC_SS90F
 #define MAZE_ARC_WHEEL_SAFE_PPS TURN_ARC_WHEEL_MAX_PPS
 #define MAZE_ARC_SPEED_MM_S 335.0f
@@ -273,8 +278,8 @@ void MazeRun_Init(void){
             exp=(uint16_t)(b[n-4U]|((uint16_t)b[n-3U]<<8));
             fast=(uint16_t)(b[n-2U]|((uint16_t)b[n-1U]<<8));
             /* Guard against legacy high-PPR Flash values (e.g. 5000/7000 PPS on enc-269). */
-            if(exp<600U || exp>2500U) exp=MAZE_RUN_SLOW_DEFAULT_PPS;
-            if(fast<800U || fast>2500U) fast=1760U;
+            if(exp<600U || exp>4500U) exp=MAZE_RUN_SLOW_DEFAULT_PPS;
+            if(fast<800U || fast>4500U) fast=1760U;
             b[4]=1U;n-=4U;
         }
         if(Maze_DeserializePersist(&grid,b,n)){flash_ok=1U;explore_pps=exp;fast_pps=fast;}
@@ -619,6 +624,20 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
     if(sm==2U)memset(grid.visited,0,sizeof grid.visited);
     fast_terminal_pps=fminf(MAZE_ARC_SPEED_MM_S,(float)fast_pps/TURN_ARC_COUNTS_PER_MM)*TURN_ARC_COUNTS_PER_MM;
     uint8_t sm_fast=(sm==3U || sm==4U || sm==5U);
+#if defined(USE_MPROF_CONTROLLER)
+    dw_cfg=DW_Default;dw_cfg.speed_pps=sm_fast?fast_pps:explore_pps;
+    dw_cfg.cells=1U;
+    if(sm_fast){
+        dw_cfg.kp=1500.0f;dw_cfg.ki=0.0f;dw_cfg.kd=12.0f;dw_cfg.kg=6.5f;
+        dw_cfg.cap=fminf(900.0f,0.28f*(float)dw_cfg.speed_pps);
+    }else{
+        dw_cfg.kp=1100.0f;dw_cfg.ki=0.0f;dw_cfg.kd=15.0f;dw_cfg.kg=4.5f;
+        dw_cfg.cap=fminf(450.0f,0.28f*(float)dw_cfg.speed_pps);
+    }
+    wheel_cfg=DriveWheel_CorridorDefault;wheel_cfg.max_pwm=SLOW_PWM;
+    pivot_cfg=wheel_cfg;pivot_cfg.max_pwm=SLOW_PIVOT_PWM;pivot_cfg.ff.ks=120.0f;pivot_cfg.ff.kv=0.145f;
+    fa_cfg=FA_Default;fa_cfg.hold=0U;
+#else
     dw_cfg=DW_Default;dw_cfg.speed_pps=sm_fast?fast_pps:explore_pps;
     dw_cfg.cells=1U;dw_cfg.ki=500.0f;dw_cfg.kd=35.0f;dw_cfg.kg=2.5f;
     dw_cfg.cap=sm_fast?fminf(1800.0f,0.24f*(float)dw_cfg.speed_pps):fminf(1200.0f,0.24f*(float)dw_cfg.speed_pps);
@@ -626,6 +645,7 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
     pivot_cfg=wheel_cfg;pivot_cfg.max_pwm=SLOW_PIVOT_PWM;pivot_cfg.ff.ks=120.0f;pivot_cfg.ff.kv=0.145f;
     fa_cfg=FA_Default;fa_cfg.hold=0U;fa_cfg.max_pwm=750U;fa_cfg.max_pps=4200U;
     fa_cfg.kp_dist=5600.0f;fa_cfg.kd_dist=70.0f;fa_cfg.kp_yaw=3400.0f;fa_cfg.kd_yaw=55.0f;fa_cfg.kg=7.0f;
+#endif
     lc_cfg=loaded_lc;LC_Reset(&lc);lc_pending=0U;
     uint32_t t0=millis();
     started=phase_ms=t0;last_log=t0;log_drops=0U;ev_drops=0U;
@@ -653,6 +673,9 @@ static void set_wait(uint8_t expect,uint8_t next,uint32_t now){
 }
 static void reset_leg(int32_t l,int32_t r,int32_t offset_counts){
     DW_Reset(&dw);LC_Reset(&lc);
+#if defined(USE_MPROF_CONTROLLER)
+    if(offset_counts==0L)MProfDrive_Reset();
+#endif
     start_l=last_l=l;start_r=last_r=r;
     dl=dr=0;ticks=settle_ticks=stall_l=stall_r=0U;imu_stale_ticks=0U;
     side_l=side_r=0U;deb_l=deb_r=0U;
@@ -685,7 +708,12 @@ static uint8_t begin_motion(uint8_t expect,uint8_t next,uint8_t heading,uint32_t
     target_yaw=grid_yaw(heading);
     phase_ms=now;phase=next;irq_unlock(p);return 1U;
 }
-static void brake(uint8_t next){Motor_Brake();brake_next=next;ticks=0U;phase=BRAKE;}
+static void brake(uint8_t next){
+#if defined(USE_MPROF_CONTROLLER)
+    MProfDrive_Reset();
+#endif
+    Motor_Brake();brake_next=next;ticks=0U;phase=BRAKE;
+}
 
 static int32_t straight_position(void){
     return (dl+dr)/2L+straight_offset_counts;
@@ -835,8 +863,15 @@ static void step_arc(int32_t l,int32_t r){
     ref_l=clampf(ref_l,-MAZE_ARC_WHEEL_SAFE_PPS,MAZE_ARC_WHEEL_SAFE_PPS);
     ref_r=clampf(ref_r,-MAZE_ARC_WHEEL_SAFE_PPS,MAZE_ARC_WHEEL_SAFE_PPS);
     int16_t pl=0,pr=0;
+#if defined(USE_MPROF_CONTROLLER)
+    (void)cfg;
+    MProfDrive_StepPPS(ref_l,ref_r,
+                       Encoder_GetLeftSpeedPPS(),Encoder_GetRightSpeedPPS(),
+                       gz,1U,0.0f,0U,(float)arc_cfg.max_pwm,&pl,&pr);
+#else
     DriveWheel_StepSigned(&wheels,&cfg,ref_l,ref_r,
                           Encoder_GetLeftSpeedPPS(),Encoder_GetRightSpeedPPS(),&pl,&pr);
+#endif
     Motor_SetPairPermille(pl,pr);
 }
 
@@ -1044,7 +1079,11 @@ static void step_smooth_path(void){
             db_steer=steer;
         }
 #endif
+#if defined(USE_MPROF_CONTROLLER)
+        float min_wheel=fminf(300.0f,0.5f*base);
+#else
         float min_wheel=1200.0f;
+#endif
 #ifdef MAZE_DIAG_SHARED
         if(bench_diag)min_wheel=fminf(min_wheel,0.6f*base);
 #endif
@@ -1054,7 +1093,11 @@ static void step_smooth_path(void){
 #endif
     }
     int16_t pl=0,pr=0;
+#if defined(USE_MPROF_CONTROLLER)
+    MProfDrive_StepPPS(left,right,speed_l,speed_r,gz,1U,0.0f,0U,1000.0f,&pl,&pr);
+#else
     DriveWheel_StepSigned(&wheels,&DriveWheel_CorridorDefault,left,right,speed_l,speed_r,&pl,&pr);
+#endif
     Motor_SetPairPermille(pl,pr);
 }
 
@@ -1113,6 +1156,16 @@ void MazeRun_Tick(void){
         }else{
             settle_ticks=0U;
             float sign=e>=0.0f?1.0f:-1.0f;
+#if defined(USE_MPROF_CONTROLLER)
+            float desired=140.0f*sqrtf(fabsf(e))-1.15f*(sign*gz);
+            float ramp=180.0f+4.5f*(float)ticks;
+            if(desired>ramp)desired=ramp;
+            float min_v=(fabsf(gz)<20.0f)?95.0f:-450.0f;
+            float v=clampf(desired,min_v,1150.0f);
+            if(e<0.0f)v=-v;
+            MProfDrive_StepPPS(-v,v,Encoder_GetLeftSpeedPPS(),Encoder_GetRightSpeedPPS(),
+                               gz,1U,0.0f,0U,(float)SLOW_PIVOT_PWM,&pl,&pr);
+#else
             float desired=75.0f*fabsf(e)-1.7f*(sign*gz);
             float ramp=450.0f+35.0f*(float)ticks;
             if(desired>ramp)desired=ramp;
@@ -1121,6 +1174,7 @@ void MazeRun_Tick(void){
             float v=clampf(desired,min_v,5600.0f);
             if(e<0.0f)v=-v;
             DriveWheel_StepSigned(&wheels,&pivot_cfg,-v,v,Encoder_GetLeftSpeedPPS(),Encoder_GetRightSpeedPPS(),&pl,&pr);
+#endif
             Motor_SetPairPermille(pl,pr);
         }
         return;
@@ -1246,14 +1300,23 @@ void MazeRun_Tick(void){
         /* Brake smoothly once to turn speed at 93.1 mm if this leg ends with a turn;
          * if no turn awaits or an arc was skipped, decelerate smoothly to leg end. */
         uint8_t expect_arc=fast_end_turn && !arc_aborted && (arc_armed || !fast_arc_checked);
-        int32_t entry_rem=expect_arc?(ONEBOX_TARGET_L-1246L):0L;
+        int32_t entry_rem=expect_arc?(ONEBOX_TARGET_L-ARC_ENTRY_OFFSET_COUNTS):0L;
+#if defined(USE_MPROF_CONTROLLER)
+        float term_pps=expect_arc?(arc_armed?arc_cfg.speed_mm_s*TURN_ARC_COUNTS_PER_MM:fast_terminal_pps):
+                                  480.0f;
+#else
         float term_pps=expect_arc?(arc_armed?arc_cfg.speed_mm_s*TURN_ARC_COUNTS_PER_MM:fast_terminal_pps):
                                   1100.0f;
+#endif
         float approach_counts=fmaxf(0.0f,(float)(rem-entry_rem));
         float limit=sqrtf(term_pps*term_pps+2.0f*FAST_DECEL_PPS2*approach_counts);
         if(arc_aborted && limit>fast_terminal_pps)limit=fast_terminal_pps;
         if(arc_armed && fast_leg_cells==1U && limit>term_pps)limit=term_pps;
+#if defined(USE_MPROF_CONTROLLER)
+        if(!expect_arc && fast_end_front && !seg_continue && rem<=(int32_t)(ONEBOX_TARGET_L/2L) && limit>1100.0f)limit=1100.0f;
+#else
         if(!expect_arc && fast_end_front && !seg_continue && rem<=(int32_t)(ONEBOX_TARGET_L/2L) && limit>3200.0f)limit=3200.0f;
+#endif
         uint8_t bstate=(uint8_t)((expect_arc?1U:0U)|(arc_armed?2U:0U)|(arc_aborted?4U:0U)|
                                  (fast_arc_checked?8U:0U)|(fast_end_front?16U:0U)|((base>limit)?32U:0U));
         if(bstate!=prev_brake_state){
@@ -1266,7 +1329,7 @@ void MazeRun_Tick(void){
         float arc_pps=arc_cfg.speed_mm_s*TURN_ARC_COUNTS_PER_MM;
         float limit=arc_pps;
         if(arc_armed){
-            float approach_counts=fmaxf(0.0f,(float)((arc_origin_counts+1246L)-avg));
+            float approach_counts=fmaxf(0.0f,(float)((arc_origin_counts+ARC_ENTRY_OFFSET_COUNTS)-avg));
             limit=sqrtf(arc_pps*arc_pps+2.0f*FAST_DECEL_PPS2*approach_counts);
             if(straight_offset_counts && !seg_cells_done && limit>arc_pps)limit=arc_pps;
         }
@@ -1288,7 +1351,11 @@ void MazeRun_Tick(void){
         if(trace_count<MAZE_TRACE_CAP)trace_count++;
     }
     if(straight_offset_counts && !seg_cells_done)ramp_ticks+=DriveProfile_CorridorDefault.ramp_ticks;
+#if defined(USE_MPROF_CONTROLLER)
+    static const DriveProfile_Config maze_stop_profile={320U,340L,110L,0.05f,380.0f};
+#else
     static const DriveProfile_Config maze_stop_profile={180U,420L,150L,0.05f,950.0f};
+#endif
     const DriveProfile_Config *dp=(mode==2U && !arc_armed)?&maze_stop_profile:&DriveProfile_CorridorDefault;
     int32_t ramp_rem=(arc_armed || is_fast_mode())?target_counts:rem;
     float ramp=DriveProfile_Ramp(dp,ramp_ticks,target_counts,ramp_rem,base);
@@ -1297,23 +1364,11 @@ void MazeRun_Tick(void){
                              200.0f,&ref_l,&ref_r);
 #if defined(USE_MPROF_CONTROLLER)
     {
-        float m_per_cnt = MOTION_MM_PER_COUNT * 0.001f;
-        float v_ref_m_s = 0.5f * (ref_l + ref_r) * m_per_cnt;
-        float w_ref_rad_s = (ref_r - ref_l) * m_per_cnt / 0.084f;
-        float v_meas_m_s = 0.5f * (float)(Encoder_GetLeftSpeedPPS() + Encoder_GetRightSpeedPPS()) * m_per_cnt;
-        float w_meas_rad_s = gz * (3.14159265f / 180.0f);
         float ir_e_lat_m = use_fusion ? (-arc_entry_lat_mm * 0.001f) : 0.0f;
-        uint32_t now_ms = millis();
-        if (!mprof_ad.initialized) {
-            MProfMaze_Init(&mprof_ad, 7.40f);
-        } else if (ticks == 1U) {
-            MProfMaze_Reset(&mprof_ad);
-        }
-        MProfMaze_UpdateVmMv(&mprof_ad, IR_GetVbatInstantMv(), now_ms);
-        MProfMaze_StepStraight(&mprof_ad, v_ref_m_s, w_ref_rad_s,
-                               v_meas_m_s, w_meas_rad_s,
-                               ir_e_lat_m, use_fusion,
-                               now_ms, 0.001f, &pl, &pr);
+        MProfDrive_StepPPS(ref_l, ref_r,
+                           Encoder_GetLeftSpeedPPS(), Encoder_GetRightSpeedPPS(),
+                           gz, 1U, ir_e_lat_m, use_fusion,
+                           wheel_cfg.max_pwm, &pl, &pr);
     }
 #else
     DriveWheel_StepForwardReserve(&wheels,&wheel_cfg,SLOW_STEER_RESERVE_PWM,ref_l,ref_r,
@@ -2240,7 +2295,7 @@ static void apply_frame(uint8_t resources,uint8_t other_busy){
     if(other_busy || phase!=IDLE || !Motor_OutputsLocked()){reject("BUSY");return;}
     uint32_t n=frame[0],a=frame[1],b=frame[2],c=frame[3],d=frame[4],e=frame[5];
     if(n<2U || n>16U || a>c || b>d || c>=n || d>=n || !(c||d) || e>2U ||
-       frame[6]<1200U || frame[6]>6000U || frame[7]<2000U || frame[7]>8000U){reject("CONFIG");return;}
+       frame[6]<600U || frame[6]>4500U || frame[7]<800U || frame[7]>4500U){reject("CONFIG");return;}
     if(n!=grid.size){(void)Maze_Init(&grid,(uint8_t)n,(uint8_t)a,(uint8_t)b,(uint8_t)c,(uint8_t)d,(uint8_t)e);px=py=dir=0U;}
     else{(void)Maze_SetGoal(&grid,(uint8_t)a,(uint8_t)b,(uint8_t)c,(uint8_t)d);grid.end_mode=(uint8_t)e;(void)Maze_IsOptimalConverged(&grid);}
     explore_pps=(uint16_t)frame[6];fast_pps=(uint16_t)frame[7];
@@ -2307,7 +2362,7 @@ static const char *apply_wall_edit(const ModeMenu *m,uint8_t resources,uint8_t o
 
 uint8_t MazeRun_Consume(char c,const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t resources,uint32_t now,uint8_t other_busy){
     uint8_t start_command=c=='G' || c=='g';
-    if(c=='w' && !frame_active){
+    if(c=='w' && !frame_active && MazeRun_Selected(m)){
         wall_edit_active=1U;wall_edit_len=0U;wall_edit_start=now;
         return 1U;
     }

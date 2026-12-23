@@ -5,7 +5,7 @@
 ## 1. Thành phần đóng gói
 - Module mô phỏng: [tools/motor_physics_model_v1.py](../../tools/motor_physics_model_v1.py)
   - `TB6612DriverModel`: mô phỏng slew-rate limiter (`20/30‰/ms`), `Motor_Stop()` Hi-Z, và khoảng chết đảo chiều `30 ms`.
-  - `MotorParams` (`DEFAULT_LEFT_PARAMS`, `DEFAULT_RIGHT_PARAMS`, `load_params_from_summary()`): tham số quy đổi trục bánh (`269 PPR`, $D = 34\text{ mm}$, $N \approx 9.607:1$).
+  - `MotorParams` dùng tham số quy đổi trục bánh (269 count/vòng, đường kính 34 mm, tỷ số truyền 9.6:1). Giá trị 269/28 ≈ 9.607 chỉ dùng đối chiếu encoder. Xem [cấu hình vật lý và giả thiết tải](MODEL_SPEC.md#cấu-hình-robot-sau-khi-thay-động-cơ).
   - `MotorPhysicsModelV1`: bộ tích phân RK4 `1 kHz` kết hợp `POWERED` / `HIZ_COAST` / `SHORT_BRAKE` + static breakaway, xuất $\theta, \omega, \text{PPS}, \hat{i}, \hat{\tau}_m, \hat{P}_{Cu}$.
 - Test hồi quy: [tests/regression/motor_physics_model_v1_test.py](../../tests/regression/motor_physics_model_v1_test.py)
 - Báo cáo nhận dạng gốc: [results/motor_system_identification_phase1_1/report.md](../../results/motor_system_identification_phase1_1/report.md)

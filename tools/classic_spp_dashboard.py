@@ -668,7 +668,7 @@ class Dashboard:
                   style="Muted.TLabel").pack(side="left")
         ttk.Button(status_bar, text="Clear", command=self.clear_status).pack(side="right")
         self.dw_panel=ttk.LabelFrame(right,text="Wall PID + Gyro Fusion (RAM)",padding=5)
-        self.dw_vars=[tk.StringVar(value=v) for v in ("3000.0","0.0","25.0","3500","7500","6","3","6.5")]
+        self.dw_vars=[tk.StringVar(value=v) for v in ("1100.0","0.0","15.0","300","1130","5","3","4.5")]
         self.dw_front_align=tk.BooleanVar(value=True)
         self.dw_gyro_fb=tk.BooleanVar(value=True)
         self.dw_entries=[];self.dw_ack=None;self.dw_pending=False;self.dw_valid=False
@@ -685,7 +685,7 @@ class Dashboard:
         ttk.Label(self.dw_panel,textvariable=self.dw_note,wraplength=350).grid(row=7,column=0,columnspan=4)
 
         self.fa_panel=ttk.LabelFrame(right,text="Front Wall Align — L90/R90 -> Flash + PID",padding=5)
-        self.fa_vars=[tk.StringVar(value=v) for v in ("4800","700","55","4500","50","4.5","3200","700")]
+        self.fa_vars=[tk.StringVar(value=v) for v in ("2200","220","55","2000","40","3.8","1600","620")]
         self.fa_hold=tk.BooleanVar(value=True)
         self.fa_entries=[];self.fa_ack=None;self.fa_pending=False;self.fa_saved=False;self.fa_updating=False
         self.fa_note=tk.StringVar(value="Waiting for STM32")
@@ -822,8 +822,8 @@ class Dashboard:
         self.maze_size = tk.StringVar(value="16")
         self.maze_goal = [tk.StringVar(value=v) for v in ("7","7","8","8")]
         self.maze_end = tk.StringVar(value="1")
-        self.maze_speed = tk.StringVar(value="5000")
-        self.maze_fast = tk.StringVar(value="7000")
+        self.maze_speed = tk.StringVar(value="1130")
+        self.maze_fast = tk.StringVar(value="1760")
         self.maze_note = tk.StringVar(value="Select Run Slow to explore or Run Faster to follow the verified map.")
         cfg = ttk.Frame(self.maze_tab)
         cfg.pack(fill="x")
@@ -1163,9 +1163,9 @@ class Dashboard:
                int(self.maze_end.get()),int(self.maze_speed.get()),int(self.maze_fast.get())]
             n,a,b,c,d,e,exp,fast=v
             if not (2<=n<=16 and 0<=a<=c<n and 0<=b<=d<n and (c or d) and e in (0,1,2)
-                    and 1200<=exp<=6000 and 2000<=fast<=8000):raise ValueError()
+                    and 600<=exp<=4500 and 800<=fast<=4500):raise ValueError()
         except ValueError:
-            self.maze_note.set("Invalid configuration: size 2..16, valid goal, base 1200..6000 and fast 2000..8000 PPS.")
+            self.maze_note.set("Invalid configuration: size 2..16, valid goal, base 600..4500 and fast 800..4500 PPS (enc-269).")
             return
         if self.reader._enqueue(("z"+"".join(f"{x:05d}" for x in v)+";").encode("ascii")):
             self.maze_note.set("Waiting for firmware configuration acknowledgement.")

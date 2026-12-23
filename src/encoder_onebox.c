@@ -10,6 +10,10 @@
 #include "encoder.h"
 #include "motor.h"
 #include "system_timer.h"
+#if defined(USE_MPROF_CONTROLLER)
+#include "motion_profiles.h"
+#include "mprof_maze_adapter.h"
+#endif
 #include "stm32f4xx.h"
 
 static OneBoxCore core;
@@ -42,9 +46,24 @@ static float best_error, pd_p, pd_d, pd_limited;
 static float hold_yaw;
 static int32_t hold_l,hold_r;
 static int hold_direction;
+#if defined(USE_MPROF_CONTROLLER)
+static float last_scaled_gz_dps;
+static uint8_t last_has_gz;
+#endif
+static float ScaledGz(float raw_gz_dps)
+{
+#if defined(USE_MPROF_CONTROLLER)
+    return raw_gz_dps * MPROF_GYRO_Z_SCALE;
+#else
+    return raw_gz_dps;
+#endif
+}
 static void EndHold(uint8_t reason)
 {
     Motor_LockOutputs();
+#if defined(USE_MPROF_CONTROLLER)
+    MProfDrive_Reset();
+#endif
     motion_ref_l=motion_ref_r=0;
     pd_p=pd_d=pd_limited=0;
     motion_stage=MOTION_END;
@@ -79,6 +98,19 @@ static void ApplyMotion(float desired, float limit, int32_t sync, int sl, int sr
         Motion_SyncPD(motion_base,sync,sync_rate,heading_correction,&l,&r);
     }
     motion_ref_l=sl*l; motion_ref_r=sr*r;
+#if defined(USE_MPROF_CONTROLLER)
+    {
+        int16_t pl = 0, pr = 0;
+        float cap = (pivot_target && pivot_pwm_cap > ONEBOX_MAX_PWM)
+                        ? (float)pivot_pwm_cap
+                        : (float)ONEBOX_MAX_PWM;
+        MProfDrive_StepPPS(motion_ref_l, motion_ref_r,
+                           Encoder_GetLeftSpeedPPS(), Encoder_GetRightSpeedPPS(),
+                           last_scaled_gz_dps, last_has_gz, 0.0f, 0U,
+                           cap, &pl, &pr);
+        Motor_SetPairPermille(pl, pr);
+    }
+#else
     if (pivot_target && pivot_pwm_cap > ONEBOX_MAX_PWM) {
         static const WheelFF fast_ff = {120.0f, 0.145f};
         Motor_SetPairPermille(sl*OneBoxSpeedPid_StepFFCap(&pid_l,&gains_l,&fast_ff,l,sl*Encoder_GetLeftSpeedPPS(),(float)pivot_pwm_cap),
@@ -87,6 +119,7 @@ static void ApplyMotion(float desired, float limit, int32_t sync, int sl, int sr
         Motor_SetPairPermille(sl*OneBoxSpeedPid_StepFFCap(&pid_l,&gains_l,&motion_ff_l,l,sl*Encoder_GetLeftSpeedPPS(),(float)ONEBOX_MAX_PWM),
                               sr*OneBoxSpeedPid_StepFFCap(&pid_r,&gains_r,&motion_ff_r,r,sr*Encoder_GetRightSpeedPPS(),(float)ONEBOX_MAX_PWM));
     }
+#endif
 }
 /* Relative 90-degree turns must remain valid at +/-180 yaw wrap. */
 static float RelativeYaw(float now, float origin)
@@ -94,7 +127,11 @@ static float RelativeYaw(float now, float origin)
     float d = now-origin;
     while (d > 180.0f) d -= 360.0f;
     while (d < -180.0f) d += 360.0f;
+#if defined(USE_MPROF_CONTROLLER)
+    return d * MPROF_GYRO_Z_SCALE;
+#else
     return d;
+#endif
 }
 
 static uint32_t Lock(void)
@@ -155,6 +192,9 @@ static void Finish(uint8_t reason)
     motion_stage=MOTION_SETTLE;
     OneBoxCore_Stop(&core, reason);
     OneBoxSpeedPid_Reset(&pid_l); OneBoxSpeedPid_Reset(&pid_r);
+#if defined(USE_MPROF_CONTROLLER)
+    MProfDrive_Reset();
+#endif
     result.reason = reason;
     result.pivot_target = pivot_target;
     result.count_l = core.delta_l;
@@ -220,6 +260,11 @@ static uint8_t StartMotion(MPU6050_Handle_t *mpu, int16_t target, int32_t speed_
     if (cells) (void)OneBoxCore_StartCells(&core, Encoder_GetLeftCount(), Encoder_GetRightCount(),cells,(uint32_t)speed_pps);
     else OneBoxCore_Start(&core, Encoder_GetLeftCount(), Encoder_GetRightCount());
     OneBoxSpeedPid_Reset(&pid_l); OneBoxSpeedPid_Reset(&pid_r);
+#if defined(USE_MPROF_CONTROLLER)
+    last_scaled_gz_dps = mpu ? ScaledGz(snap.gyro_z_dps) : 0.0f;
+    last_has_gz = mpu ? 1U : 0U;
+    MProfDrive_Reset();
+#endif
     result_pending = 0U;
     phase = 1U;
     Unlock(irq);
@@ -295,6 +340,11 @@ void EncoderOneBox_ControlTick(void)
         if (Board_GetClockFault() || !MPU6050_GetSnapshot(pivot_mpu,&snap)||!snap.valid||
             (uint32_t)(micros()-snap.completed_us)>3000U) { EndHold(ONEBOX_REASON_IMU); return; }
         float error=RelativeYaw(hold_yaw,snap.yaw_deg);
+        float gz_dps = ScaledGz(snap.gyro_z_dps);
+#if defined(USE_MPROF_CONTROLLER)
+        last_scaled_gz_dps = gz_dps;
+        last_has_gz = 1U;
+#endif
         pivot_angle=-error; pivot_previous_yaw=snap.yaw_deg;
         /* RelativeYaw normalizes to [-180,180]; allow the full shortest-angle
          * range for Heading Hold. Forward has a separate mode-specific guard. */
@@ -307,21 +357,24 @@ void EncoderOneBox_ControlTick(void)
             best_error=AbsF(error);
             hold_direction=error>0?1:-1;
             OneBoxSpeedPid_Reset(&pid_l); OneBoxSpeedPid_Reset(&pid_r);
+#if defined(USE_MPROF_CONTROLLER)
+            MProfDrive_Reset();
+#endif
         }
         if (Motor_OutputsLocked()) { EndHold(ONEBOX_REASON_MOTOR); return; }
         /* Heading Hold has no fixed correction duration/travel or per-wheel
          * zero-count stall timer. Retain angular progress and wrong-direction guards. */
         if (AbsF(error)<best_error-0.1f) { best_error=AbsF(error); no_progress_ticks=0; }
         else if (++no_progress_ticks>=2500U) { EndHold(ONEBOX_REASON_NO_PROGRESS); return; }
-        pd_p=motion_heading_kp*error; pd_d=-motion_heading_kd*snap.gyro_z_dps;
+        pd_p=motion_heading_kp*error; pd_d=-motion_heading_kd*gz_dps;
         float u=pd_p+pd_d;
         if (AbsF(error)<=0.5f || u*hold_direction<=0.0f) {
             Motor_SetPairPermille(0,0); motion_ref_l=motion_ref_r=0; pd_limited=0; motion_stage=6;
-            if (AbsF(error)<=0.5f && AbsF(snap.gyro_z_dps)<=3.0f) {
+            if (AbsF(error)<=0.5f && AbsF(gz_dps)<=3.0f) {
                 if (++stable_ticks>=200U) { Motor_LockOutputs(); correcting=0; }
             } else {
                 stable_ticks=0;
-                if (AbsF(snap.gyro_z_dps)<=3.0f && AbsF(error)>1.0f) {
+                if (AbsF(gz_dps)<=3.0f && AbsF(error)>1.0f) {
                     Motor_LockOutputs(); correcting=0;
                 }
             }
@@ -336,8 +389,18 @@ void EncoderOneBox_ControlTick(void)
         float l=AbsF(u),r=l;
         Motion_Sync(l,dl-dr,&l,&r);
         motion_ref_l=-hold_direction*l; motion_ref_r=hold_direction*r; motion_stage=7;
+#if defined(USE_MPROF_CONTROLLER)
+        {
+            int16_t pl = 0, pr = 0;
+            MProfDrive_StepPPS(motion_ref_l, motion_ref_r,
+                               Encoder_GetLeftSpeedPPS(), Encoder_GetRightSpeedPPS(),
+                               gz_dps, 1U, 0.0f, 0U, (float)ONEBOX_MAX_PWM, &pl, &pr);
+            Motor_SetPairPermille(pl, pr);
+        }
+#else
         Motor_SetPairPermille(-hold_direction*OneBoxSpeedPid_StepFF(&pid_l,&gains_l,&motion_ff_l,l,-hold_direction*Encoder_GetLeftSpeedPPS()),
                                hold_direction*OneBoxSpeedPid_StepFF(&pid_r,&gains_r,&motion_ff_r,r,hold_direction*Encoder_GetRightSpeedPPS()));
+#endif
         return;
     }
     if (phase == 2U) {
@@ -412,9 +475,19 @@ void EncoderOneBox_ControlTick(void)
         if (core.ticks>=ONEBOX_MAX_TICKS) { Finish(ONEBOX_REASON_TIMEOUT); return; }
         if (!MPU6050_GetSnapshot(pivot_mpu,&snap) || !snap.valid ||
             (uint32_t)(micros()-snap.completed_us)>3000U) { Finish(ONEBOX_REASON_IMU); return; }
+        float gz_dps = ScaledGz(snap.gyro_z_dps);
+#if defined(USE_MPROF_CONTROLLER)
+        last_scaled_gz_dps = gz_dps;
+        last_has_gz = 1U;
+        int32_t min_rev = (pivot_pwm_cap > ONEBOX_MAX_PWM) ? -55L : (pivot_settling ? -45L : -10L);
+        int32_t max_div = (pivot_pwm_cap > ONEBOX_MAX_PWM) ? 220L : 80L;
+        int32_t max_cnt = (pivot_pwm_cap > ONEBOX_MAX_PWM) ? 800L : 650L;
+#else
         int32_t min_rev = (pivot_pwm_cap > ONEBOX_MAX_PWM) ? -15L : (pivot_settling ? -45L : -10L);
         int32_t max_div = (pivot_pwm_cap > ONEBOX_MAX_PWM) ? 115L : 80L;
-        if (dl < min_rev || dr < min_rev || dl > 650 || dr > 650 ||
+        int32_t max_cnt = 650L;
+#endif
+        if (dl < min_rev || dr < min_rev || dl > max_cnt || dr > max_cnt ||
             (dl+dr>120 && (dl-dr>max_div || dr-dl>max_div))) { Finish(ONEBOX_REASON_ENCODER); return; }
         if (!pivot_settling && (stall_l>=ONEBOX_STALL_TICKS || stall_r>=ONEBOX_STALL_TICKS)) { Finish(ONEBOX_REASON_STALL); return; }
         pivot_angle += RelativeYaw(snap.yaw_deg, pivot_previous_yaw);
@@ -423,35 +496,41 @@ void EncoderOneBox_ControlTick(void)
         if (angle < -8.0f) { Finish(ONEBOX_REASON_IMU); return; }
         float remaining=pivot_target*sign-angle;
         float limit=(pivot_pwm_cap>ONEBOX_MAX_PWM)?(float)pivot_ref_pps:(float)motion_config.cruise;
+#if !defined(USE_MPROF_CONTROLLER)
         if (pivot_pwm_cap > ONEBOX_MAX_PWM) {
             if (remaining <= 16.5f) { Finish(ONEBOX_REASON_DONE); return; }
             pd_p=sign*((float)motion_config.angle_p_x100/100.0f)*remaining;
-            pd_d=-((float)motion_config.angle_d_x100/100.0f)*snap.gyro_z_dps;
-            float desired = (remaining > 75.0f) ? limit : (9.0f * remaining - 0.40f * (sign * snap.gyro_z_dps));
+            pd_d=-((float)motion_config.angle_d_x100/100.0f)*gz_dps;
+            float desired = (remaining > 75.0f) ? limit : (9.0f * remaining - 0.40f * (sign * gz_dps));
             if (desired < 35.0f) desired = 35.0f;
             if (desired > limit) desired = limit;
             pd_limited=sign*(desired<limit?desired:limit);
             ApplyMotion(desired,limit,dl-dr,sl,sr,0.0f);
             return;
         }
-        /* Active 4-quadrant heading + axle-center position settle before ending motion: */
-        if (pivot_settling || remaining <= 3.5f) {
+#endif
+        /* Active 4-quadrant heading (+ axle-center position for normal pivot) settle before ending motion: */
+        uint8_t fast_pivot = (pivot_pwm_cap > ONEBOX_MAX_PWM) ? 1U : 0U;
+        float settle_entry_deg = fast_pivot ? 4.5f : 3.5f;
+        if (pivot_settling || remaining <= settle_entry_deg) {
             pivot_settling = 1U;
             float rate = sl * Encoder_GetLeftSpeedPPS() - sr * Encoder_GetRightSpeedPPS();
             sync_rate += 0.25f * (rate - sync_rate);
-            if (AbsF(remaining) <= 0.65f && AbsF(snap.gyro_z_dps) <= 6.0f &&
-                AbsF((float)(dl - dr)) <= 6.0f) {
+            uint8_t settled_now = fast_pivot
+                ? (AbsF(remaining) <= 1.20f && AbsF(gz_dps) <= 10.0f)
+                : (AbsF(remaining) <= 0.65f && AbsF(gz_dps) <= 6.0f && AbsF((float)(dl - dr)) <= 6.0f);
+            if (settled_now) {
                 Motor_Brake();
                 motion_ref_l = motion_ref_r = 0.0f;
                 pd_p = pd_d = pd_limited = 0.0f;
-                if (++pivot_inband_ticks >= 12U) {
+                if (++pivot_inband_ticks >= (fast_pivot ? 8U : 12U)) {
                     Finish(ONEBOX_REASON_DONE);
                     brake_ticks = 12U;
                 }
                 return;
             }
             pivot_inband_ticks = 0U;
-            if (++pivot_settle_ticks >= 320U) {
+            if (++pivot_settle_ticks >= (fast_pivot ? 220U : 320U)) {
                 Finish(ONEBOX_REASON_DONE);
                 brake_ticks = 20U;
                 return;
@@ -459,41 +538,55 @@ void EncoderOneBox_ControlTick(void)
             float kp_settle = 26.0f;
             float kd_settle = 1.65f;
             pd_p = sign * kp_settle * remaining;
-            pd_d = -kd_settle * snap.gyro_z_dps;
-            float u_ang = kp_settle * remaining - kd_settle * (sign * snap.gyro_z_dps);
-            if (AbsF(remaining) > 0.65f && AbsF(u_ang) < 85.0f && AbsF(snap.gyro_z_dps) < 25.0f) {
+            pd_d = -kd_settle * gz_dps;
+            float u_ang = kp_settle * remaining - kd_settle * (sign * gz_dps);
+            if (AbsF(remaining) > 0.65f && AbsF(u_ang) < 85.0f && AbsF(gz_dps) < 25.0f) {
                 u_ang = (remaining > 0.0f) ? 85.0f : -85.0f;
             }
             if (u_ang > 320.0f) u_ang = 320.0f;
             if (u_ang < -320.0f) u_ang = -320.0f;
-            if (AbsF(remaining) <= 0.50f && AbsF(snap.gyro_z_dps) <= 5.0f) u_ang = 0.0f;
-            float u_pos = ((float)motion_config.sync_p_x100 / 100.0f) * (float)(dl - dr)
-                        + MOTION_SYNC_KD * sync_rate;
-            if (u_pos > 140.0f) u_pos = 140.0f;
-            if (u_pos < -140.0f) u_pos = -140.0f;
-            if (AbsF((float)(dl - dr)) <= 3.0f && AbsF(sync_rate) <= 30.0f) u_pos = 0.0f;
+            if (AbsF(remaining) <= 0.50f && AbsF(gz_dps) <= 5.0f) u_ang = 0.0f;
+            float u_pos = 0.0f;
+            if (!fast_pivot) {
+                u_pos = ((float)motion_config.sync_p_x100 / 100.0f) * (float)(dl - dr)
+                      + MOTION_SYNC_KD * sync_rate;
+                if (u_pos > 140.0f) u_pos = 140.0f;
+                if (u_pos < -140.0f) u_pos = -140.0f;
+                if (AbsF((float)(dl - dr)) <= 3.0f && AbsF(sync_rate) <= 30.0f) u_pos = 0.0f;
+            }
             float cmd_l = sl * (u_ang - 0.5f * u_pos);
             float cmd_r = sr * (u_ang + 0.5f * u_pos);
             motion_ref_l = cmd_l;
             motion_ref_r = cmd_r;
             motion_stage = MOTION_DEC;
             pd_limited = sign * u_ang;
+#if defined(USE_MPROF_CONTROLLER)
+            {
+                int16_t pl = 0, pr = 0;
+                float settle_cap = fast_pivot ? (float)pivot_pwm_cap : (float)ONEBOX_MAX_PWM;
+                MProfDrive_StepPPS(cmd_l, cmd_r,
+                                   Encoder_GetLeftSpeedPPS(), Encoder_GetRightSpeedPPS(),
+                                   gz_dps, 1U, 0.0f, 0U, settle_cap, &pl, &pr);
+                Motor_SetPairPermille(pl, pr);
+            }
+#else
             Motor_SetPairPermille(
                 OneBoxSpeedPid_StepSignedFFCap(&pid_l, &gains_l, &motion_ff_l, cmd_l, Encoder_GetLeftSpeedPPS(), (float)ONEBOX_MAX_PWM),
                 OneBoxSpeedPid_StepSignedFFCap(&pid_r, &gains_r, &motion_ff_r, cmd_r, Encoder_GetRightSpeedPPS(), (float)ONEBOX_MAX_PWM));
+#endif
             return;
         }
         /* Square-root kinematic braking envelope: 145*sqrt(rem) PPS with 0.65*Kd damping
          * keeps fast approach without overshooting or 90-PPS crawl. */
         float kd_a = (float)motion_config.angle_d_x100 / 100.0f;
         float env_pps = (remaining > 0.0f) ? (145.0f * __builtin_sqrtf(remaining)) : 0.0f;
-        float desired = env_pps - 0.65f * kd_a * (sign * snap.gyro_z_dps);
+        float desired = env_pps - 0.65f * kd_a * (sign * gz_dps);
         if (desired < 120.0f) desired = 120.0f;
         if (desired > limit) desired = limit;
         pd_p = sign * env_pps;
-        pd_d = -0.35f * kd_a * snap.gyro_z_dps;
+        pd_d = -0.35f * kd_a * gz_dps;
         pd_limited = sign * desired;
-        ApplyMotion(desired,limit,dl-dr,sl,sr,0.0f);
+        ApplyMotion(desired,limit,fast_pivot?0:(dl-dr),sl,sr,0.0f);
         return;
     }
     /* Encoder-only path never consumes IMU/IR; heading variant uses fresh MPU. */
@@ -502,6 +595,11 @@ void EncoderOneBox_ControlTick(void)
         MPU6050_Snapshot_t snap;
         if (!MPU6050_GetSnapshot(pivot_mpu,&snap) || !snap.valid ||
             (uint32_t)(micros()-snap.completed_us)>3000U) { Finish(ONEBOX_REASON_IMU); return; }
+        float gz_dps = ScaledGz(snap.gyro_z_dps);
+#if defined(USE_MPROF_CONTROLLER)
+        last_scaled_gz_dps = gz_dps;
+        last_has_gz = 1U;
+#endif
         pivot_angle += RelativeYaw(snap.yaw_deg,pivot_previous_yaw);
         pivot_previous_yaw=snap.yaw_deg;
         /* Experimental Multi Box only: accumulated heading deviation up to
@@ -509,11 +607,17 @@ void EncoderOneBox_ControlTick(void)
         const float heading_limit=multi_cells?180.0f:20.0f;
         if (AbsF(pivot_angle)>heading_limit) { Finish(ONEBOX_REASON_IMU); return; }
         /* Positive CCW yaw requires left faster/right slower. */
-        pd_p=-motion_heading_kp*pivot_angle; pd_d=-motion_heading_kd*snap.gyro_z_dps;
+        pd_p=-motion_heading_kp*pivot_angle; pd_d=-motion_heading_kd*gz_dps;
         heading_correction=pd_p+pd_d;
         /* Forward correction is mixed with sync before the shared clamp. */
         pd_limited=heading_correction;
     }
+#if defined(USE_MPROF_CONTROLLER)
+    else {
+        last_scaled_gz_dps = 0.0f;
+        last_has_gz = 0U;
+    }
+#endif
     cmd = OneBoxCore_Step(&core, Encoder_GetLeftCount(), Encoder_GetRightCount());
     if (cmd.reason != ONEBOX_REASON_NONE) {
         Finish(cmd.reason);
@@ -566,7 +670,7 @@ uint8_t EncoderOneBox_GetTelemetry(EncoderOneBoxTelemetry *out)
         /* References are the actual signed profile outputs above. */
         if (MPU6050_GetSnapshot(pivot_mpu,&snap) && snap.valid) {
             out->age_us=micros()-snap.completed_us;
-            if (out->age_us<=3000U) { out->imu_valid=1U; out->yaw=snap.yaw_deg; out->angle=pivot_angle + RelativeYaw(snap.yaw_deg,pivot_previous_yaw); out->gz=snap.gyro_z_dps; }
+            if (out->age_us<=3000U) { out->imu_valid=1U; out->yaw=snap.yaw_deg; out->angle=pivot_angle + RelativeYaw(snap.yaw_deg,pivot_previous_yaw); out->gz=ScaledGz(snap.gyro_z_dps); }
         }
     }
     out->speed_l = (int32_t)Encoder_GetLeftSpeedPPS();

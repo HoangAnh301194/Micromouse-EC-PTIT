@@ -1,0 +1,83 @@
+[
+  {
+    "tag": "DW_SEARCH_T1",
+    "profile": "SEARCH",
+    "trial": 1,
+    "speed_pps": 1130,
+    "reason": "HOST_LOST",
+    "dur_ms": 1000,
+    "fa_ends": []
+  },
+  {
+    "tag": "DW_SEARCH_T2",
+    "profile": "SEARCH",
+    "trial": 2,
+    "speed_pps": 1130,
+    "reason": "HOST_LOST",
+    "dur_ms": 1000,
+    "fa_ends": []
+  },
+  {
+    "tag": "DW_SEARCH_T3",
+    "profile": "SEARCH",
+    "trial": 3,
+    "speed_pps": 1130,
+    "reason": "HOST_LOST",
+    "dur_ms": 1000,
+    "fa_ends": []
+  },
+  {
+    "tag": "DW_FAST_T1",
+    "profile": "FAST",
+    "trial": 1,
+    "speed_pps": 1760,
+    "reason": "HOST_LOST",
+    "dur_ms": 1000,
+    "fa_ends": []
+  },
+  {
+    "tag": "DW_FAST_T2",
+    "profile": "FAST",
+    "trial": 2,
+    "speed_pps": 1760,
+    "reason": "HOST_LOST",
+    "dur_ms": 1000,
+    "fa_ends": []
+  },
+  {
+    "tag": "DW_FAST_T3",
+    "profile": "FAST",
+    "trial": 3,
+    "speed_pps": 1760,
+    "reason": "HOST_LOST",
+    "dur_ms": 1000,
+    "fa_ends": []
+  },
+  {
+    "tag": "DW_SPEED_T1",
+    "profile": "SPEED",
+    "trial": 1,
+    "speed_pps": 2265,
+    "reason": "HOST_LOST",
+    "dur_ms": 1000,
+    "fa_ends": []
+  },
+  {
+    "tag": "DW_SPEED_T2",
+    "profile": "SPEED",
+    "trial": 2,
+    "speed_pps": 2265,
+    "reason": "HOST_LOST",
+    "dur_ms": 1000,
+    "fa_ends": []
+  },
+  {
+    "tag": "DW_SPEED_T3",
+    "profile": "SPEED",
+    "trial": 3,
+    "speed_pps": 2265,
+    "reason": "HOST_LOST",
+    "dur_ms": 1000,
+    "fa_ends": []
+  }
+]

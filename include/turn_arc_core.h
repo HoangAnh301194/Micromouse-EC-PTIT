@@ -2,10 +2,11 @@
 #define TURN_ARC_CORE_H
 
 #include "drive_base_core.h"
+#include "robot_physics.h"
 #include <stdint.h>
 
-#define TURN_ARC_WHEEL_DIA_MM   34.0f
-#define TURN_ARC_WHEEL_BASE_MM  84.0f
+#define TURN_ARC_WHEEL_DIA_MM   WHEEL_DIAMETER_MM
+#define TURN_ARC_WHEEL_BASE_MM  WHEEL_BASE_MM
 #define TURN_ARC_COUNTS_PER_MM  ((float)ONEBOX_TARGET_L / ONEBOX_CELL_MM)
 #define TURN_ARC_WHEEL_MAX_PPS  8000.0f
 #define TURN_ARC_DT_S           0.001f

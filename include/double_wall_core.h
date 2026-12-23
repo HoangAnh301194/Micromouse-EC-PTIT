@@ -4,7 +4,7 @@
 #define DW_SPEED_MIN_PPS 357U
 #define DW_SPEED_MAX_PPS 8000U
 #define DW_LOSS_TICKS 50U /* 100 ms at 500 Hz */
-#define DW_WHEEL_MAX 2500.0f /* ~0.99 m/s ceiling on enc-269 (0.39735 mm/cnt) */
+#define DW_WHEEL_MAX 5500.0f /* ~2.18 m/s ceiling on enc-269 (0.39735 mm/cnt) */
 #define DW_MAX_PWM 1000
 #define DW_CAL_SAMPLES 150U
 #define DW_DT 0.002f

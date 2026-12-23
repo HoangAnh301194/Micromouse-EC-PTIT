@@ -1,0 +1,29 @@
+[
+  {
+    "tag": "DW_SEARCH_T1",
+    "profile": "SEARCH",
+    "trial": 1,
+    "speed_pps": 1130,
+    "reason": "DONE",
+    "dur_ms": 34485,
+    "fa_ends": [
+      "DW,FA_END,reason=SETTLED,round=1,leg=1,aligned=1,l90=983,r90=1163,ed=-34,ey=102",
+      "DW,FA_END,reason=SETTLED,round=1,leg=3,aligned=1,l90=984,r90=1138,ed=16,ey=214",
+      "DW,FA_END,reason=SETTLED,round=2,leg=1,aligned=1,l90=982,r90=1104,ed=96,ey=354",
+      "DW,FA_END,reason=SETTLED,round=2,leg=3,aligned=1,l90=1036,r90=1174,ed=-186,ey=314",
+      "DW,FA_END,reason=SETTLED,round=3,leg=1,aligned=1,l90=1012,r90=1138,ed=-52,ey=352",
+      "DW,FA_END,reason=SETTLED,round=3,leg=3,aligned=1,l90=943,r90=1102,ed=200,ey=163",
+      "DW,FA_END,reason=SETTLED,round=4,leg=1,aligned=1,l90=991,r90=1114,ed=51,ey=354",
+      "DW,FA_END,reason=SETTLED,round=4,leg=3,aligned=1,l90=981,r90=1107,ed=92,ey=335",
+      "DW,FA_END,reason=SETTLED,round=5,leg=1,aligned=1,l90=929,r90=1083,ed=280,ey=176",
+      "DW,FA_END,reason=SETTLED,round=5,leg=3,aligned=1,l90=979,r90=1162,ed=-22,ey=86"
+    ],
+    "samples": 472,
+    "e_rms": 0.1253,
+    "e_max": 0.5097,
+    "yaw_max_deg": 359.27,
+    "gz_max_dps": 110.3,
+    "sp_mean_pps": 929.2,
+    "pwm_peak": 527
+  }
+]

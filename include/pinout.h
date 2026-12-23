@@ -12,6 +12,7 @@
 
 #include <stdint.h>
 #include "stm32f4xx.h"
+#include "robot_physics.h"
 
 /* ============================================================================ */
 /* TIMER & MOTOR SYSTEM (TIM2)                                     */
@@ -214,13 +215,5 @@ typedef enum {
 #define LED_ON()                GPIO_RESET_PIN(LED_STATUS_PORT, LED_STATUS_PIN) 
 #define LED_OFF()               GPIO_SET_PIN(LED_STATUS_PORT, LED_STATUS_PIN)
 #define LED_TOGGLE()            GPIO_TOGGLE_PIN(LED_STATUS_PORT, LED_STATUS_PIN)
-
-/* ============================================================================ */
-/* ROBOT PHYSICAL CONSTANTS                                                     */
-/* ============================================================================ */
-
-#define WHEEL_DIAMETER_MM       34.0f
-#define WHEEL_BASE_MM           84.0f
-#define ENCODER_PPR             269
 
 #endif /* PINOUT_H */

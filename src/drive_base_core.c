@@ -2,13 +2,28 @@
 #include <math.h>
 #include <stddef.h>
 
+#if defined(USE_MPROF_CONTROLLER)
+/* Rescaled smooth acceleration/deceleration profile for enc-269 (0.39735 mm/cnt, 130 g):
+ *   ramp_ticks=420 (~2.38 m/s^2 at 1.0 m/s, ~3.57 m/s^2 at 1.5 m/s)
+ *   decel_counts=360 (~143 mm braking window on 5-cell corridor)
+ *   min_decel_win=110 (~44 mm minimum on 1-cell moves)
+ *   min_end_pps=380 (~0.15 m/s brisk glide into FrontAlign instead of crawling) */
+const DriveProfile_Config DriveProfile_CorridorDefault = {
+    420U,   /* ramp_ticks */
+    360L,   /* decel_counts */
+    110L,   /* min_decel_win */
+    0.05f,  /* min_start_frac */
+    380.0f  /* min_end_pps */
+};
+#else
 const DriveProfile_Config DriveProfile_CorridorDefault = {
     180U,   /* ramp_ticks */
-    95L,    /* decel_counts (~38 mm at 269 PPR) */
-    28L,    /* min_decel_win (~11 mm at 269 PPR) */
-    0.05f,  /* min_start_frac */
-    90.0f   /* min_end_pps */
+    95L,    /* decel_counts */
+    25L,    /* min_decel_win */
+    0.03f,  /* min_start_frac */
+    220.0f  /* min_end_pps */
 };
+#endif
 
 const DriveWheel_Config DriveWheel_CorridorDefault = {
     {ONEBOX_DEFAULT_P, ONEBOX_DEFAULT_I, ONEBOX_DEFAULT_D},

@@ -47,9 +47,9 @@ int main(void)
     int16_t pwm_fwd, pwm_rev, pwm_zero;
     float dist_mm, yaw_deg;
 
-    /* 1. Config validation bounds. */
+    /* 1. Config validation bounds (enc-269 defaults: 1350 PPS, 650 permille). */
     assert(FA_ConfigValid(&cfg));
-    assert(cfg.max_pps == 3200U && cfg.max_pwm == 700U);
+    assert(cfg.max_pps == 1350U && cfg.max_pwm == 650U);
     cfg.kp_dist = -1.0f;
     assert(!FA_ConfigValid(&cfg));
     cfg = FA_Default;

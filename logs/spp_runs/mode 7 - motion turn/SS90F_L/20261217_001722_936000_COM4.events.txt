@@ -1,0 +1,2 @@
+2026-12-17T00:17:22.936 TURN,START,kind=1,name=SS90F,dir=1,speed_mm_s=550,max_w_dps=477,alpha_dps2=6200,entry_mm=8,exit_mm=8,target_deg=90,max_pwm=1000,feature=0,side=0,landmark10=0,lead10=0,fl_ref=767,fr_ref=713
+2026-12-17T00:17:25.921 TURN,RESULT,reason=TIMEOUT,kind=1,name=SS90F,dir=1,ms=2900,yaw_cd=3,target_cd=9000,err_cd=8997,dist10=15566,dl=-735,dr=8570,locked=1,run_dist10=15566,triggered=1

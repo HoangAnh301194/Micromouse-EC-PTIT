@@ -440,6 +440,8 @@ The 104529 Motor-ON endurance phase passed 33 software stages with zero TIM11 ga
 
 ## Motor Physics Model v1.0 (`GA12-N20 1500 RPM + TB6612FNG`, nhánh `phys-modeling`)
 
+[Cấu hình vật lý robot](include/robot_physics.h) dùng khối lượng tính toán 120 g (cân được 119 g với pin hiện tại), khoảng cách tâm hai bánh 84 mm và tỷ số truyền 9.6:1. Xem [thông số sau khi thay động cơ và giả thiết tính tải](docs/modeling/MODEL_SPEC.md#cấu-hình-robot-sau-khi-thay-động-cơ).
+
 Mô hình vật lý hộp xám (**Block 02 & 03**) của hai cụm động cơ truyền động được nhận dạng từ thực nghiệm `1 kHz` (`94` file CSV không tải, bánh nhấc khỏi sàn, `PA7` đo `VM` `1 kHz`, encoder bánh `269 PPR`, $D = 34\text{ mm}$):
 
 - **Tài liệu kỹ thuật đầy đủ & dẫn xuất toán học:** [docs/modeling/MODEL_SPEC.md](docs/modeling/MODEL_SPEC.md)

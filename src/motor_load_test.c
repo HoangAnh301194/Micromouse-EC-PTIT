@@ -846,7 +846,7 @@ void MTEST_Tick(void)
         float w_tgt = (float)target_r * (3.14159265f / 180.0f); /* rad/s */
         float v_a = 0.0f, w_a = 0.0f;
         float v_meas_m_s = 0.5f * (sl_f + sr_f) * 0.000397079f; /* D=34mm, 269 PPR */
-        float w_meas_rad_s = gz_dps * (3.14159265f / 180.0f);
+        float w_meas_rad_s = (gz_dps * MPROF_GYRO_Z_SCALE) * (3.14159265f / 180.0f);
         InvDynRef iref;
         InvDynOutput iout;
 

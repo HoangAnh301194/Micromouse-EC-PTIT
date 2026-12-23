@@ -75,10 +75,10 @@ static const MProfSpeedPreset MPROF_PRESETS[MPROF_PRESET_COUNT] = {
         9.00f, 14.0f, 5.50f, 7.50f, 5.00f,
         2.80f, 14.0f, 0.25f, 1.40f
     },
-    /* MPROF_PRESET_FAST: ~0.30 m side SS90 square with cell_mm=60 mm (a_lat = 2.34 m/s^2). */
+    /* MPROF_PRESET_FAST: 1.00 m/s straight (2517 PPS on enc-269). */
     {
         "FAST",
-        0.70f,
+        1.00f,
         2.80f,
         2.60f,
         MPROF_DEG2RAD(600.0f),
@@ -90,10 +90,10 @@ static const MProfSpeedPreset MPROF_PRESETS[MPROF_PRESET_COUNT] = {
         9.00f, 14.0f, 5.50f, 7.50f, 5.00f,
         2.80f, 14.0f, 0.25f, 1.40f
     },
-    /* MPROF_PRESET_SPEED: ~0.30 m side SS90 square with cell_mm=60 mm (a_lat ≈ 2.70 m/s^2). */
+    /* MPROF_PRESET_SPEED: 1.50 m/s straight (3775 PPS on enc-269). */
     {
         "SPEED",
-        0.90f,
+        1.50f,
         3.20f,
         2.90f,
         MPROF_DEG2RAD(720.0f),

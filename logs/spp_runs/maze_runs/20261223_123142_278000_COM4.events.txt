@@ -1,0 +1,8 @@
+2026-12-23T12:31:42.278 MAZE,START,mode=2,size=6,end_mode=1,speed_pps=5000,pwm_max=1000,pwm_reserve=0,pivot_pwm_max=1000,gx1=5,gy1=5,gx2=5,gy2=5,lr=686,rr=707,fast_pps=7000,arc_safe_pps=8000,arc_speed10=3350,recheck=0
+2026-12-23T12:31:42.285 MAZE,WALL_UPDATE,x=0,y=0,dir=1,wall=1
+2026-12-23T12:31:42.289 CELL:0,0,E,0
+2026-12-23T12:31:42.293 MAZE,ARC_ARM,ms=36,x=0,y=0,dir=0,cells=1,off=0,armed=0,reason=UNKNOWN_OR_GOAL,tdir=0
+2026-12-23T12:31:42.298 MAZE,SEG,kind=STRAIGHT,x=0,y=0,dir=0,cells=1,base_pps=5000
+2026-12-23T12:31:42.302 MAZE,STEER_SWITCH,ms=41,x=0,y=0,dir=0,mask=3,prev=0,fusion=1,armed=0,u10=12000,yaw_err10=0
+2026-12-23T12:31:42.405 MAZE,STEER_SWITCH,ms=145,x=0,y=0,dir=0,mask=2,prev=3,fusion=1,armed=0,u10=12000,yaw_err10=116
+2026-12-23T12:31:42.457 MAZE,RESULT,reason=YAW_LIMIT,mode=2,ms=203,steps=0,x=0,y=0,dir=0,solved=0,locked=1,drops=0,ev_drops=0

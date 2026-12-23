@@ -1,0 +1,80 @@
+[
+  {
+    "tag": "DW_SEARCH_T1",
+    "profile": "SEARCH",
+    "trial": 1,
+    "speed_pps": 1130,
+    "reason": "DONE",
+    "dur_ms": 34611,
+    "fa_ends": [
+      "DW,FA_END,reason=SETTLED,round=1,leg=1,aligned=1,l90=921,r90=1159,ed=134,ey=-200",
+      "DW,FA_END,reason=SETTLED,round=1,leg=3,aligned=1,l90=980,r90=1148,ed=5,ey=151",
+      "DW,FA_END,reason=SETTLED,round=2,leg=1,aligned=1,l90=899,r90=1049,ed=439,ey=171",
+      "DW,FA_END,reason=SETTLED,round=2,leg=3,aligned=1,l90=968,r90=1101,ed=138,ey=297",
+      "DW,FA_END,reason=SETTLED,round=3,leg=1,aligned=1,l90=999,r90=1162,ed=-72,ey=186",
+      "DW,FA_END,reason=SETTLED,round=3,leg=3,aligned=1,l90=1011,r90=1144,ed=-62,ey=322",
+      "DW,FA_END,reason=SETTLED,round=4,leg=1,aligned=1,l90=945,r90=1076,ed=254,ey=291",
+      "DW,FA_END,reason=SETTLED,round=4,leg=3,aligned=1,l90=927,r90=1096,ed=255,ey=106",
+      "DW,FA_END,reason=SETTLED,round=5,leg=1,aligned=1,l90=1025,r90=1211,ed=-237,ey=109",
+      "DW,FA_END,reason=SETTLED,round=5,leg=3,aligned=1,l90=975,r90=1161,ed=-10,ey=71"
+    ],
+    "samples": 478,
+    "e_rms": 0.0958,
+    "e_max": 0.2603,
+    "yaw_max_deg": 279.95,
+    "gz_max_dps": 76.9,
+    "sp_mean_pps": 920.6,
+    "pwm_peak": 496
+  },
+  {
+    "tag": "DW_FAST_T1",
+    "profile": "FAST",
+    "trial": 1,
+    "speed_pps": 2517,
+    "reason": "DONE",
+    "dur_ms": 26403,
+    "fa_ends": [
+      "DW,FA_END,reason=SETTLED,round=1,leg=1,aligned=1,l90=1048,r90=1189,ed=-246,ey=308",
+      "DW,FA_END,reason=SETTLED,round=1,leg=3,aligned=1,l90=1039,r90=1188,ed=-223,ey=270",
+      "DW,FA_END,reason=SETTLED,round=2,leg=1,aligned=1,l90=1015,r90=1161,ed=-108,ey=268",
+      "DW,FA_END,reason=SETTLED,round=2,leg=3,aligned=1,l90=967,r90=1118,ed=103,ey=216",
+      "DW,FA_END,reason=SETTLED,round=3,leg=1,aligned=1,l90=914,r90=1173,ed=123,ey=-297",
+      "DW,FA_END,reason=SETTLED,round=3,leg=3,aligned=1,l90=1030,r90=1162,ed=-147,ey=336",
+      "DW,FA_END,reason=SETTLED,round=4,leg=1,aligned=1,l90=966,r90=1196,ed=-60,ey=-121",
+      "DW,FA_END,reason=SETTLED,round=4,leg=3,aligned=1,l90=1003,r90=1159,ed=-75,ey=218",
+      "DW,FA_END,reason=SETTLED,round=5,leg=1,aligned=1,l90=945,r90=1144,ed=103,ey=-9",
+      "DW,FA_END,reason=SETTLED,round=5,leg=3,aligned=1,l90=1016,r90=1160,ed=-109,ey=277"
+    ],
+    "samples": 217,
+    "e_rms": 0.2466,
+    "e_max": 0.5901,
+    "yaw_max_deg": 247.55,
+    "gz_max_dps": 178.4,
+    "sp_mean_pps": 1972.4,
+    "pwm_peak": 723
+  },
+  {
+    "tag": "DW_SPEED_T1",
+    "profile": "SPEED",
+    "trial": 1,
+    "speed_pps": 3775,
+    "reason": "PIVOT_ENCODER",
+    "dur_ms": 21212,
+    "fa_ends": [
+      "DW,FA_END,reason=SETTLED,round=2,leg=3,aligned=1,l90=901,r90=1185,ed=133,ey=-417",
+      "DW,FA_END,reason=SETTLED,round=3,leg=1,aligned=1,l90=912,r90=1165,ed=145,ey=-274",
+      "DW,FA_END,reason=SETTLED,round=3,leg=3,aligned=1,l90=969,r90=1142,ed=45,ey=122",
+      "DW,FA_END,reason=SETTLED,round=4,leg=1,aligned=1,l90=980,r90=1159,ed=-18,ey=104",
+      "DW,FA_END,reason=SETTLED,round=4,leg=3,aligned=1,l90=890,r90=1117,ed=309,ey=-186",
+      "DW,FA_END,reason=WALL_LOST,round=5,leg=1,aligned=0,l90=2,r90=9,ed=0,ey=0",
+      "DW,FA_END,reason=WALL_LOST,round=5,leg=3,aligned=0,l90=60,r90=44,ed=0,ey=0"
+    ],
+    "samples": 164,
+    "e_rms": 0.5155,
+    "e_max": 1.0293,
+    "yaw_max_deg": 278.62,
+    "gz_max_dps": 653.0,
+    "sp_mean_pps": 2519.9,
+    "pwm_peak": 1000
+  }
+]
