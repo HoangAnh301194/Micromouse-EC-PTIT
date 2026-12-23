@@ -46,7 +46,7 @@ typedef struct {
     float gyro_rate_kp;
     float heading_kp;
     uint16_t max_pwm;
-    uint8_t measured_brake; /* Opt-in MazeRun MProf SS90E/SS90F. */
+    uint8_t measured_brake; /* Shared measured MProf braking / terminal settle. */
 } TurnArc_Config;
 
 typedef enum {
@@ -84,8 +84,20 @@ void TurnArc_GetPreset(uint8_t kind, int8_t dir, TurnArc_Config *out);
 uint8_t TurnArc_GetMaze90Config(uint8_t kind, int8_t dir, float mode_mm_s,
                                uint8_t chained, uint8_t mprof, TurnArc_Config *out);
 
+/* Shared Mode 5 / Mode 7 path presets and ideal kinematic integration.
+ * The model is not physical acceptance; it uses the very same 1 ms law. */
+void TurnArc_GetPathPreset(uint8_t kind, int8_t dir, TurnArc_Config *out);
+typedef struct { float s_mm, yaw_deg, gz_dps, forward_mm, left_mm; } TurnArc_IdealPose;
+uint8_t TurnArc_IdealStep(TurnArc_State *s, const TurnArc_Config *c,
+                          TurnArc_IdealPose *p, float dt_s);
+uint8_t TurnArc_PathModel(const TurnArc_Config *c, TurnArc_IdealPose *p);
+uint8_t TurnArc_PathTrackingOK(const TurnArc_State *s,const TurnArc_Config *c,
+                               float dist_mm,float planned_mm);
+uint8_t TurnArc_PathExitOK(const TurnArc_State *s,const TurnArc_Config *c,
+                           float dx_mm,float dy_mm);
+
 /* Convert nominal differential to measured B_eff, preserving common speed.
- * Apply once to already wheel-limited references, only for measured SS90. */
+ * Apply once to already wheel-limited references, only for measured MProf arcs. */
 void TurnArc_MProfWheelRefs(const TurnArc_Config *c, float *left_pps, float *right_pps);
 
 /* Measured mode may not treat distance fallback as angular success. */

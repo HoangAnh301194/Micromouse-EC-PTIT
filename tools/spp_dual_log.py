@@ -671,7 +671,7 @@ class DualSessionLog:
                 self._maze_event_file=self.paths["DIAG"].with_suffix(".events.txt").open("x",encoding="utf-8",buffering=1)
                 self._maze_event_file.write(f"{host_time or datetime.now().isoformat()} {line}\n")
             return
-        if line.startswith(("DIAG_REC,","DIAG,REC_START,","DIAG,CHAIN_PLAN,","DIAG,REC_RESULT,")):
+        if line.startswith(("DIAG_REC,","DIAG,REC_START,","DIAG,CHAIN_PLAN,","DIAG,PATH_CFG,","DIAG,PATH_ARC_RESULT,","DIAG,PATH_ARC_EXIT,","DIAG,REC_RESULT,")):
             if self.active_sensor=="DIAG" and self._streaming and self._maze_event_file:
                 self._maze_event_file.write(f"{host_time or datetime.now().isoformat()} {line}\n")
             return

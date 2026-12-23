@@ -1,6 +1,6 @@
 # MProf — checklist đồng bộ và nghiệm thu motion trên robot enc-269
 
-**Phạm vi bản đồng bộ:** Straight, Pivot 90/180, Front Align hữu hạn và SS90E/F MProf dùng chung lõi tham chiếu/điều kiện kết thúc. Mode 7 và MazeRun vẫn có shell điều phối, điểm vào/ra và bảo vệ nhiệm vụ khác nhau. Diagonal/Mode 5 path executor chưa đồng bộ.
+**Phạm vi bản đồng bộ:** Straight, Pivot 90/180, Front Align hữu hạn và SS90E/F MProf dùng chung lõi tham chiếu/điều kiện kết thúc. Mode 7 và MazeRun vẫn có shell điều phối, điểm vào/ra và bảo vệ nhiệm vụ khác nhau. Diagonal và Mode 5 dùng chung lõi PATH_MPROF, preset và mô hình hình học của cung; khác planner, layout và guard map.
 
 **Mục tiêu:** kiểm chứng từng primitive trên Dashboard (Mode 7 System Test), sau đó kiểm chứng chính primitive đó trong MazeRun. Không gọi kết quả mô phỏng/native là nghiệm thu robot thật. Các ngưỡng dưới đây là **mục tiêu nghiệm thu thực nghiệm đề xuất**, không phải các ngưỡng fault hiện có trong firmware.
 
@@ -92,7 +92,13 @@ Menu: `Motion Turn ▾` → chọn `Chiều: Trái (+1)` (bỏ tích = phải �
 - [ ] Với map cũ đã bị ghi sai: export bản sao; nếu cần thì người vận hành Reset Map, dò lại theo thực tế. Không coi tường do robot tự ghi là ground truth.
 - [ ] So lần chạy cùng layout với / không tick `Run Slow: Đo lại tường từng ô`, chú ý option này chủ động thay đổi lookahead; ghi rõ recheck=0/1.
 - [ ] Không tăng speed quá 1 mức hoặc thay nhiều PID cùng lúc. Nếu một primitive fail, quay lại bài riêng biệt, lưu log, chỉnh và lặp toàn bộ bài bị ảnh hưởng.
-- [ ] Mode 5 Speedrun / diagonal để sau: `Motion Turn ▾` → `Diag Straight`, SD45 In/DS45 Out, SD135 In/DS135 Out, DD90 theo các hướng. Hiệu chuẩn diagonal riêng (Diag F/R ±10, ±5, 0), kiểm nghiệm từng motion rồi nối path. Chỉ chạy Mode 5 khi kiểm chứng parity path-controller riêng, clearance, heading/pose; lỗi PATH_ARC_EXIT trước đây không được xem là đã chữa chỉ nhờ sửa SS90E/F.
+### P1 — Diagonal và Mode 5 (sau khi P0 đạt)
+- [ ] Calibration Hub: Diag F/R 0, ±5, ±10 mm; 5 sweep/nhãn, giữ đúng pha trụ và hướng, có ảnh/thước. Dữ liệu LUT chỉ dùng phân tích ngoại tuyến; không tự bật correction vị trí trụ khi chưa có offset vật lý hợp lệ.
+- [ ] Mode 7 → Motion Turn → Diag Straight: post_en=1, variant=2, chain=0, offset=0, heading_kp=45, gyro_kd=5, cap=2500 PPS; tốc độ bằng leg được in trong MAZE,PATH_PLAN (mặc định P1 khởi đầu khoảng 620 PPS ≈246 mm/s; tăng dần, không vượt 560 mm/s khi đối chiếu Mode 5). 2 và 4 half-cells (254,6 / 509,1 mm), 5 lượt mỗi hướng. Sau đó thử offset ±5 rồi ±10 ở đoạn trống an toàn. So sánh cross, yaw, sự kiện recovery/priority/blocked, speed ref/actual; cuối |cross|≤3 mm, |yaw|≤2° theo log và đo độc lập.
+- [ ] Motion Turn: SS180 (273,3 mm/s), SD45/DS45 (246,4 mm/s), SD135/DS135 (225 mm/s), DD90 (230 mm/s), mỗi hướng 5 lượt. Dùng preset firmware đọc lại; với cung từ trạng thái đang chạy phải bố trí lead/landmark phù hợp. Direct arc bắt đầu từ nghỉ chỉ là test sơ bộ. Thu TURN_CSV + TURN,ARC_POSE + TURN,RESULT; cần exit_reason=1 (yaw/gz), không chấp nhận distance fallback, |yaw error|≤1,5°, |gyro|≤45°/s và đo pose ra cung. Guard mô hình là 20 mm endpoint (30 mm cho SD135/DS135), không phải mục tiêu sai số thực nghiệm; mục tiêu thử ban đầu ≤10 mm, không cọ tường. SS180 khoảng cách dọc ngang hai lane phải gần 180 mm.
+- [ ] Diag Straight: chain=1 và 2, variant=2, offset=0, post_en=1, 2 rồi 4 half-cells, tốc độ ≥620 PPS, mỗi hướng 5 lượt. Layout cardinal 90 mm → SD45 → diagonal → DS45 cùng chiều → cardinal 90 mm; kiểm tra `DIAG,CHAIN_PLAN` trước khi đặt vạch, không dùng vạch hình học phiên bản cũ. Mỗi `DIAG,PATH_ARC_EXIT` phải exit_reason=1, pose đúng, không có ARC_ENTRY/ARC_TRACKING/ARC_EXIT/END_NOT_SETTLED.
+- [ ] Mode 5: map đã nghiệm thu và backup, tốc độ thấp trước, xác định đường có diagonal từ MAZE,PATH_PLAN. 3 lượt liên tiếp mỗi hướng/route; kiểm tra MAZE,PATH_CFG law=SHARED_MPROF_PATH_V1, PATH_ARC_EXIT, DB_SAMPLE, PATH_DONE. Không có PATH_CLEARANCE, PATH_FRONT_NEAR, PATH_ARC_ENTRY/EXIT/TRACKING, DIAG_RECOVERY_TIMEOUT. Nếu không có đường smooth hợp lệ, planner được phép dùng primitive cardinal thay thế (không ép đi chéo). Chỉ tăng tốc khi cả pose, map, guard và tính liên tục đạt.
+- [ ] Nếu fail: giữ nguyên log + ảnh map + SHA; không nới guard. PATH_FAULT heading_err100 đã đổi sang hướng **ra cung**, không phải hướng vào. PATH_ARC_FAULT có yaw mục tiêu/đo, exit reason và dx/dy, phân biệt lỗi yaw với sai vị trí thực. Mode 7 fixture không có guard map nên luôn thử ở layout an toàn trước.
 
 ## 8. Thu log và kết luận
 
@@ -101,7 +107,7 @@ Dashboard tự lưu dưới `logs/spp_runs/` trong repo. Double Wall, Front Alig
 - Straight: `mode 7 - ir test - double wall/{center_calibration,multi_box_forward}/` (thư mục con số cells/rounds).
 - FA: `mode 7 - ir test - front align/{center_calibration,align}/`.
 - Pivot: `Mode 7 - MPU Test - Pivot ... - <timestamp>_<COM>/continuous_data.csv`.
-- Arc: `mode 7 - motion turn/{SS90E_L,SS90E_R,SS90F_L,SS90F_R,...}/`.
+- Arc: `mode 7 - motion turn/{SS90E_L,SS90E_R,SS90F_L,SS90F_R,...}/`. Diag Straight: `mode 7 - motion turn/DIAG_<n>hc/` (CSV + .events.txt, DIAG_REC, PATH_CFG, PATH_ARC_EXIT). Với chain, dùng `DIAG_REC rem100` theo leg thay vì `DIAG_CSV rem` tính từ chiều dài diagonal đơn.
 - Maze: `maze_runs/<timestamp>_<COM>.csv`, `.events.txt`, `.debug.csv` (đầy đủ 3 file). Đối chiếu `DEBUG_END,unsent/live_drops`, RESULT drops/ev_drops; 200 Hz chỉ lưu burst gần lỗi, không được coi là cả lượt. Nếu thiếu dữ liệu ghi rõ.
 - [ ] Lưu ảnh map thật, video/thước endpoint và log nguyên bản, kèm bảng kết quả:
 
@@ -118,4 +124,4 @@ Dashboard tự lưu dưới `logs/spp_runs/` trong repo. Double Wall, Front Alig
 
 ### Trạng thái bản này (cloud)
 
-Build cả hai firmware PASS (MProf RAM 88,2%, Flash ứng dụng 79,0%). Native đồng bộ Straight, Pivot, FA + assist, SS90E/F và projection, map/LC replay, logger + wheel plot PASS. Chưa nạp và chưa nghiệm thu phần cứng. Fa/Turn custom config có phạm vi RAM như mô tả; diagonal và Mode 5 smooth trajectory chưa đồng bộ. Kiểm tra ngay theo thứ tự LC → Straight SEARCH → Pivot → FA hữu hạn → SS90E/F → ghép motion → Maze Mode2/3/4 khi có robot, không thay toàn bộ PID cùng lúc.
+Build cả hai firmware PASS (MProf RAM 88,2%, Flash ứng dụng 79,0%). Native đồng bộ Straight, Pivot, FA + assist, SS90E/F và projection, map/LC replay, logger + wheel plot PASS. Chưa nạp và chưa nghiệm thu phần cứng. FA/Turn custom config có phạm vi RAM như mô tả. Build P1 cả hai env PASS, MProf RAM 115696/131072 (88,3%), Flash ứng dụng 209804/262144 (80,0%). P1 diagonal/Mode 5 đã chia sẻ lõi path (native test `mprof_path_native_test.c`: 6 cung × 2 hướng, 24 lượt lag lý tưởng 20/30 ms, planner, entry/exit guards), nhưng chưa nghiệm thu phần cứng. Kiểm tra ngay theo thứ tự LC → Straight SEARCH → Pivot → FA hữu hạn → SS90E/F → ghép motion → Maze Mode2/3/4 khi có robot, không thay toàn bộ PID cùng lúc.

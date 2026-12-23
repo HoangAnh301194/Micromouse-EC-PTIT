@@ -65,6 +65,9 @@ static uint8_t front_near, arc_started, approach_lc_flash;
 static float start_yaw, previous_yaw, arc_start_mm, brake_target_counts;
 /* Curve-only pose projection; post-arc stopping distance is deliberately separate. */
 static float arc_track_last_mm,arc_track_forward_mm,arc_track_out_mm;
+#if defined(USE_MPROF_CONTROLLER)
+static TurnArc_IdealPose test_path_model;
+#endif
 
 static uint32_t lock(void) { uint32_t x = __get_PRIMASK(); __disable_irq(); return x; }
 static void unlock(uint32_t x) { if (!x) __enable_irq(); }
@@ -81,7 +84,7 @@ static void get_test_preset(uint8_t kind, int8_t dir, TurnArc_Config *out)
         if (TurnArc_GetMaze90Config(kind, dir, mode_speed, 0U, 1U, out)) return;
     }
 #endif
-    TurnArc_GetPreset(kind, dir, out);
+    TurnArc_GetPathPreset(kind, dir, out);
 }
 
 static void ensure_cfg(void)
@@ -277,6 +280,11 @@ void TA_Start(const ModeMenu *menu, uint8_t resources, uint32_t now)
         }
     }
 
+#if defined(USE_MPROF_CONTROLLER)
+    if(cfg.kind>=TURN_ARC_SS180 && !TurnArc_PathModel(&cfg,&test_path_model)){
+        BT_SendString("TURN,REJECT,reason=PATH_MODEL_INVALID\r\n");return;
+    }
+#endif
     uint32_t x = lock();
     if (!Motor_OneBoxUnlockOutputs()) {
         unlock(x);
@@ -530,6 +538,13 @@ void TA_Tick(void)
             TurnArc_ProjectDelta(dist_mm-arc_track_last_mm,prev_rel_yaw,arc.rel_yaw_deg,cfg.dir,
                                  &arc_track_forward_mm,&arc_track_out_mm);
             arc_track_last_mm=dist_mm;
+#if defined(USE_MPROF_CONTROLLER)
+            if(cfg.kind>=TURN_ARC_SS180){
+                if(!TurnArc_PathTrackingOK(&arc,&cfg,dist_mm-arc_start_mm,test_path_model.s_mm)){
+                    stop("ARC_POSITION",1U);return;
+                }
+            }else
+#endif
             if(dist_mm<arc_start_mm-2.0f || arc_track_out_mm>TURN_ARC_OUT_MAX_MM){
                 stop("ARC_POSITION",1U);return;
             }
@@ -541,6 +556,13 @@ void TA_Tick(void)
             return;
         }
         if (arc.done) {
+#if defined(USE_MPROF_CONTROLLER)
+            if(cfg.kind>=TURN_ARC_SS180){
+                stop(TurnArc_PathExitOK(&arc,&cfg,arc_track_forward_mm-test_path_model.forward_mm,
+                    arc_track_out_mm-cfg.dir*test_path_model.left_mm)?"DONE":"ARC_EXIT_POSE",1U);
+                return;
+            }
+#endif
             stop(TurnArc_ExitSettled(&arc, &cfg) ? "DONE" : "ARC_EXIT_POSE", 1U);
             return;
         }
@@ -674,10 +696,10 @@ uint8_t TA_Consume(char c, const ModeMenu *m, uint32_t now)
             values[8] / 100.0f,
             values[9] / 100.0f,
             (uint16_t)values[10],
-            0U /* legacy mode; MProf SS90 selected below */
+            0U /* legacy mode; MProf law selected below */
         };
 #if defined(USE_MPROF_CONTROLLER)
-        next.measured_brake = next.kind == TURN_ARC_SS90E || next.kind == TURN_ARC_SS90F;
+        next.measured_brake = 1U;
 #endif
         TA_Course plan = {(uint8_t)values[11], (uint8_t)values[12],
                           (uint16_t)values[13], (uint16_t)values[14]};

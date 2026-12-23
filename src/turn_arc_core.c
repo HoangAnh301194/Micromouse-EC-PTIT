@@ -148,8 +148,7 @@ uint8_t TurnArc_GetMaze90Config(uint8_t kind, int8_t dir, float mode_mm_s,
 
 void TurnArc_MProfWheelRefs(const TurnArc_Config *c, float *left_pps, float *right_pps)
 {
-    if (!c || !left_pps || !right_pps || !c->measured_brake ||
-        (c->kind != TURN_ARC_SS90E && c->kind != TURN_ARC_SS90F)) return;
+    if (!c || !left_pps || !right_pps || !c->measured_brake) return;
     float mid_ref = 0.5f * (*left_pps + *right_pps);
     float diff_ref = 0.5f * (*right_pps - *left_pps) * (77.3f / 84.0f);
     *left_pps = mid_ref - diff_ref;
@@ -381,4 +380,65 @@ uint8_t TurnArc_Step(TurnArc_State *s,
     }
 
     return 1U;
+}
+
+/* A single kinematic model for the route planner and diagonal chain fixture.
+ * In measured mode the commanded speed changes during braking/settling;
+ * integrating the old constant-speed nominal geometry would be inconsistent. */
+uint8_t TurnArc_IdealStep(TurnArc_State *s,const TurnArc_Config *c,
+                          TurnArc_IdealPose *p,float dt_s)
+{
+    if(!p || !TurnArc_Step(s,c,p->s_mm,p->yaw_deg,p->gz_dps,dt_s) || s->timed_out)
+        return 0U;
+    if(s->done) return 1U;
+    float w=s->w_cmd_dps, ds=(c->measured_brake?s->v_ref_mm_s:c->speed_mm_s)*dt_s;
+    if(c->measured_brake){
+        /* Inverse of nominal wheel conversion, including wheel-limit clipping.
+         * The real MProf wheel differential is then scaled by measured B_eff. */
+        ds=0.5f*(s->left_ref_pps+s->right_ref_pps)/TURN_ARC_COUNTS_PER_MM*dt_s;
+        w=(s->right_ref_pps-s->left_ref_pps)/(TURN_ARC_COUNTS_PER_MM*
+            TURN_ARC_WHEEL_BASE_MM*TURN_ARC_DEG_TO_RAD_F);
+    }
+    float delta=w*dt_s, mid=(p->yaw_deg+0.5f*delta)*TURN_ARC_DEG_TO_RAD_F;
+    p->forward_mm+=ds*cosf(mid);p->left_mm+=ds*sinf(mid);
+    p->yaw_deg+=delta;p->gz_dps=w;p->s_mm+=ds;
+    return 1U;
+}
+uint8_t TurnArc_PathModel(const TurnArc_Config *c,TurnArc_IdealPose *p)
+{
+    if(!p || !TurnArc_ConfigValid(c))return 0U;
+    *p=(TurnArc_IdealPose){0};
+    TurnArc_State s;TurnArc_Start(&s,c,0.0f);
+    float dt=c->measured_brake?TURN_ARC_DT_S:0.002f;
+    for(unsigned i=0;i<5000U;i++){
+        if(!TurnArc_IdealStep(&s,c,p,dt))return 0U;
+        if(s.done)return TurnArc_ExitSettled(&s,c);
+    }
+    return 0U;
+}
+void TurnArc_GetPathPreset(uint8_t kind,int8_t dir,TurnArc_Config *out)
+{
+    TurnArc_GetPreset(kind,dir,out);
+#if defined(USE_MPROF_CONTROLLER)
+    if(!out || kind<TURN_ARC_SS180 || kind>=TURN_ARC_KIND_COUNT)return;
+    out->measured_brake=1U;
+    /* 273.3 mm/s is the measured-law ideal 180 mm lane fit (native model).
+     * No iterative geometry simulation inside the 1 kHz leg transition.
+     * Planner revalidates the lane pitch whenever the model changes. */
+    if(kind==TURN_ARC_SS180)out->speed_mm_s=273.3f;
+#endif
+}
+uint8_t TurnArc_PathTrackingOK(const TurnArc_State *s,const TurnArc_Config *c,
+                               float dist_mm,float planned_mm)
+{
+    return s && c && isfinite(dist_mm) && isfinite(planned_mm) &&
+        !s->timed_out && dist_mm>=-2.0f && dist_mm<=planned_mm+30.0f &&
+        c->dir*s->rel_yaw_deg>=-8.0f && c->dir*s->angle_error_deg>=-8.0f;
+}
+uint8_t TurnArc_PathExitOK(const TurnArc_State *s,const TurnArc_Config *c,
+                           float dx_mm,float dy_mm)
+{
+    if(!TurnArc_ExitSettled(s,c))return 0U;
+    float max_err2=(c->kind==TURN_ARC_SD135 || c->kind==TURN_ARC_DS135)?900.0f:400.0f;
+    return dx_mm*dx_mm+dy_mm*dy_mm<=max_err2 && fabsf(s->angle_error_deg)<=6.0f;
 }

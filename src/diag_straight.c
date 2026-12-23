@@ -15,6 +15,9 @@
 #include "turn_arc_core.h"
 #include "diagonal_bench.h"
 #include "flash_storage.h"
+#if defined(USE_MPROF_CONTROLLER)
+#include "path_motion_core.h"
+#endif
 #endif
 #include "encoder_onebox.h"
 #include "mode_test_resources.h"
@@ -102,6 +105,11 @@ static uint32_t test_scan,test_drops;
 static int32_t test_prev_sum;
 static float test_x,test_y,test_s,test_prev_h,test_cross,test_rem,test_base,test_arc_s;
 static float test_corridor_scale;
+#if defined(USE_MPROF_CONTROLLER)
+static float test_leg_s,test_arc_result_s;
+typedef struct { uint8_t pending,stage,kind,exit_reason,settle; float dx,dy,err,dist; } TestArcEvent;
+static volatile TestArcEvent test_arc_event;
+#endif
 static float test_sd_x,test_sd_y,test_ds_x,test_ds_y,test_arc_len[2];
 static uint16_t test_adc[6];
 #define DT_RAD 0.01745329252f
@@ -199,23 +207,26 @@ uint8_t DIAG_SuppressKey(void)
  * Local coordinates +x right, +y forward. No map clearance is available
  * in this test: run in a clear fixture first; never assume a maze fit. */
 static uint8_t diag_arc_model(uint8_t kind,int8_t dir,float heading,float *x,float *y,float *len){
-    TurnArc_Config c;TurnArc_State a;TurnArc_GetPreset(kind,dir,&c);
-    TurnArc_Start(&a,&c,-heading);
-    float d=0,yaw=-heading;
-    for(unsigned i=0;i<2000;i++){
-        if(!TurnArc_Step(&a,&c,d,yaw,a.w_cmd_dps,0.002f)||a.timed_out)return 0;
-        if(a.done){*len=d;return 1;}
-        float w=a.w_cmd_dps*0.002f,ds=c.speed_mm_s*0.002f,h=-(yaw+0.5f*w)*DT_RAD;
-        *x+=ds*sinf(h);*y+=ds*cosf(h);yaw+=w;d+=ds;
-    }
-    return 0;
+    TurnArc_Config c;TurnArc_GetPathPreset(kind,dir,&c);
+    TurnArc_IdealPose p;
+    if(!TurnArc_PathModel(&c,&p))return 0U;
+    float h=heading*DT_RAD;
+    *x+=p.forward_mm*sinf(h)-p.left_mm*cosf(h);
+    *y+=p.forward_mm*cosf(h)+p.left_mm*sinf(h);
+    *len=p.s_mm;
+    return 1U;
 }
 static int8_t diag_dir(void){return cfg.chain==2U?1:-1;}
 static float diag_length(void){return cfg.half_cells*180.0f*DIAG_HALF_CELL_SCALE;}
 static void diag_begin_arc(uint8_t kind,float h){
-    TurnArc_GetPreset(kind,diag_dir(),&test_ac);
+    TurnArc_GetPathPreset(kind,diag_dir(),&test_ac);
     TurnArc_Start(&test_arc,&test_ac,DriveHeading_WrapDeg(start_yaw-h));
     test_arc_s=test_s;
+#if defined(USE_MPROF_CONTROLLER)
+    test_leg_s=test_s;
+    DB_Reset(&test_db);DB_RecoveryReset(&test_rec);
+    test_out=(DB_Output){0};test_ro=(DB_RecoveryOutput){0};
+#endif
     test_stage=kind==TURN_ARC_SD45?1U:3U;
     test_resume_ramp=0U;
 }
@@ -296,6 +307,10 @@ void DIAG_Start(const ModeMenu *menu, uint8_t resources, uint32_t now)
     test_stage=cfg.chain?0:2;test_near=test_resume_ramp=0U;test_scan=test_drops=0;test_prev_sum=0;
     test_x=cfg.offset_mm;test_y=test_s=test_prev_h=test_cross=test_rem=test_base=test_arc_s=0;
     test_corridor_scale=1.0f;
+#if defined(USE_MPROF_CONTROLLER)
+    test_leg_s=test_arc_result_s=0.0f;test_arc_event.pending=0U;
+    TurnArc_Reset(&test_arc);
+#endif
     timeout+=cfg.chain?6000U:0U;
 #endif
     phase = 2U;
@@ -308,6 +323,10 @@ void DIAG_Start(const ModeMenu *menu, uint8_t resources, uint32_t now)
 #ifdef DIAG_TEST_RECOVERY
     BT_Printf("DIAG,REC_START,schema=%u,variant=%u,chain=%u,offset100=%ld,ir=%u,front_on=%u\r\n",
               DB_SCHEMA,cfg.variant,cfg.chain,(long)lroundf(cfg.offset_mm*100),cfg.post_en,DB_DIAG_TEST_FRONT_ON);
+#if defined(USE_MPROF_CONTROLLER)
+    BT_Printf("DIAG,PATH_CFG,law=SHARED_MPROF_PATH_V1,method=%u,variant=%u,hkp100=%ld,gkd100=%ld,cap=%ld,measured_brake=1\r\n",
+        cfg.post_en?2U:0U,cfg.variant,(long)lroundf(cfg.heading_kp*100),(long)lroundf(cfg.gyro_kd*100),(long)lroundf(cfg.cap_pps));
+#endif
     if(cfg.chain)BT_Printf("DIAG,CHAIN_PLAN,sd_x100=%ld,sd_y100=%ld,ds_x100=%ld,ds_y100=%ld,approach_mm=90,exit_mm=90\r\n",(long)lroundf(test_sd_x*100),(long)lroundf(test_sd_y*100),(long)lroundf(test_ds_x*100),(long)lroundf(test_ds_y*100));
 #endif
 }
@@ -334,18 +353,46 @@ static void diag_shared_tick(float yaw_deg,float gz_dps){
     float sl=Encoder_GetLeftSpeedPPS(),sr=Encoder_GetRightSpeedPPS();
     test_corridor_scale=1.0f;
     if(test_stage==1||test_stage==3){
+#if defined(USE_MPROF_CONTROLLER)
+        float hd=(test_stage==1?-45.0f:-90.0f)*diag_dir();
+        float fx=sinf(hd*DT_RAD),fy=cosf(hd*DT_RAD);
+        float ex=(test_stage==1?test_sd_x:test_ds_x)-test_x;
+        float ey=(test_stage==1?test_sd_y:test_ds_y)-test_y;
+        test_cross=ey*fx-ex*fy;test_rem=ex*fx+ey*fy;
+
+        uint8_t was_terminal=test_arc.terminal_settle;
+#endif
         if(!TurnArc_Step(&test_arc,&test_ac,test_s-test_arc_s,yaw_deg,gz_dps,TURN_ARC_DT_S) ||
-           test_arc.timed_out || test_ac.dir*test_arc.rel_yaw_deg<-8 ||
-           test_ac.dir*test_arc.angle_error_deg<-8 ||
-           test_s-test_arc_s>test_arc_len[test_stage==1?0:1]+30){stop("ARC_TRACKING",1);return;}
+           !TurnArc_PathTrackingOK(&test_arc,&test_ac,test_s-test_arc_s,test_arc_len[test_stage==1?0:1])){
+            stop("ARC_TRACKING",1);return;}
+#if defined(USE_MPROF_CONTROLLER)
+        if(!was_terminal&&test_arc.terminal_settle)MProfDrive_ResetYawIntegral();
+#endif
         if(test_arc.done){
+#if defined(USE_MPROF_CONTROLLER)
+            test_arc_result_s=test_s-test_arc_s;
+#endif
             float x=test_stage==1?test_sd_x:test_ds_x,y=test_stage==1?test_sd_y:test_ds_y;
-            if((test_x-x)*(test_x-x)+(test_y-y)*(test_y-y)>400 ||
-               fabsf(test_arc.angle_error_deg)>6){stop("ARC_EXIT",1);return;}
-            test_stage++;test_base=test_ac.speed_mm_s;
+#if defined(USE_MPROF_CONTROLLER)
+            if(test_arc_event.pending)test_drops++;
+            else test_arc_event=(TestArcEvent){1,test_stage,test_ac.kind,test_arc.exit_reason,
+                test_arc.terminal_settle,x-test_x,y-test_y,test_arc.angle_error_deg,test_arc_result_s};
+#endif
+            if(!TurnArc_PathExitOK(&test_arc,&test_ac,test_x-x,test_y-y)){stop("ARC_EXIT",1);return;}
+            test_stage++;
+#if defined(USE_MPROF_CONTROLLER)
+            test_base=fmaxf(0.0f,0.5f*(sl+sr)/TURN_ARC_COUNTS_PER_MM);
+            test_leg_s=test_s;test_resume_ramp=0U;
+            test_out=(DB_Output){0};test_ro=(DB_RecoveryOutput){0};
+#else
+            test_base=test_ac.speed_mm_s;
+#endif
             DB_Reset(&test_db);DB_RecoveryReset(&test_rec);return;
         }
         last_ref_l=test_arc.left_ref_pps;last_ref_r=test_arc.right_ref_pps;
+#if defined(USE_MPROF_CONTROLLER)
+        TurnArc_MProfWheelRefs(&test_ac,&last_ref_l,&last_ref_r);
+#endif
         last_yaw_err=test_arc.angle_error_deg;last_steer_h=last_steer_p=last_steer_u=0;
     }else{
         float hd=cfg.chain?(test_stage==0?0:(test_stage==2?-45.0f*diag_dir():-90.0f*diag_dir())):0;
@@ -363,20 +410,47 @@ static void diag_shared_tick(float yaw_deg,float gz_dps){
         float end=cfg.chain&&test_stage!=4?246.4f:0;
         unsigned method=(test_stage==2&&cfg.post_en)?2U:0U;
         test_ro = DB_DiagTestStep(&test_db, &test_rec, &test_out, method, cfg.variant,
-                                 v.scan_count, a, test_s, test_rem, test_cross, herr, gz_dps);
+                                 v.scan_count, a,
+#if defined(USE_MPROF_CONTROLLER)
+                                 test_s-test_leg_s,
+#else
+                                 test_s,
+#endif
+                                 test_rem, test_cross, herr, gz_dps);
         if(test_ro.timeout){stop("RECOVERY_TIMEOUT",1);return;}
         if(test_rem<=0){
             if(!end){
+#if defined(USE_MPROF_CONTROLLER)
+                if(!PathMotion_EndOK(test_cross,herr,&test_out,&test_ro))
+#else
                 if(fabsf(test_cross)>3||fabsf(herr)>2||test_ro.blocked||test_out.entry_blocked)
+#endif
                     stop("END_NOT_SETTLED",1);
                 else stop("DONE",1);
                 return;
             }
             float speed=0.5f*(sl+sr)/TURN_ARC_COUNTS_PER_MM;
+#if defined(USE_MPROF_CONTROLLER)
+            if(!PathMotion_ArcEntryOK(speed,end,test_cross,herr,gz_dps,&test_out,&test_ro)){
+#else
             if(test_out.entry_blocked||test_ro.blocked||fabsf(test_cross)>12||fabsf(herr)>5||fabsf(gz_dps)>30||
-               speed<0.75f*end||speed>1.25f*end){stop("ARC_ENTRY",1);return;}
+               speed<0.75f*end||speed>1.25f*end){
+#endif
+                stop("ARC_ENTRY",1);return;}
             diag_begin_arc(test_stage==0?TURN_ARC_SD45:TURN_ARC_DS45,hd);return;
         }
+#if defined(USE_MPROF_CONTROLLER)
+        uint8_t diagonal=test_stage==2U;
+        float max_speed=(float)cfg.speed_pps/TURN_ARC_COUNTS_PER_MM;
+        if(cfg.chain&&!diagonal)max_speed=fminf(max_speed,246.4f);
+        PathMotion_Refs refs=PathMotion_StraightStep(test_rem,test_cross,herr,start_yaw-hd,
+            yaw_deg,gz_dps,max_speed,end,test_stage==0U,
+            diagonal,cfg.heading_kp,cfg.gyro_kd,cfg.cap_pps,
+            diagonal?&test_out:0,diagonal?&test_ro:0,&test_resume_ramp,&test_base);
+        last_ref_l=refs.left_pps;last_ref_r=refs.right_pps;
+        last_steer_h=refs.heading_pps;last_steer_p=test_out.steer_pps;
+        last_steer_u=refs.steer_pps;test_corridor_scale=refs.corridor_scale;
+#else
         float target=fmaxf(38,fminf((float)cfg.speed_pps/TURN_ARC_COUNTS_PER_MM,
             sqrtf(end*end+4000*fmaxf(0,test_rem-(end?20:0)))));
         target*=test_ro.speed_scale;
@@ -391,9 +465,6 @@ static void diag_shared_tick(float yaw_deg,float gz_dps){
             u*=test_corridor_scale;
         }
         last_steer_h=sh;last_steer_p=test_out.steer_pps;last_steer_u=u;
-#if defined(USE_MPROF_CONTROLLER)
-        DriveBase_DesaturateDiff(base,u,DIAG_WHEEL_LIMIT_PPS,fminf(300.0f,0.5f*base),&last_ref_l,&last_ref_r);
-#else
         DriveBase_DesaturateDiff(base,u,DIAG_WHEEL_LIMIT_PPS,fminf(1200,0.6f*base),&last_ref_l,&last_ref_r);
 #endif
     }
@@ -428,12 +499,22 @@ void DIAG_Tick(void)
     int32_t l = Encoder_GetLeftCount(), r = Encoder_GetRightCount();
     dl = l - start_l;
     dr = r - start_r;
+#if defined(USE_MPROF_CONTROLLER)
+    stall_l = (l==last_l && fabsf(last_ref_l)>=250.0f)?(uint16_t)(stall_l+1U):0U;
+    stall_r = (r==last_r && fabsf(last_ref_r)>=250.0f)?(uint16_t)(stall_r+1U):0U;
+#else
     stall_l = (l == last_l) ? (uint16_t)(stall_l + 1U) : 0U;
     stall_r = (r == last_r) ? (uint16_t)(stall_r + 1U) : 0U;
+#endif
     last_l = l;
     last_r = r;
     if (dl < -30 || dr < -30) { stop("ENCODER", 0U); return; }
+#if defined(USE_MPROF_CONTROLLER)
+    if ((fabsf(last_ref_l)>=250.0f && stall_l>=ONEBOX_STALL_TICKS) ||
+        (fabsf(last_ref_r)>=250.0f && stall_r>=ONEBOX_STALL_TICKS)) { stop("STALL",0U);return; }
+#else
     if (stall_l >= ONEBOX_STALL_TICKS || stall_r >= ONEBOX_STALL_TICKS) { stop("STALL", 0U); return; }
+#endif
 
     #ifdef DIAG_TEST_RECOVERY
     diag_shared_tick(yaw_deg,gz_dps);
@@ -479,6 +560,15 @@ void DIAG_Tick(void)
 void DIAG_Service(uint32_t now, MPU6050_Handle_t *mpu)
 {
     diag_mpu = mpu;
+#if defined(USE_MPROF_CONTROLLER) && defined(DIAG_TEST_RECOVERY)
+    uint32_t event_lock=lock();
+    TestArcEvent event=test_arc_event;test_arc_event.pending=0U;
+    unlock(event_lock);
+    if(event.pending)
+        BT_Printf("DIAG,PATH_ARC_EXIT,stage=%u,kind=%u,exit_reason=%u,settle=%u,dx100=%ld,dy100=%ld,err_cd=%ld,s100=%ld\r\n",
+            event.stage,event.kind,event.exit_reason,event.settle,(long)lroundf(event.dx*100),
+            (long)lroundf(event.dy*100),(long)lroundf(event.err*100),(long)lroundf(event.dist*100));
+#endif
 
     if (phase == 2U && (uint32_t)(now - last_log) >=
 #ifdef DIAG_TEST_RECOVERY
@@ -546,6 +636,13 @@ void DIAG_Service(uint32_t now, MPU6050_Handle_t *mpu)
             err = DriveHeading_WrapDeg(yaw_deg - start_yaw);
         }
 #ifdef DIAG_TEST_RECOVERY
+#if defined(USE_MPROF_CONTROLLER)
+        if(cfg.chain && test_arc.initialized)
+            BT_Printf("DIAG,PATH_ARC_RESULT,stage=%u,kind=%u,phase=%u,rel_cd=%ld,err_cd=%ld,exit_reason=%u,settle=%u,arc_s100=%ld,plan_s100=%ld\r\n",
+                test_stage,test_ac.kind,test_arc.phase,(long)lroundf(test_arc.rel_yaw_deg*100),
+                (long)lroundf(test_arc.angle_error_deg*100),test_arc.exit_reason,test_arc.terminal_settle,
+                (long)lroundf((test_arc.done?test_arc_result_s:test_s-test_arc_s)*100),(long)lroundf(test_arc_len[test_ac.kind==TURN_ARC_SD45?0:1]*100));
+#endif
         BT_Printf("DIAG,REC_RESULT,stage=%u,s100=%ld,cross100=%ld,rem100=%ld,drops=%lu\r\n",test_stage,(long)lroundf(test_s*100),(long)lroundf(test_cross*100),(long)lroundf(test_rem*100),(unsigned long)test_drops);
 #endif
         BT_Printf("DIAG,RESULT,reason=%s,ms=%lu,hcells=%u,err_cd=%ld,dl=%ld,dr=%ld,target=%ld,locked=%u\r\n",

@@ -31,6 +31,7 @@
 #include "pivot_motion_core.h"
 #include "front_align_motion_core.h"
 #include "front_align.h"
+#include "path_motion_core.h"
 #endif
 #include "mode_test_resources.h"
 #include "flash_storage.h"
@@ -110,7 +111,7 @@ static uint32_t started,phase_ms,last_log,last_scan,log_drops;
 static volatile uint32_t ev_drops;
 #define MAZE_EVQ_CAP 32U
 #define MAZE_TRACE_CAP 24U
-enum { EV_ARC_DEC = 1, EV_ARC_EXIT, EV_STEER_SW, EV_BRAKE_DEC };
+enum { EV_ARC_DEC = 1, EV_ARC_EXIT, EV_STEER_SW, EV_BRAKE_DEC, EV_PATH_ARC_EXIT };
 typedef struct {
     uint32_t ms;
     uint8_t type, x, y, dir, a, b, c, d;
@@ -982,7 +983,7 @@ static void path_next_leg(void){
     const MazePathLeg *leg=&path.legs[path_leg];
     target_counts=(int32_t)lroundf(leg->length_mm*TURN_ARC_COUNTS_PER_MM);
     if(leg->kind==MAZE_PATH_STRAIGHT)return;
-    TurnArc_GetPreset(leg->kind,leg->turn,&path_cfg);
+    TurnArc_GetPathPreset(leg->kind,leg->turn,&path_cfg);
     path_cfg.speed_mm_s=leg->speed_mm_s;
     TurnArc_Start(&path_arc,&path_cfg,DriveHeading_WrapDeg(north_yaw-leg->heading*45.0f));
 }
@@ -1003,22 +1004,36 @@ static void step_smooth_path(void){
     float speed_l=Encoder_GetLeftSpeedPPS(),speed_r=Encoder_GetRightSpeedPPS();
     float left,right;
     if(leg->kind!=MAZE_PATH_STRAIGHT){
+#if defined(USE_MPROF_CONTROLLER)
+        uint8_t was_terminal=path_arc.terminal_settle;
+#endif
         if(!TurnArc_Step(&path_arc,&path_cfg,path_distance,yaw,gz,TURN_ARC_DT_S) ||
-           path_arc.timed_out || path_distance<-2.0f || path_distance>leg->length_mm+30.0f ||
-           path_cfg.dir*path_arc.rel_yaw_deg<-8.0f || path_cfg.dir*path_arc.angle_error_deg<-8.0f){
+           !TurnArc_PathTrackingOK(&path_arc,&path_cfg,path_distance,leg->length_mm)){
             fail("PATH_ARC_TRACKING");return;
         }
+#if defined(USE_MPROF_CONTROLLER)
+        if(!was_terminal && path_arc.terminal_settle)MProfDrive_ResetYawIntegral();
+#endif
         if(path_arc.done){
             float ex=path_x-leg->x,ey=path_y-leg->y;
-            float max_err2=(leg->kind==TURN_ARC_SD135 || leg->kind==TURN_ARC_DS135)?900.0f:400.0f;
-            if(ex*ex+ey*ey>max_err2 || fabsf(path_arc.angle_error_deg)>6.0f){
+            evq_push(EV_PATH_ARC_EXIT,path_leg,leg->kind,path_arc.exit_reason,path_arc.terminal_settle,
+                (int32_t)lroundf(ex*100),(int32_t)lroundf(ey*100),
+                (int32_t)lroundf(path_arc.angle_error_deg*100),(int32_t)lroundf(path_distance*100));
+            if(!TurnArc_PathExitOK(&path_arc,&path_cfg,ex,ey)){
                 fail("PATH_ARC_EXIT");return;
             }
+#if defined(USE_MPROF_CONTROLLER)
+            path_ref_speed=fmaxf(0.0f,0.5f*(speed_l+speed_r)*MOTION_MM_PER_COUNT);
+#else
             path_ref_speed=leg->speed_mm_s;
+#endif
             path_next_leg();
             return;
         }
         left=path_arc.left_ref_pps;right=path_arc.right_ref_pps;
+#if defined(USE_MPROF_CONTROLLER)
+        TurnArc_MProfWheelRefs(&path_cfg,&left,&right);
+#endif
     }else{
         float heading=leg->heading*45.0f;
         float fx=sinf(heading*PATH_RAD),fy=cosf(heading*PATH_RAD);
@@ -1057,14 +1072,31 @@ static void step_smooth_path(void){
 #endif
             if(last){phase_ms=millis();brake(PATH_ARRIVED);return;}
             float speed=0.5f*(speed_l+speed_r)*MOTION_MM_PER_COUNT;
+#if defined(USE_MPROF_CONTROLLER) && defined(MAZE_DIAG_SHARED)
+            if(!PathMotion_ArcEntryOK(speed,end_speed,cross,heading_error,gz,
+                    bench_diag?&db_out:0,bench_diag?&db_rec_out:0)){
+#else
             float min_ratio=(path_leg==0U)?0.65f:0.75f;
             if(speed<min_ratio*end_speed || speed>1.25f*end_speed ||
                fabsf(cross)>12.0f || fabsf(heading_error)>5.0f || fabsf(gz)>30.0f){
+#endif
                 fail("PATH_ARC_ENTRY");return;
             }
             path_next_leg();
             return;
         }
+#if defined(USE_MPROF_CONTROLLER) && defined(MAZE_DIAG_SHARED)
+        PathMotion_Refs refs=PathMotion_StraightStep(remaining,cross,heading_error,
+            north_yaw-heading,yaw,gz,leg->speed_mm_s,end_speed,path_leg==0U,bench_diag,
+            PATH_MPROF_HEADING_KP,PATH_MPROF_GYRO_KD,PATH_MPROF_STEER_CAP_PPS,
+            bench_diag?&db_out:0,bench_diag?&db_rec_out:0,&db_resume_ramp,&path_ref_speed);
+        left=refs.left_pps;right=refs.right_pps;
+        path_last_ir_bias=0.0f;path_last_correction=refs.correction_deg;
+        if(bench_diag){
+            db_heading_steer=refs.heading_pps;db_steer=refs.steer_pps;
+            db_corridor_scale=refs.corridor_scale;db_ref_l=left;db_ref_r=right;
+        }
+#else
         float leg_accel=(path_leg==0U)?PATH_START_ACCEL_MM_S2:PATH_ACCEL_MM_S2;
         float brake_rem=last?remaining:fmaxf(0.0f,remaining-20.0f);
         float limit=sqrtf(end_speed*end_speed+2.0f*leg_accel*brake_rem);
@@ -1132,6 +1164,7 @@ static void step_smooth_path(void){
 #ifdef MAZE_DIAG_CONTROLLER
         if(bench_diag){db_ref_l=left;db_ref_r=right;}
 #endif
+#endif /* shared MProf straight refs */
     }
     int16_t pl=0,pr=0;
 #if defined(USE_MPROF_CONTROLLER)
@@ -2150,6 +2183,15 @@ static uint8_t try_smooth_path(void){
     if(begin_motion(PREMOVE,SMOOTH_PATH,dir,millis())){
         BT_Printf("MAZE,PATH,legs=%u,cells=%u,x=%u,y=%u,dir=%u\r\n",
                   path.count,path.cells,path.x,path.y,path.dir);
+#if defined(USE_MPROF_CONTROLLER) && defined(MAZE_DIAG_SHARED)
+        BT_Printf("MAZE,PATH_CFG,law=SHARED_MPROF_PATH_V1,method=2,variant=2,hkp100=4500,gkd100=500,cap=2500,measured_brake=1\r\n");
+        for(unsigned i=0;i<path.count;i++){
+            const MazePathLeg *leg=&path.legs[i];
+            BT_Printf("MAZE,PATH_PLAN,leg=%u,kind=%u,heading45=%u,turn=%d,len100=%ld,speed100=%ld,x100=%ld,y100=%ld\r\n",
+                i,leg->kind,leg->heading,leg->turn,(long)lroundf(leg->length_mm*100),
+                (long)lroundf(leg->speed_mm_s*100),(long)lroundf(leg->x*100),(long)lroundf(leg->y*100));
+        }
+#endif
     }
     return 1U;
 }
@@ -2567,6 +2609,9 @@ static void drain_events(void){
             n=snprintf(line,sizeof line,
                 "MAZE,ARC_EXIT,ms=%lu,x=%u,y=%u,dir=%u,ok=%u,tdir=%u,fwd10=%ld,out10=%ld,yaw_err10=%ld,gz10=%ld,lat10=%d\r\n",
                 (unsigned long)e.ms,e.x,e.y,e.dir,e.a,e.c,(long)e.i1,(long)e.i2,(long)e.i3,(long)e.i4,(int)(int8_t)e.b);
+        }else if(e.type==EV_PATH_ARC_EXIT){
+            n=snprintf(line,sizeof line,"MAZE,PATH_ARC_EXIT,ms=%lu,leg=%u,kind=%u,exit_reason=%u,settle=%u,dx100=%ld,dy100=%ld,err_cd=%ld,s100=%ld\r\n",
+                (unsigned long)e.ms,e.a,e.b,e.c,e.d,(long)e.i1,(long)e.i2,(long)e.i3,(long)e.i4);
         }else if(e.type==EV_STEER_SW){
             n=snprintf(line,sizeof line,
                 "MAZE,STEER_SWITCH,ms=%lu,x=%u,y=%u,dir=%u,mask=%u,prev=%u,fusion=%u,armed=%u,u10=%ld,yaw_err10=%ld\r\n",
@@ -2791,13 +2836,21 @@ void MazeRun_Service(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t resources,u
         }
         if(mode==5U && failure && strncmp(failure,"PATH_",5)==0 && path_leg<path.count){
             const MazePathLeg *leg=&path.legs[path_leg];
-            float hd=leg->heading*45.0f,fx=sinf(hd*PATH_RAD),fy=cosf(hd*PATH_RAD);
+            float hd=leg->heading*45.0f;
+            if(leg->kind!=MAZE_PATH_STRAIGHT)hd-=TurnArc_TargetAngleDeg(leg->kind,leg->turn);
+            float fx=sinf(hd*PATH_RAD),fy=cosf(hd*PATH_RAD);
             float ex=leg->x-path_x,ey=leg->y-path_y;
             BT_Printf("MAZE,PATH_FAULT,reason=%s,leg=%u,kind=%u,heading45=%u,x100=%ld,y100=%ld,cross100=%ld,heading_err100=%ld,rem100=%ld,ir_bias100=%ld,correction100=%ld,s100=%ld,gz100=%ld\r\n",
                 failure,path_leg,leg->kind,leg->heading,(long)lroundf(path_x*100),(long)lroundf(path_y*100),
                 (long)lroundf((ey*fx-ex*fy)*100),(long)lroundf(DriveHeading_WrapDeg(path_prev_heading-hd)*100),
                 (long)lroundf((ex*fx+ey*fy)*100),(long)lroundf(path_last_ir_bias*100),(long)lroundf(path_last_correction*100),
                 (long)lroundf(path_distance*100),(long)lroundf(gz*100));
+            if(leg->kind!=MAZE_PATH_STRAIGHT)
+                BT_Printf("MAZE,PATH_ARC_FAULT,leg=%u,phase=%u,target_cd=%ld,rel_cd=%ld,err_cd=%ld,exit_reason=%u,settle=%u,v100=%ld,w100=%ld,dx100=%ld,dy100=%ld\r\n",
+                    path_leg,path_arc.phase,(long)lroundf(path_arc.target_angle_deg*100),
+                    (long)lroundf(path_arc.rel_yaw_deg*100),(long)lroundf(path_arc.angle_error_deg*100),
+                    path_arc.exit_reason,path_arc.terminal_settle,(long)lroundf(path_arc.v_ref_mm_s*100),
+                    (long)lroundf(path_arc.w_cmd_dps*100),(long)lroundf(ex*100),(long)lroundf(ey*100));
         }
         uint32_t result_ms=now-started;
 #if defined(MAZE_MPROF_DEBUG)

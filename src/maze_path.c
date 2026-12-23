@@ -64,31 +64,27 @@ uint8_t MazePath_ClearPose(const MazeGrid *grid,float x,float y,float heading_de
 
 static uint8_t model_arc(uint8_t kind,float speed,ArcModel *model){
     TurnArc_Config cfg;
-    TurnArc_GetPreset(kind,1,&cfg);
+    TurnArc_GetPathPreset(kind,1,&cfg);
     if(speed>0.0f)cfg.speed_mm_s=speed;
     TurnArc_State arc;
     TurnArc_Start(&arc,&cfg,0.0f);
-    float traveled=0.0f,yaw=0.0f,forward=0.0f,left=0.0f;
+    TurnArc_IdealPose p={0};
     model->count=0U;
     model->speed=cfg.speed_mm_s;
     model->points[model->count++]=(ArcPoint){0.0f,0.0f,0.0f};
     float next_sample=SAMPLE_MM;
-    const float dt=0.002f;
-    for(unsigned i=0;i<2000U;i++){
-        if(!TurnArc_Step(&arc,&cfg,traveled,yaw,arc.w_cmd_dps,dt) || arc.timed_out)break;
+    const float dt=cfg.measured_brake?TURN_ARC_DT_S:0.002f;
+    for(unsigned i=0;i<5000U;i++){
+        if(!TurnArc_IdealStep(&arc,&cfg,&p,dt))break;
         if(arc.done){
-            model->points[model->count++]=(ArcPoint){forward,left,yaw};
-            model->length=traveled;
+            if(!TurnArc_ExitSettled(&arc,&cfg))break;
+            model->points[model->count++]=(ArcPoint){p.forward_mm,p.left_mm,p.yaw_deg};
+            model->length=p.s_mm;
             return 1U;
         }
-        float delta=arc.w_cmd_dps*dt;
-        float angle=(yaw+0.5f*delta)*DEG_RAD;
-        float ds=cfg.speed_mm_s*dt;
-        forward+=ds*cosf(angle);left+=ds*sinf(angle);
-        yaw+=delta;traveled+=ds;
-        if(traveled>=next_sample){
+        if(p.s_mm>=next_sample){
             if(model->count>=ARC_SAMPLES-1U)break;
-            model->points[model->count++]=(ArcPoint){forward,left,yaw};
+            model->points[model->count++]=(ArcPoint){p.forward_mm,p.left_mm,p.yaw_deg};
             next_sample+=SAMPLE_MM;
         }
     }
@@ -159,6 +155,15 @@ static void fit(Search *search,const Pattern *p){
         rx-=x;ry-=y;arc_distance+=model->length;
     }
     for(uint8_t i=0;i<=p->arcs;i++)min_length[i]=5.0f;
+#if defined(USE_MPROF_CONTROLLER)
+    /* Measured arcs can leave at low translational speed. Reserve enough
+     * straight to reach the next arc entry from rest, including brake reserve. */
+    for(uint8_t i=0;i<p->arcs;i++){
+        float v=models[p->kind[i]].speed;
+        float a=i==0U?1800.0f:2000.0f;
+        min_length[i]=20.0f+v*v/(2.0f*a);
+    }
+#endif
     /* Parallel U-turn lanes leave one free straight distance. The arc model
      * already matches one cell of lateral displacement. */
     if(p->arcs==1U){
@@ -249,9 +254,11 @@ uint8_t MazePath_Plan(const MazeGrid *grid,uint8_t x,uint8_t y,uint8_t dir,
         for(uint8_t k=TURN_ARC_SS180;k<TURN_ARC_KIND_COUNT;k++)(void)model_arc(k,0.0f,&models[k]);
         ArcModel *u=&models[TURN_ARC_SS180];
         if(u->count){
+#if !defined(USE_MPROF_CONTROLLER)
             float lane_speed=u->speed*ONEBOX_CELL_MM/u->points[u->count-1U].left;
-            if(!model_arc(TURN_ARC_SS180,lane_speed,u) ||
-               fabsf(u->points[u->count-1U].left-ONEBOX_CELL_MM)>0.8f)u->count=0U;
+            if(!model_arc(TURN_ARC_SS180,lane_speed,u))u->count=0U;
+#endif
+            if(u->count && fabsf(u->points[u->count-1U].left-ONEBOX_CELL_MM)>0.8f)u->count=0U;
         }
     }
     Search search={grid,x*ONEBOX_CELL_MM,y*ONEBOX_CELL_MM,0.0f,0.0f,0.0f,speed_limit,0.0f,out};
