@@ -23,6 +23,11 @@ void DriveBase_StepForward(DriveWheel_Pair *wheels,
                            float ref_right_pps);
 
 /* Run trapezoidal envelope + steering-priority desaturation + inner wheel PIDs for a corridor step. */
+#if defined(USE_MPROF_CONTROLLER)
+void DriveBase_StepStraightPPS(float left_pps,float right_pps,float gz_dps,
+                               float lat_m,uint8_t ir_valid,float max_pwm);
+#endif
+
 void DriveBase_StepCorridor(DriveWheel_Pair *wheels,
                             const DriveWheel_Config *wcfg,
                             const DriveProfile_Config *pcfg,

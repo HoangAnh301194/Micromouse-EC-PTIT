@@ -93,6 +93,16 @@ void DriveBase_StepForward(DriveWheel_Pair *wheels,
     Motor_SetPairPermille(pwm_l, pwm_r);
 }
 
+#if defined(USE_MPROF_CONTROLLER)
+void DriveBase_StepStraightPPS(float left_pps,float right_pps,float gz_dps,
+                               float lat_m,uint8_t ir_valid,float max_pwm){
+    int16_t pl=0,pr=0;
+    MProfDrive_StepPPS(left_pps,right_pps,Encoder_GetLeftSpeedPPS(),Encoder_GetRightSpeedPPS(),
+                       gz_dps,1U,lat_m,ir_valid,max_pwm,&pl,&pr);
+    Motor_SetPairPermille(pl,pr);
+}
+#endif
+
 void DriveBase_StepCorridor(DriveWheel_Pair *wheels,
                             const DriveWheel_Config *wcfg,
                             const DriveProfile_Config *pcfg,

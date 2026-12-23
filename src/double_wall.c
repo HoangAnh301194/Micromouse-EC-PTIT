@@ -1,6 +1,9 @@
 #if defined(MODE_MENU_ONLY)
 #include "double_wall.h"
 #include "double_wall_core.h"
+#if defined(USE_MPROF_CONTROLLER)
+#include "straight_motion_core.h"
+#endif
 #include "drive_base.h"
 #include "front_align.h"
 #include "longitudinal_cal_core.h"
@@ -28,6 +31,16 @@ static DriveWheel_Pair dw_wheels;
 #define DW_WHEEL_LIMIT_PPS 8000.0f
 #define DW_WHEEL_MIN_PPS   200.0f
 static DW_Core pid;
+#if defined(USE_MPROF_CONTROLLER)
+static StraightMotion_State dw_straight;
+static uint32_t dw_lc_scan;
+static volatile uint8_t dw_steer_pending;
+static uint8_t dw_steer_prev,dw_steer_now,dw_steer_round,dw_steer_leg;
+static uint32_t dw_steer_ms;
+static int32_t dw_steer_pps10,dw_steer_yaw10;
+static uint8_t dw_lc_reject;
+static uint16_t dw_lc_signal_l,dw_lc_signal_r;
+#endif
 static Flash_DWCenter center;
 static IR_Simple_Calib_t thresholds;
 static volatile uint8_t phase, key_latch, result_pending, leg_done_pending;
@@ -76,7 +89,7 @@ static uint16_t fa_start_l90, fa_start_r90, fa_end_l90, fa_end_r90;
 static int32_t fa_end_ed, fa_end_ey;
 static const char *fa_end_why;
 static LC_Config lc_cfg;
-static uint8_t lc_config_active;
+static uint8_t lc_config_active,lc_flash_status;
 static LC_State lc_state;
 static uint8_t dw_lc_enabled = 1U, lc_yaw_valid = 0U;
 static float lc_yaw_origin = 0.0f;
@@ -280,6 +293,10 @@ static uint8_t arm_leg_run(uint32_t now, uint8_t expected_phase, uint8_t *mask_o
     stall_l = stall_r = missing = debounce_l = debounce_r = 0U;
     wall_l = (mask & 1U) != 0U;
     wall_r = (mask & 2U) != 0U;
+#if defined(USE_MPROF_CONTROLLER)
+    StraightMotion_Reset(&dw_straight,0.0f);
+    wall_l=wall_r=0U;dw_lc_scan=0U;dw_steer_pending=0U;dw_lc_reject=0U;
+#endif
     leg_yaw_valid = imu_ok;
     if (imu_ok) leg_target_yaw = yaw_deg;
     ticks = 0U;
@@ -311,6 +328,13 @@ static void begin_run(uint32_t now) {
               (unsigned)cfg.cells, (unsigned)dw_rounds, (unsigned)cfg.speed_pps,
               (int)DW_MAX_PWM, (long)cfg.cells * ONEBOX_TARGET_L, (unsigned)mask,
               (unsigned)dw_front_align, (unsigned)fa_center_valid, (unsigned)dw_gyro_fallback);
+#if defined(USE_MPROF_CONTROLLER)
+    BT_Printf("DW,STRAIGHT_CFG,law=SHARED_MPROF_V1,profile=%u,cap=%ld,speed_pps=%u,lc=%u,gyro_fb=%u\r\n",
+              dw_profile,(long)lroundf(StraightMotion_ProfileCap(&cfg,dw_profile)),cfg.speed_pps,
+              (unsigned)(dw_lc_enabled && lc_config_active),dw_gyro_fallback);
+    BT_Printf("DW,LC_CONFIG,src=%s,status=%u,enabled=%u\r\n",lc_config_active?"FLASH":"DISABLED",
+              lc_flash_status,(unsigned)(dw_lc_enabled && lc_config_active));
+#endif
 }
 
 void DW_Start(const ModeMenu *m, uint8_t resources, uint32_t now) {
@@ -324,7 +348,7 @@ void DW_Start(const ModeMenu *m, uint8_t resources, uint32_t now) {
     }
     LC_GetDefaultConfig(&lc_cfg);
     Flash_Status_t lc_st=Flash_LoadLCConfig(&lc_cfg);
-    lc_config_active=(lc_st==FLASH_OK);
+    lc_config_active=(lc_st==FLASH_OK);lc_flash_status=(uint8_t)lc_st;
     BT_Printf("DW,LC_CONFIG,src=%s,status=%u\r\n",lc_st==FLASH_OK?"FLASH":lc_config_active?"BASELINE":"DISABLED",lc_st);
     Flash_FACenter loaded_fa = {0};
     uint8_t has_fa = (Flash_LoadFrontCenter(&loaded_fa) == FLASH_OK) ? 1U : 0U;
@@ -516,6 +540,76 @@ void DW_Tick(void) {
     if (dl < -30 || dr < -30) { stop("ENCODER", 0U); return; }
     if (stall_l >= ONEBOX_STALL_TICKS || stall_r >= ONEBOX_STALL_TICKS) { stop("STALL", 0U); return; }
     if (!fresh()) { stop("IR_STALE", 0U); return; }
+#if defined(USE_MPROF_CONTROLLER)
+    int32_t nominal_counts=(int32_t)ONEBOX_TARGET_L*cfg.cells;
+    int32_t avg_d=(dl+dr)/2;
+    int32_t corr_counts=(dw_lc_enabled && lc_config_active)?
+        (int32_t)lroundf(lc_state.cumulative_corr_mm/MOTION_MM_PER_COUNT):0L;
+    int32_t target_counts=nominal_counts-corr_counts;
+    int32_t rem=target_counts-avg_d;
+    float yaw_deg=0.0f,gz_dps=0.0f;
+    if(!DriveBase_ReadIMU(dw_mpu,&yaw_deg,&gz_dps) || !leg_yaw_valid){stop("IMU_INVALID",0U);return;}
+    float yaw_err=DriveHeading_WrapDeg(leg_target_yaw-yaw_deg);
+    if(fabsf(yaw_err)>35.0f || labs(dl-dr)>800L){stop("STRAIGHT_POSE",0U);return;}
+    StraightMotion_Front front=StraightMotion_FrontGate(rem,ir.ema10_adc[IR_WALL_L90],ir.ema10_adc[IR_WALL_R90],
+              fa_center_valid?fa_center.l90:0U,fa_center_valid?fa_center.r90:0U,
+              dw_front_align && fa_center_valid,dw_profile!=0U);
+    if(front==STRAIGHT_FRONT_FAULT){stop("FRONT_TOO_CLOSE",0U);return;}
+    if(front==STRAIGHT_FRONT_END){
+        DW_Reset(&pid);FA_Reset(&fa_pid);DriveBase_ResetWheels(&dw_wheels);
+        fa_ticks=0U;fa_missing=fa_deb_l=fa_deb_r=0U;fa_wall_l=fa_wall_r=1U;
+        stall_l=stall_r=0U;last_l=l;last_r=r;
+        fa_start_l90=ir.ema10_adc[IR_WALL_L90];fa_start_r90=ir.ema10_adc[IR_WALL_R90];
+        fa_begin_pending=1U;phase=8U;return;
+    }
+    uint8_t mask=StraightMotion_WallMask(&wall_l,&wall_r,&debounce_l,&debounce_r,
+              ir.ema10_adc[IR_WALL_L0],ir.ema10_adc[IR_WALL_R0],
+              thresholds.wall_on_l0,thresholds.wall_off_l0,thresholds.wall_on_r0,thresholds.wall_off_r0);
+    if((ticks==1U || ticks%2U==0U) && dw_lc_enabled && lc_config_active){
+        LC_Input in={0};LC_StepResult out;float previous;
+        in.s_left=ir.raw_adc[IR_WALL_L0];in.s_right=ir.raw_adc[IR_WALL_R0];
+        in.x_enc_mm=(float)avg_d*MOTION_MM_PER_COUNT+90.0f;
+        in.velocity_mm_s=0.5f*(Encoder_GetLeftSpeedPPS()+Encoder_GetRightSpeedPPS())*MOTION_MM_PER_COUNT;
+        in.yaw_deg=-yaw_err;in.yaw_valid=1U;
+        if(StraightMotion_LCStep(&lc_state,&lc_cfg,&in,ir.scan_count,&dw_lc_scan,&out,&previous)){
+            if(out.correction_valid || out.rejected_reason!=LC_REJECT_NO_EDGE){
+                lc_ev_round=round_idx;lc_ev_leg=leg_id;lc_ev_cell=out.cell_index;
+                lc_ev_edge=(uint8_t)out.edge_kind;lc_ev_side=(uint8_t)out.side_used;
+                lc_ev_dx100=(int32_t)lroundf(out.dx_err_mm*100.0f);
+                lc_ev_cum100=(int32_t)lroundf(lc_state.cumulative_corr_mm*100.0f);
+                dw_lc_reject=out.correction_valid?0U:(uint8_t)out.rejected_reason;
+                dw_lc_signal_l=out.left_signal;dw_lc_signal_r=out.right_signal;lc_event_pending=1U;
+            }
+        }
+        corr_counts=(int32_t)lroundf(lc_state.cumulative_corr_mm/MOTION_MM_PER_COUNT);
+        target_counts=nominal_counts-corr_counts;rem=target_counts-avg_d;
+    }
+    if(rem<=0){finish_corridor_leg();return;}
+    /* Gyro-off is an explicit standalone loss diagnostic, not MazeRun parity. */
+    uint8_t prev=dw_straight.signature;
+    if(!mask && !dw_gyro_fallback){
+        if(!missing){loss_base=pid.base;loss_output=pid.output;missing=1U;}
+        else if(ticks%2U==0U)missing++;
+        if(missing>=DW_LOSS_TICKS){stop("WALL_LOST",1U);return;}
+        DW_LossRamp(&pid,loss_base,loss_output,missing);
+        dw_straight.signature=0U;dw_straight.steer_pps=pid.output;
+    }else{
+        missing=0U;
+        if(!StraightMotion_Steer(&dw_straight,&pid,&cfg,dw_profile,mask,0U,0U,
+                 ir.ema10_adc[IR_WALL_L0],ir.ema10_adc[IR_WALL_R0],center.left,center.right,
+                 leg_target_yaw,yaw_deg,gz_dps)){stop("STRAIGHT_PID",0U);return;}
+    }
+    if(prev!=0xFFU && prev!=dw_straight.signature){
+        dw_steer_prev=prev;dw_steer_now=dw_straight.signature;
+        dw_steer_ms=millis()-started;dw_steer_round=round_idx;dw_steer_leg=leg_id;
+        dw_steer_pps10=(int32_t)lroundf(dw_straight.steer_pps*10.0f);
+        dw_steer_yaw10=(int32_t)lroundf(yaw_err*10.0f);dw_steer_pending=1U;
+    }
+    StraightMotion_References(&dw_straight,dw_profile,ticks,rem,pid.base,dw_straight.steer_pps,
+                               0U,&pid.left,&pid.right);
+    /* Log actual reference after cap/ramp, not raw PID output. */
+    DriveBase_StepStraightPPS(pid.left,pid.right,gz_dps,0.0f,0U,DW_MAX_PWM);
+#else
     int32_t nominal_counts = (int32_t)ONEBOX_TARGET_L * (int32_t)cfg.cells;
     int32_t max_corr_counts = (int32_t)cfg.cells * (int32_t)(ONEBOX_TARGET_L / 6L);
     int32_t corr_counts = dw_lc_enabled
@@ -631,10 +725,21 @@ void DW_Tick(void) {
     DriveBase_StepCorridor(&dw_wheels, &DriveWheel_CorridorDefault, &DriveProfile_CorridorDefault,
                            ticks, target_counts, rem, pid.base, pid.output,
                            DW_WHEEL_LIMIT_PPS, DW_WHEEL_MIN_PPS);
+#endif
 }
 
 void DW_Service(uint32_t now, MPU6050_Handle_t *mpu) {
     dw_mpu = mpu;
+#if defined(USE_MPROF_CONTROLLER)
+    if(dw_steer_pending){
+        uint32_t x=lock();dw_steer_pending=0U;
+        uint8_t prev=dw_steer_prev,mask=dw_steer_now,r_id=dw_steer_round,l_id=dw_steer_leg;
+        uint32_t ms=dw_steer_ms;
+        int32_t u=dw_steer_pps10,y=dw_steer_yaw10;unlock(x);
+        BT_Printf("DW,STEER_SWITCH,ms=%lu,round=%u,leg=%u,mask=%u,prev=%u,fusion=%u,u10=%ld,yaw_err10=%ld\r\n",
+                  (unsigned long)ms,r_id,l_id,mask&3U,prev&3U,(mask&4U)!=0U,(long)u,(long)y);
+    }
+#endif
     if (fa_begin_pending) {
         uint8_t r_id, l_id;
         uint16_t l90, r90;
@@ -671,13 +776,23 @@ void DW_Service(uint32_t now, MPU6050_Handle_t *mpu) {
         r_id = lc_ev_round; l_id = lc_ev_leg;
         c_idx = lc_ev_cell; edge_k = lc_ev_edge; side_m = lc_ev_side;
         dx100 = lc_ev_dx100; cum100 = lc_ev_cum100;
+#if defined(USE_MPROF_CONTROLLER)
+        uint8_t reject=dw_lc_reject;uint16_t sl=dw_lc_signal_l,sr=dw_lc_signal_r;
+#endif
         unlock(x);
+#if defined(USE_MPROF_CONTROLLER)
+        if(reject)BT_Printf("DW,LC_REJECT,round=%u,leg=%u,cell=%ld,reason=%u,l=%u,r=%u\r\n",
+                            r_id,l_id,(long)c_idx,reject,sl,sr);
+        else
+#endif
+        {
         const char *edge_s = (edge_k == LC_EDGE_POST) ? "POST" :
                              (edge_k == LC_EDGE_WALL) ? "WALL" :
                              (edge_k == LC_EDGE_WALL_ENTER) ? "WALL_ENTER" : "NONE";
         const char *side_s = (side_m == LC_SIDE_BOTH) ? "BOTH" : (side_m == LC_SIDE_LEFT) ? "L" : (side_m == LC_SIDE_RIGHT) ? "R" : "NONE";
         BT_Printf("DW,LC,round=%u,leg=%u,cell=%ld,edge=%s,side=%s,dx100=%ld,cum100=%ld\r\n",
                   (unsigned)r_id, (unsigned)l_id, (long)c_idx, edge_s, side_s, (long)dx100, (long)cum100);
+        }
     }
 
     if (leg_done_pending) {

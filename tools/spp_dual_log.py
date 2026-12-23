@@ -43,7 +43,7 @@ def is_menu_navigation_line(line):
     return line.strip().startswith(MENU_NAVIGATION_PREFIXES + (
         "MASS,", "CALH,", "DGC,", "LC_CAL,", "MAZE,", "CELL:", "DW,MENU,", "DW,VALUES,", "DW,START,", "DW,RESULT,", "DW,REJECT,",
         "DW,CAL_START,", "DW,CAL_RESULT,", "DW,CAL_STAGE,", "DW,COUNTDOWN,", "DW,GUARD,", "DW,GUARD_WAIT,",
-        "DW,FA_BEGIN,", "DW,FA_END,", "DW,LC,",
+        "DW,FA_BEGIN,", "DW,FA_END,", "DW,LC,", "DW,LC_CONFIG,", "DW,LC_REJECT,", "DW,STRAIGHT_CFG,", "DW,STEER_SWITCH,",
         "FA,VALUES,", "FA,START,", "FA,RESULT,", "FA,REJECT,", "FA,CAL_START,", "FA,CAL_RESULT,",
         "FA,CAL_SAVED,", "FA,CAL_SAVE_FAIL,", "FA,CAL_STAGE,", "FA,COUNTDOWN,", "FA,LOAD_FLASH,",
         "FA,GUARD,", "FA,GUARD_WAIT,",
@@ -602,7 +602,12 @@ class DualSessionLog:
                 self._close_active();self.active_sensor=sensor;self._streaming=True
                 self.dw_run_meta=dict(getattr(self,"dw_meta",{}))
                 self._open_run(sensor,CAL_KEYS if sensor=="DW_CAL" else KEYS+("round","leg")+META,host_time)
+                if sensor=="DW":
+                    self._maze_event_file=self.paths["DW"].with_suffix(".events.txt").open("x",encoding="utf-8",buffering=1)
+                    self._maze_event_file.write((host_time or datetime.now().isoformat())+" "+line+"\n")
             return
+        if line.startswith("DW,") and self.active_sensor=="DW" and self._maze_event_file:
+            self._maze_event_file.write((host_time or datetime.now().isoformat())+" "+line+"\n")
         if line.startswith(("DW,RESULT,","DW,CAL_RESULT,","DW,REJECT,")):
             if self.active_sensor in ("DW","DW_CAL"):self._streaming=False;self._close_active()
             return

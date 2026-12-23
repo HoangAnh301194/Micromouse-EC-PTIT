@@ -268,6 +268,9 @@ def main():
         log.write("DW,MENU,page=6,focus=0,active=0,stream=0", host_time=t0)
         log.write("DW,VALUES,kp100=250000,ki100=0,kd100=2000,kg100=450,cap=2500,speed_pps=8000,cells=2,rounds=3,valid=1,lr=460,rr=620,busy=0,front_align=1,fa_saved=1", host_time=t0)
         log.write("DW,START,cells=2,rounds=3,speed_pps=8000", host_time=t1)
+        log.write("DW,STRAIGHT_CFG,law=SHARED_MPROF_V1,profile=0,cap=300", host_time=t1)
+        log.write("DW,STEER_SWITCH,ms=100,round=1,leg=1,mask=1,prev=3",host_time=t1)
+        log.write("DW,LC_REJECT,round=1,leg=1,cell=1,reason=6",host_time=t1)
         dw_row = "DW_CSV,ms=50,round=1,leg=1,lr=460,rr=620,lraw=458,rraw=622,l=459,r=621,e=10,p=250,i=0,d=0,u=250,ref_l=8025,ref_r=7975,sp_l=1400,sp_r=1410,pwm_l=400,pwm_r=402,dl=40,dr=41,wl=1,wr=1,age=278,imu=1,yaw=0,gz=0"
         dw1 = log.write(dw_row, host_time=t1)
         log.write("DW,FA_BEGIN,round=1,leg=1,l90=900,r90=880,ref_l90=1805,ref_r90=1755", host_time=t1)
@@ -282,6 +285,9 @@ def main():
         assert dw_fa_rows[-1][-9:] == ["160000", "25000", "2000", "140000", "1500", "250", "1200", "500", "1"]
         log.write("DW,RESULT,reason=DONE,ms=9500,rounds=3,dl=4800,dr=4800,locked=1", host_time=t2)
         assert log.last_saved_path == dw1 and log.write(fa_run, host_time=t2) is None
+        dw_events=dw1.with_suffix(".events.txt").read_text()
+        assert "DW,STRAIGHT_CFG," in dw_events and "DW,STEER_SWITCH," in dw_events
+        assert "DW,LC_REJECT," in dw_events and "DW,RESULT," in dw_events
 
         # Motion Turn Arc session creates per-preset CSV under mode 7 - motion turn.
         assert is_menu_navigation_line("TURN,MENU,page=9,focus=0,active=0")

@@ -27,6 +27,7 @@
 #include "turn_arc_core.h"
 #if defined(USE_MPROF_CONTROLLER)
 #include "mprof_maze_adapter.h"
+#include "straight_motion_core.h"
 #endif
 #include "mode_test_resources.h"
 #include "flash_storage.h"
@@ -138,11 +139,17 @@ static volatile MazeDiagEvent evq[MAZE_EVQ_CAP];
 static volatile uint8_t evq_head, evq_tail;
 static volatile MazeTraceSample trace_buf[MAZE_TRACE_CAP];
 static volatile uint8_t trace_head, trace_count, trace_dump_pending;
-static uint8_t prev_steer_state, prev_brake_state, arc_defer_logged, steer_slew_ticks;
-static float steer_smoothed;
+static uint8_t prev_brake_state, arc_defer_logged;
 #if defined(USE_MPROF_CONTROLLER)
-static float maze_explore_prev_pps;
-#define MAZE_EXPLORE_RISE_PPS2 5200.0f
+static StraightMotion_State maze_straight;
+static uint8_t maze_straight_profile;
+#define prev_steer_state maze_straight.signature
+#define steer_smoothed maze_straight.steer_pps
+#define steer_slew_ticks maze_straight.slew_ticks
+#define maze_explore_prev_pps maze_straight.previous_pps
+#else
+static uint8_t prev_steer_state,steer_slew_ticks;
+static float steer_smoothed;
 #endif
 static void evq_push(uint8_t type, uint8_t a, uint8_t b, uint8_t c, uint8_t d,
                      int32_t i1, int32_t i2, int32_t i3, int32_t i4) {
@@ -653,10 +660,11 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
     DW_ProfileBank bank;
     if(Flash_LoadDWProfiles(&bank)!=FLASH_OK)DW_ProfileDefaults(&bank);
     uint8_t profile=sm_fast?(fast_pps>=3200U?2U:1U):0U;
+    maze_straight_profile=profile;
     DW_Config profile_cfg;
     if(DW_ProfileDecode(bank.field[profile],&profile_cfg,0,0,0)){
         dw_cfg.kp=profile_cfg.kp;dw_cfg.ki=profile_cfg.ki;dw_cfg.kd=profile_cfg.kd;dw_cfg.kg=profile_cfg.kg;
-        dw_cfg.cap=profile==2U?profile_cfg.cap:fminf(profile_cfg.cap,(profile==0U?0.28f:0.22f)*(float)dw_cfg.speed_pps);
+        dw_cfg.cap=profile_cfg.cap; /* Shared StraightMotion applies the actual-speed cap. */
     }
     wheel_cfg=DriveWheel_CorridorDefault;wheel_cfg.max_pwm=SLOW_PWM;
     pivot_cfg=wheel_cfg;pivot_cfg.max_pwm=SLOW_PIVOT_PWM;pivot_cfg.ff.ks=120.0f;pivot_cfg.ff.kv=0.145f;
@@ -702,6 +710,7 @@ static void reset_leg(int32_t l,int32_t r,int32_t offset_counts){
     DW_Reset(&dw);LC_Reset(&lc);lc_scan=0U;
 #if defined(USE_MPROF_CONTROLLER)
     if(offset_counts==0L)MProfDrive_Reset();
+    StraightMotion_Reset(&maze_straight,0.0f);
     maze_explore_prev_pps = offset_counts>0L ? arc_cfg.speed_mm_s*TURN_ARC_COUNTS_PER_MM : 0.0f;
     if(offset_counts>0L && arc_cfg.measured_brake){
         /* Resume continuous straight ramp from measured exit speed, not cruise. */
@@ -1546,6 +1555,12 @@ static void maze_run_tick_core(void){
     if(fabsf(e)>35.0f){fail("YAW_LIMIT");return;}
     int32_t avg=straight_position(),rem=target_counts-avg;
     uint16_t fl=ir.ema10_adc[IR_WALL_L90],fr=ir.ema10_adc[IR_WALL_R90];
+#if defined(USE_MPROF_CONTROLLER)
+    StraightMotion_Front front=StraightMotion_FrontGate(rem,fl,fr,fa_ref.l90,fa_ref.r90,
+                        !seg_continue && (!is_fast_mode() || fast_end_front),is_fast_mode());
+    if(front==STRAIGHT_FRONT_END){brake(ARRIVED);return;}
+    if(front==STRAIGHT_FRONT_FAULT){fail("FRONT_TOO_CLOSE");return;}
+#else
     if(!seg_continue && (!is_fast_mode() || fast_end_front) &&
        rem<=(int32_t)(ONEBOX_TARGET_L/2L) && fl>=fa_ref.l90 && fr>=fa_ref.r90 &&
        (!is_fast_mode() || (fl<3900U && fr<3900U))){
@@ -1559,10 +1574,16 @@ static void maze_run_tick_core(void){
        fl>=3900U || fr>=3900U){
         fail("FRONT_TOO_CLOSE");return;
     }
+#endif
     if(arc_armed && try_start_arc(avg,e,fl,fr)){step_arc(l,r);return;}
+#if defined(USE_MPROF_CONTROLLER)
+    uint8_t mask=StraightMotion_WallMask(&side_l,&side_r,&deb_l,&deb_r,ir.ema10_adc[IR_WALL_L0],
+        ir.ema10_adc[IR_WALL_R0],ir_cal.wall_on_l0,ir_cal.wall_off_l0,ir_cal.wall_on_r0,ir_cal.wall_off_r0);
+#else
     side_l=DriveWall_PresenceStep(side_l,ir.ema10_adc[IR_WALL_L0],side_wall_on(ir_cal.wall_on_l0,ir_cal.wall_off_l0),ir_cal.wall_off_l0,&deb_l,5U);
     side_r=DriveWall_PresenceStep(side_r,ir.ema10_adc[IR_WALL_R0],side_wall_on(ir_cal.wall_on_r0,ir_cal.wall_off_r0),ir_cal.wall_off_r0,&deb_r,5U);
     uint8_t mask=(uint8_t)(side_l|(side_r<<1));
+#endif
     if(arc_armed && mask && fabsf(e)<6.0f && arc_approach.open_samples==0U &&
        (avg-arc_origin_counts)<(int32_t)lroundf(86.0f/MOTION_MM_PER_COUNT)){
         float lat_sum=0.0f;uint8_t lat_n=0U;
@@ -1587,6 +1608,15 @@ static void maze_run_tick_core(void){
         in.x_enc_mm=(float)avg*MOTION_MM_PER_COUNT+90.0f;
         in.velocity_mm_s=0.5f*(Encoder_GetLeftSpeedPPS()+Encoder_GetRightSpeedPPS())*MOTION_MM_PER_COUNT;
         in.yaw_deg=-e;in.yaw_valid=1U;
+#if defined(USE_MPROF_CONTROLLER)
+        float previous;
+        if(lc_active && StraightMotion_LCStep(&lc,&lc_cfg,&in,ir.scan_count,&lc_scan,&out,&previous)){
+            if(out.correction_valid)maze_lc_apply(&out,previous);
+            if(out.correction_valid || out.rejected_reason!=LC_REJECT_NO_EDGE){
+                lc_event=out;lc_cum100=(int32_t)lroundf(lc.cumulative_corr_mm*100.0f);lc_pending=1U;
+            }
+        }
+#else
         if(lc_active && ir.scan_count!=lc_scan){
             lc_scan=ir.scan_count;
             float previous=lc.cumulative_corr_mm;
@@ -1602,6 +1632,7 @@ static void maze_run_tick_core(void){
                 lc_event=out;lc_cum100=(int32_t)lroundf(lc.cumulative_corr_mm*100.0f);lc_pending=1U;
             }
         }
+#endif
         int32_t corr_counts=lc_active?(int32_t)lroundf(clampf(lc.cumulative_corr_mm,-12.0f,12.0f)/MOTION_MM_PER_COUNT):0L;
         int32_t nominal_end=(int32_t)(seg_cells_done+1U)*ONEBOX_TARGET_L;
         seg_cell_end_counts=nominal_end-corr_counts;
@@ -1615,6 +1646,16 @@ static void maze_run_tick_core(void){
          arc_approach.open_samples>0U ||
          arc_approach.event!=LC_EDGE_NONE));
     uint8_t use_fusion=(uint8_t)(mask && !near_turn);
+#if defined(USE_MPROF_CONTROLLER)
+    uint8_t previous_steer=prev_steer_state;
+    if(!StraightMotion_Steer(&maze_straight,&dw,&dw_cfg,maze_straight_profile,mask,near_turn,arc_armed,
+               ir.ema10_adc[IR_WALL_L0],ir.ema10_adc[IR_WALL_R0],center_l,center_r,target_yaw,yaw,gz)){
+        fail(use_fusion?"WALL_PID":"HEADING_PID");return;
+    }
+    if(previous_steer!=0xFFU && previous_steer!=prev_steer_state)
+        evq_push(EV_STEER_SW,mask,(uint8_t)(previous_steer&3U),use_fusion,arc_armed,
+                 (int32_t)lroundf(dw.output*10.0f),(int32_t)lroundf(e*10.0f),0L,0L);
+#else
     if(use_fusion){
         if(!DW_StepFusion(&dw,&dw_cfg,ir.ema10_adc[IR_WALL_L0],ir.ema10_adc[IR_WALL_R0],center_l,center_r,gz,0.001f,mask)){fail("WALL_PID");return;}
         /* Looser cap + faster wall pull when off-center; taper yaw counter-pull above |dw.error|>=0.20. */
@@ -1642,6 +1683,7 @@ static void maze_run_tick_core(void){
     }else{
         steer_smoothed=dw.output;
     }
+#endif
     if(avg>=seg_cell_end_counts && seg_continue){
         seg_last_center_counts=seg_cell_end_counts;
         seg_cells_done++;
@@ -1715,51 +1757,25 @@ static void maze_run_tick_core(void){
         if(trace_count<MAZE_TRACE_CAP)trace_count++;
     }
     if(straight_offset_counts && !seg_cells_done)ramp_ticks+=DriveProfile_CorridorDefault.ramp_ticks;
+    float ref_l=0.0f,ref_r=0.0f;
 #if defined(USE_MPROF_CONTROLLER)
-    static const DriveProfile_Config maze_stop_profile={320U,340L,110L,0.05f,380.0f};
+    uint8_t preplanned=(uint8_t)(arc_armed || (is_fast_mode() && fast_end_turn && !arc_aborted &&
+                                                      (arc_armed || !fast_arc_checked)));
+    StraightMotion_References(&maze_straight,maze_straight_profile,ramp_ticks,rem,base,steer,
+                              preplanned,&ref_l,&ref_r);
+    /* Lateral entry correction is a distinct, optional arc-approach input. */
+    float ir_e_lat_m=use_fusion && arc_armed ? -arc_entry_lat_mm*0.001f : 0.0f;
+    DriveBase_StepStraightPPS(ref_l,ref_r,gz,ir_e_lat_m,use_fusion && arc_armed,wheel_cfg.max_pwm);
 #else
     static const DriveProfile_Config maze_stop_profile={180U,420L,150L,0.05f,950.0f};
-#endif
     const DriveProfile_Config *dp=(mode==2U && !arc_armed)?&maze_stop_profile:&DriveProfile_CorridorDefault;
     int32_t ramp_rem=(arc_armed || is_fast_mode())?target_counts:rem;
     float ramp=DriveProfile_Ramp(dp,ramp_ticks,target_counts,ramp_rem,base);
-#if defined(USE_MPROF_CONTROLLER)
-    if(mode==2U){
-        if(!arc_armed){
-            /* Startup ramp only: the stop envelope uses physical distance to
-             * the latest verified target. Do not scale the brake window by
-             * cumulative cell count. If the planner extends the target late,
-             * upward command slew prevents a discontinuity. */
-            float startup=DriveProfile_Ramp(&maze_stop_profile,ramp_ticks,
-                                            ONEBOX_TARGET_L,ONEBOX_TARGET_L,base);
-            float ref=DriveProfile_ExplorePps(base*startup,maze_stop_profile.min_end_pps,
-                                              rem,maze_explore_prev_pps,
-                                              MAZE_EXPLORE_RISE_PPS2,FAST_DECEL_PPS2,0.001f);
-            ramp=(base>0.0f)?ref/base:0.0f;
-            maze_explore_prev_pps=ref;
-        }else{
-            /* Preserve the existing arc approach envelope and remember its
-             * output for the safe fallback if approach is aborted. */
-            maze_explore_prev_pps=base*ramp;
-        }
-    }
-#endif
-    float ref_l=0.0f,ref_r=0.0f;
-    DriveBase_DesaturateDiff(base*ramp,steer*ramp,DW_WHEEL_MAX,
-                             200.0f,&ref_l,&ref_r);
-#if defined(USE_MPROF_CONTROLLER)
-    {
-        float ir_e_lat_m = use_fusion ? (-arc_entry_lat_mm * 0.001f) : 0.0f;
-        MProfDrive_StepPPS(ref_l, ref_r,
-                           Encoder_GetLeftSpeedPPS(), Encoder_GetRightSpeedPPS(),
-                           gz, 1U, ir_e_lat_m, use_fusion,
-                           wheel_cfg.max_pwm, &pl, &pr);
-    }
-#else
+    DriveBase_DesaturateDiff(base*ramp,steer*ramp,DW_WHEEL_MAX,200.0f,&ref_l,&ref_r);
     DriveWheel_StepForwardReserve(&wheels,&wheel_cfg,SLOW_STEER_RESERVE_PWM,ref_l,ref_r,
                                   Encoder_GetLeftSpeedPPS(),Encoder_GetRightSpeedPPS(),&pl,&pr);
-#endif
     Motor_SetPairPermille(pl,pr);
+#endif
 }
 void MazeRun_Tick(void){
 #if defined(MAZE_MPROF_DEBUG)
@@ -2461,6 +2477,10 @@ static void countdown(uint32_t now){
     BT_Printf("MAZE,LC_CONFIG,src=%s,status=%u,enabled=%u,lt_fall=%u,rt_fall=%u\r\n",
               lc_active?"FLASH":"DISABLED",(unsigned)lc_flash_status,lc_active,
               lc_cfg.left.t_fall,lc_cfg.right.t_fall);
+#if defined(USE_MPROF_CONTROLLER)
+    BT_Printf("MAZE,STRAIGHT_CFG,law=SHARED_MPROF_V1,profile=%u,cap=%ld,speed_pps=%u\r\n",
+              maze_straight_profile,(long)lroundf(StraightMotion_ProfileCap(&dw_cfg,maze_straight_profile)),dw_cfg.speed_pps);
+#endif
 #ifdef MAZE_DIAG_CONTROLLER
     if(mode==5U)BT_Printf("MAZE,DB_CONFIG,b=%u,schema=%u,speed_pps=%u,diag_l=%u,diag_r=%u,side_l=%u,side_r=%u,front_l=%u,front_r=%u,post_cal=%u,post_l_on=%u,post_r_on=%u,post_l_off=%u,post_r_off=%u\r\n",
         MAZE_DIAG_METHOD,DB_SCHEMA,fast_pps,DB_DIAG_L_ON,DB_DIAG_R_ON,DB_SIDE_L_ON,DB_SIDE_R_ON,
