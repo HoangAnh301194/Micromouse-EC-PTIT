@@ -6,7 +6,7 @@
 
 1. Nạp firmware từ nhánh có hỗ trợ cấu hình khối lượng và mở `tools/classic_spp_dashboard.py` cùng phiên bản.
 2. Kết nối SPP, dừng chuyển động và luồng đo. Trong **Terminal**, mở **Robot** cạnh nút **Clear** và chọn **120 g** hoặc **130 g** theo tổng khối lượng đã cân, gồm cả pin.
-3. Chờ nút hiển thị mức STM32 xác nhận trước khi chạy. Nếu vẫn hiện `— g`, kiểm tra firmware và kết nối lại. Dashboard không tự gửi cấu hình khi kết nối.
+3. Chờ nút hiển thị mức STM32 xác nhận trước khi chạy. Nút mở ngay khi nhận `SPP CONNECTED`. Nếu hiện `— g`, bạn vẫn có thể chọn mức cân. Kiểm tra dòng `MASS,APPLIED` trong Terminal. Nếu sau 2,5 giây xuất hiện `MASS,TIMEOUT`, chưa thể xác nhận robot đã đổi khối lượng. Kiểm tra kết nối và phiên bản firmware trên STM32. Dashboard không tự gửi cấu hình khi kết nối.
 
 STM32 giữ lựa chọn trong RAM khi ngắt Bluetooth. Sau khi cấp nguồn lại hoặc reset, mặc định là **120 g**. Khi dùng pin đưa tổng khối lượng lên 130 g, chọn lại sau mỗi lần khởi động.
 

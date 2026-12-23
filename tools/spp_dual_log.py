@@ -40,7 +40,7 @@ MENU_NAVIGATION_PREFIXES = (
 def is_menu_navigation_line(line):
     """Menu navigation and discrete calibration events; never sensor samples."""
     return line.strip().startswith(MENU_NAVIGATION_PREFIXES + (
-        "CALH,", "DGC,", "LC_CAL,", "MAZE,", "CELL:", "DW,MENU,", "DW,VALUES,", "DW,START,", "DW,RESULT,", "DW,REJECT,",
+        "MASS,", "CALH,", "DGC,", "LC_CAL,", "MAZE,", "CELL:", "DW,MENU,", "DW,VALUES,", "DW,START,", "DW,RESULT,", "DW,REJECT,",
         "DW,CAL_START,", "DW,CAL_RESULT,", "DW,CAL_STAGE,", "DW,COUNTDOWN,", "DW,GUARD,", "DW,GUARD_WAIT,",
         "DW,FA_BEGIN,", "DW,FA_END,", "DW,LC,",
         "FA,VALUES,", "FA,START,", "FA,RESULT,", "FA,REJECT,", "FA,CAL_START,", "FA,CAL_RESULT,",

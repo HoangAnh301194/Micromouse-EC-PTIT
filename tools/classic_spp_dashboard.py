@@ -268,6 +268,7 @@ class Dashboard:
         self.vbat_text = tk.StringVar(value="VM: -- V")
         self.vbat_mv = None
         self.menu_ready = False
+        self.mass_timer = None
         self.onebox_capable = False
         self.mpu_boot_ok = True
         self.rx_byte_count = tk.StringVar(value="RX 0 bytes")
@@ -1686,9 +1687,12 @@ class Dashboard:
 
     def _set_menu_ready(self, ready: bool):
         self.menu_ready = ready
-        if not ready:
-            self.mass_button.configure(text="Robot: — g", state="disabled")
         state = "normal" if ready else "disabled"
+        # A missing MASS,VALUES snapshot must not lock out an explicit selection.
+        self.mass_button.configure(state=state)
+        if not ready:
+            self._cancel_mass_timer()
+            self.mass_button.configure(text="Robot: — g")
         self.next_btn.configure(state=state)
         self.select_btn.configure(state=state)
         if not ready:
@@ -1832,12 +1836,27 @@ class Dashboard:
         if self.send_menu(cmd):
             self.mtest_summary.set(f"Đang gửi {cmd.decode('ascii')} ...")
 
+    def _cancel_mass_timer(self):
+        if self.mass_timer is not None:
+            self.root.after_cancel(self.mass_timer)
+            self.mass_timer = None
+
+    def _mass_timeout(self):
+        self.mass_timer = None
+        self.mass_button.configure(text="Robot: — g")
+        message = "Chưa có xác nhận khối lượng. Kiểm tra kết nối và nạp firmware feature/spp-robot-mass."
+        self.status.set(message)
+        self._append("MASS,TIMEOUT — " + message, datetime.now().strftime("%H:%M:%S"), "status")
+
     def _set_robot_mass(self, command: bytes):
+        if self.mass_timer is not None:
+            return
         if (self.test_stream_running or self.onebox_start_pending or self.mtest_running
                 or self.maze_running or self.reader.motion_lease.is_set()):
             self.status.set("Dừng thử nghiệm trước khi đổi khối lượng robot.")
             return
         if self.send_menu(command):
+            self.mass_timer = self.root.after(2500, self._mass_timeout)
             self.status.set("Đang chờ STM32 xác nhận khối lượng robot…")
 
     def send_menu(self, command: bytes):
@@ -2104,9 +2123,12 @@ class Dashboard:
         if line.startswith(("MASS,VALUES,", "MASS,APPLIED,")):
             grams = kv_fields(line).get("g")
             if self.menu_ready and grams in MASS_COMMANDS:
+                if line.startswith("MASS,APPLIED,"):
+                    self._cancel_mass_timer()
                 self.mass_button.configure(text=f"Robot: {grams} g", state="normal")
                 self.status.set(f"STM32 xác nhận khối lượng robot gồm pin: {grams} g")
         elif line == "MASS,REJECT,BUSY":
+            self._cancel_mass_timer()
             self.status.set("STM32 đang bận. Dừng thử nghiệm rồi chọn lại khối lượng.")
 
     def handle_line(self, line: str):
