@@ -59,7 +59,7 @@
 #define ARC_APPROACH_LIMIT_MM 110.0f
 #define ARC_EXIT_MAX_MM (0.75f * ONEBOX_CELL_MM)
 #if defined(USE_MPROF_CONTROLLER)
-#define FAST_DECEL_PPS2 6800.0f /* ~2.70 m/s^2 tire-safe braking on enc-269 */
+#define FAST_DECEL_PPS2 5200.0f /* ~2.07 m/s^2 so SS90E enters near 335 mm/s instead of 388 mm/s */
 #define ARC_ENTRY_OFFSET_COUNTS ((int32_t)(93.1f / MOTION_MM_PER_COUNT + 0.5f))
 #else
 #define FAST_DECEL_PPS2 16000.0f
@@ -68,12 +68,21 @@
 #define FAST_TURN_PRESET TURN_ARC_SS90F
 #define MAZE_ARC_WHEEL_SAFE_PPS TURN_ARC_WHEEL_MAX_PPS
 #define MAZE_ARC_SPEED_MM_S 335.0f
+#if defined(USE_MPROF_CONTROLLER)
+#define MAZE_ARC_MAX_W_DPS 255.0f
+#else
 #define MAZE_ARC_MAX_W_DPS 280.0f
+#endif
 #define MAZE_ARC_ALPHA_DPS2 6000.0f
 #define MAZE_ARC_ENTRY_MM 3.5f
 #define MAZE_ARC_EXIT_MM 7.0f
+#if defined(USE_MPROF_CONTROLLER)
+#define MAZE_ARC_ANGLE_KP 10.5f
+#define MAZE_ARC_GYRO_RATE_KP 0.90f
+#else
 #define MAZE_ARC_ANGLE_KP 13.5f
 #define MAZE_ARC_GYRO_RATE_KP 0.55f
+#endif
 #define MAX_CHAIN_ARCS 3U
 #define IR_WALL_CENTER_DIST_MM 42.0f
 #define PATH_ACCEL_MM_S2 2000.0f
@@ -869,6 +878,12 @@ static void step_arc(int32_t l,int32_t r){
     ref_r=clampf(ref_r,-MAZE_ARC_WHEEL_SAFE_PPS,MAZE_ARC_WHEEL_SAFE_PPS);
     int16_t pl=0,pr=0;
 #if defined(USE_MPROF_CONTROLLER)
+    /* Compensate empirical B_eff/B_nom (77.3/84.0 = 0.920) so SS90E tracks exact yaw rate
+     * instead of overshooting +6..+7 deg at 300..339 deg/s. */
+    float mid_ref = 0.5f * (ref_l + ref_r);
+    float diff_ref = 0.5f * (ref_r - ref_l) * (77.3f / 84.0f);
+    ref_l = mid_ref - diff_ref;
+    ref_r = mid_ref + diff_ref;
     (void)cfg;
     MProfDrive_StepPPS(ref_l,ref_r,
                        Encoder_GetLeftSpeedPPS(),Encoder_GetRightSpeedPPS(),
