@@ -622,7 +622,42 @@ static void mapping_replay(void) {
     puts("PASS pre-align before map, fresh re-observation, side verification, boundary and goal preservation");
 }
 
+
+static void odometry_reanchor_regression(void) {
+    setup_mapping_case();
+    phase=STRAIGHT;arc_armed=1U;
+    lc.cumulative_corr_mm=20.0f;
+    seg_last_center_counts=453;arc_origin_counts=453;
+    arc_approach.event=LC_EDGE_WALL;arc_approach.trigger_mm=93.1f;arc_approach.event_mm=40.0f;
+    LC_StepResult out={0};out.x_est_before_mm=188.0f;out.dx_err_mm=12.0f;
+    int32_t delta=lroundf(12.0f/MOTION_MM_PER_COUNT)-lroundf(8.0f/MOTION_MM_PER_COUNT);
+    maze_lc_apply(&out,8.0f);
+    assert(lc.cumulative_corr_mm==12.0f && out.dx_err_mm==4.0f && out.x_corrected_mm==192.0f);
+    assert(seg_last_center_counts==453-delta && arc_origin_counts==453-delta);
+    assert(fabsf(arc_approach.trigger_mm-(93.1f+delta*MOTION_MM_PER_COUNT))<0.01f);
+
+    /* Successful arc from recent 16:19 log, raw out=128.6 mm and lat=0.
+     * Re-anchor at observed position, not the old 86 mm cap. */
+    setup(3U);phase=ARC;arc_armed=0U;arc_dir=3U;
+    TurnArc_GetPreset(TURN_ARC_SS90E,1,&arc_cfg);
+    arc_cfg.measured_brake=1U;
+    TurnArc_Start(&arc,&arc_cfg,grid_yaw(dir));
+    arc.done=1U;arc.exit_reason=TURN_ARC_EXIT_YAW_GZ;arc.rel_yaw_deg=90.0f;
+    arc.angle_error_deg=0.0f;
+    yaw=grid_yaw(arc_dir);gz=0.0f;
+    dl=dr=lroundf(160.0f/MOTION_MM_PER_COUNT);arc_origin_counts=0;
+    arc_start_mm=93.1f;arc_last_mm=straight_position()*MOTION_MM_PER_COUNT;
+    arc_forward_mm=180.0f;arc_outgoing_mm=128.6f;arc_entry_lat_mm=0.0f;
+    ir=(IR_WallSnapshot){0};arc_scan=0U;
+    step_arc(dl,dr);
+    assert(phase==STRAIGHT && arc_pose_pending);
+    assert(fabsf(straight_offset_counts*MOTION_MM_PER_COUNT-128.6f)<=MOTION_MM_PER_COUNT);
+    assert(straight_offset_counts>ONEBOX_TARGET_L/2);
+    puts("PASS LC clamped correction and measured arc offset re-anchor");
+}
+
 int main(int argc,char **argv) {
+    odometry_reanchor_regression();
     mapping_replay();
     if(argc==2 && strcmp(argv[1],"--mapping-only")==0)return 0;
     verify_motion_limits();

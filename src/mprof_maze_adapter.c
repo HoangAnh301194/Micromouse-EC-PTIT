@@ -172,6 +172,11 @@ static void EnsureGlobalDrive(void)
     }
 }
 
+void MProfDrive_ResetYawIntegral(void)
+{
+    g_mprof_drive.inner.int_w_v = 0.0f;
+}
+
 void MProfDrive_Reset(void)
 {
     EnsureGlobalDrive();

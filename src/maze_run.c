@@ -180,7 +180,8 @@ static FA_Config fa_cfg;
 static DW_Core dw;
 static FA_Core fa;
 static LC_Config lc_cfg;
-static uint8_t lc_active;
+static uint8_t lc_active,lc_flash_status;
+static uint32_t lc_scan;
 static LC_State lc;
 static DriveWheel_Config wheel_cfg, pivot_cfg;
 static DriveWheel_Pair wheels;
@@ -632,7 +633,7 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
     LC_Config loaded_lc;
     LC_GetDefaultConfig(&loaded_lc);
     Flash_Status_t lc_st=Flash_LoadLCConfig(&loaded_lc);
-    lc_active=(lc_st==FLASH_OK);
+    lc_active=(lc_st==FLASH_OK);lc_flash_status=(uint8_t)lc_st;
     BT_Printf("MAZE,LC_CONFIG,src=%s,status=%u\r\n",lc_st==FLASH_OK?"FLASH":lc_active?"BASELINE":"DISABLED",lc_st);
     slow_recheck=sm==2U && recheck;
     if(sm==2U)BT_Printf("MAZE,RECHECK,enabled=%u,known_map=%u\r\n",slow_recheck,map_has_observations());
@@ -698,7 +699,7 @@ static void set_wait(uint8_t expect,uint8_t next,uint32_t now){
     uint32_t p=irq_lock();if(phase==expect){phase_ms=now;obs_n=0U;last_scan=0U;phase=next;}irq_unlock(p);
 }
 static void reset_leg(int32_t l,int32_t r,int32_t offset_counts){
-    DW_Reset(&dw);LC_Reset(&lc);
+    DW_Reset(&dw);LC_Reset(&lc);lc_scan=0U;
 #if defined(USE_MPROF_CONTROLLER)
     if(offset_counts==0L)MProfDrive_Reset();
     maze_explore_prev_pps = offset_counts>0L ? arc_cfg.speed_mm_s*TURN_ARC_COUNTS_PER_MM : 0.0f;
@@ -843,9 +844,15 @@ static void step_arc(int32_t l,int32_t r){
     }
     float dist_mm=(float)(straight_position()-arc_origin_counts)*MOTION_MM_PER_COUNT;
     float prev_yaw=arc.rel_yaw_deg;
+#if defined(USE_MPROF_CONTROLLER)
+    uint8_t was_terminal=arc.terminal_settle;
+#endif
     if(!TurnArc_Step(&arc,&arc_cfg,dist_mm-arc_start_mm,yaw,gz,TURN_ARC_DT_S)){
         fail("ARC_INVALID");return;
     }
+#if defined(USE_MPROF_CONTROLLER)
+    if(!was_terminal && arc.terminal_settle)MProfDrive_ResetYawIntegral();
+#endif
     if(arc.timed_out){fail("ARC_TIMEOUT");return;}
     if(arc_cfg.dir*arc.rel_yaw_deg<-8.0f || arc_cfg.dir*arc.angle_error_deg<-8.0f){
         fail("ARC_YAW_LIMIT");return;
@@ -861,11 +868,17 @@ static void step_arc(int32_t l,int32_t r){
        arc_outgoing_mm>ARC_EXIT_MAX_MM){fail("ARC_POSITION");return;}
     if(arc.done){
         uint8_t pose_ok=!(fabsf(DriveHeading_WrapDeg(grid_yaw(arc_dir)-yaw))>5.0f ||
-                          fabsf(arc_forward_mm-ONEBOX_CELL_MM)>center_tol || arc_outgoing_mm<=0.0f);
+                          fabsf(arc_forward_mm-ONEBOX_CELL_MM)>center_tol || arc_outgoing_mm<=0.0f ||
+                          (arc_cfg.measured_brake && arc.exit_reason!=TURN_ARC_EXIT_YAW_GZ));
         int32_t lat10=(int32_t)lroundf(arc_entry_lat_mm*10.0f);
         if(lat10<-120L)lat10=-120L;
         else if(lat10>120L)lat10=120L;
-        float eff_out_mm=clampf(arc_outgoing_mm+(float)arc_cfg.dir*arc_entry_lat_mm,5.0f,86.0f);
+        /* Preserve measured outgoing odometry. The old 86 mm cap discarded
+         * up to 42.6 mm; arm_arc already refuses late entry beyond half a cell.
+         * Keep the raw 135 mm safety guard above; only the bookkeeping cap changes. */
+        float eff_out_mm=arc_outgoing_mm+(float)arc_cfg.dir*arc_entry_lat_mm;
+        if(!arc_cfg.measured_brake)eff_out_mm=clampf(eff_out_mm,5.0f,86.0f);
+        else if(eff_out_mm<=0.0f || eff_out_mm>=ONEBOX_CELL_MM-20.0f)pose_ok=0U;
         evq_push(EV_ARC_EXIT,pose_ok,(uint8_t)(int8_t)lat10,arc_dir,0U,
                  (int32_t)lroundf(arc_forward_mm*10.0f),(int32_t)lroundf(eff_out_mm*10.0f),
                  (int32_t)lroundf(DriveHeading_WrapDeg(grid_yaw(arc_dir)-yaw)*10.0f),
@@ -1430,6 +1443,27 @@ static uint8_t maze_debug_drain(uint32_t now){
 }
 #endif
 
+/* LC estimates and commanded targets must use the same bounded position
+ * correction. Re-anchor the current center and any armed arc, never zero
+ * the hardware encoder counters in the middle of a motion. */
+static void maze_lc_apply(LC_StepResult *out,float previous){
+    int32_t old_counts=(int32_t)lroundf(previous/MOTION_MM_PER_COUNT);
+    lc.cumulative_corr_mm=clampf(lc.cumulative_corr_mm,-12.0f,12.0f);
+    int32_t delta=(int32_t)lroundf(lc.cumulative_corr_mm/MOTION_MM_PER_COUNT)-old_counts;
+    out->dx_err_mm=lc.cumulative_corr_mm-previous;
+    out->x_corrected_mm=out->x_est_before_mm+out->dx_err_mm;
+    seg_last_center_counts-=delta;
+    if(arc_armed){
+        arc_origin_counts-=delta;
+        if(arc_approach.event!=LC_EDGE_NONE){
+            /* Already observed landmark stays at the same raw encoder
+             * coordinate when the local coordinate origin shifts. */
+            float shift=(float)delta*MOTION_MM_PER_COUNT;
+            arc_approach.trigger_mm+=shift;
+            arc_approach.event_mm+=shift;
+        }
+    }
+}
 static void maze_run_tick_core(void){
     uint8_t st=phase;if(st==IDLE || st==FAILED)return;
     if(Board_ButtonPressed()){key_latch=1U;fail("STOP");return;}
@@ -1553,9 +1587,20 @@ static void maze_run_tick_core(void){
         in.x_enc_mm=(float)avg*MOTION_MM_PER_COUNT+90.0f;
         in.velocity_mm_s=0.5f*(Encoder_GetLeftSpeedPPS()+Encoder_GetRightSpeedPPS())*MOTION_MM_PER_COUNT;
         in.yaw_deg=-e;in.yaw_valid=1U;
-        if(lc_active && LC_Step(&lc,&lc_cfg,&in,&out) && out.correction_valid){
-            float correction=clampf(lc.cumulative_corr_mm,-12.0f,12.0f);
-            lc_event=out;lc_cum100=(int32_t)lroundf(correction*100.0f);lc_pending=1U;
+        if(lc_active && ir.scan_count!=lc_scan){
+            lc_scan=ir.scan_count;
+            float previous=lc.cumulative_corr_mm;
+            int32_t last_cell=lc.last_applied_cell;
+            if(LC_Step(&lc,&lc_cfg,&in,&out)){
+                if(out.correction_valid)maze_lc_apply(&out,previous);
+            }else{
+                /* A bad sample may reset edge detection, but must not
+                 * discard the already applied coordinate correction. */
+                lc.cumulative_corr_mm=previous;lc.last_applied_cell=last_cell;
+            }
+            if(out.correction_valid || out.rejected_reason!=LC_REJECT_NO_EDGE){
+                lc_event=out;lc_cum100=(int32_t)lroundf(lc.cumulative_corr_mm*100.0f);lc_pending=1U;
+            }
         }
         int32_t corr_counts=lc_active?(int32_t)lroundf(clampf(lc.cumulative_corr_mm,-12.0f,12.0f)/MOTION_MM_PER_COUNT):0L;
         int32_t nominal_end=(int32_t)(seg_cells_done+1U)*ONEBOX_TARGET_L;
@@ -1853,6 +1898,16 @@ static void arm_arc(void){
     if(phase==STRAIGHT && !seg_decided && seg_cells_done==seg_reported_cells){
         if(is_fast_mode() && seg_reported_cells+1U>=fast_leg_cells)fast_arc_checked=1U;
         if(off<=ONEBOX_TARGET_L/2L && TAA_Start(&arc_approach,&approach)){
+            /* Reuse the saved side-landmark calibration for arc approach,
+             * while retaining TAA's stricter yaw/spatial gates. */
+            if(lc_active){
+                const LC_SideConfig *cal=cfg.dir>0?&lc_cfg.left:&lc_cfg.right;
+                if(cal->enabled){
+                    if(cfg.dir>0)arc_approach.lc_cfg.left=*cal;
+                    else arc_approach.lc_cfg.right=*cal;
+                    arc_approach.lc_cfg.t_delay_s=lc_cfg.t_delay_s;
+                }
+            }
             if(steps==0U && !returning)arc_approach.lc_cfg.w_gate_mm=60.0f;
             arc_cfg=cfg;
             arc_dir=heading;
@@ -2359,7 +2414,10 @@ static void telemetry(uint32_t now){
 #if defined(MAZE_MPROF_DEBUG)
     maze_debug_live();
 #endif
-    if(pending)BT_Printf("MAZE,LC,step=%u,edge=%u,side=%u,cell=%ld,dx100=%ld,cum100=%ld\r\n",steps,(unsigned)ev.edge_kind,(unsigned)ev.side_used,(long)ev.cell_index,(long)lroundf(ev.dx_err_mm*100.0f),(long)cum);
+    if(pending && ev.correction_valid)BT_Printf("MAZE,LC,step=%u,edge=%u,side=%u,cell=%ld,dx100=%ld,cum100=%ld\r\n",steps,(unsigned)ev.edge_kind,(unsigned)ev.side_used,(long)ev.cell_index,(long)lroundf(ev.dx_err_mm*100.0f),(long)cum);
+    else if(pending)BT_Printf("MAZE,LC_REJECT,step=%u,reason=%u,cell=%ld,x100=%ld,l=%u,r=%u\r\n",
+        steps,(unsigned)ev.rejected_reason,(long)ev.cell_index,(long)lroundf(ev.x_est_before_mm*100.0f),
+        ev.left_signal,ev.right_signal);
 }
 static void countdown(uint32_t now){
     if((int32_t)(now-phase_ms)<0L)return;
@@ -2398,6 +2456,11 @@ static void countdown(uint32_t now){
 #endif
     BT_Printf("MAZE,START,mode=%u,size=%u,end_mode=%u,speed_pps=%u,pwm_max=%u,pwm_reserve=%u,pivot_pwm_max=%u,gx1=%u,gy1=%u,gx2=%u,gy2=%u,lr=%u,rr=%u,fast_pps=%u,arc_safe_pps=%u,arc_speed10=%u,recheck=%u\r\n",
        mode,grid.size,grid.end_mode,dw_cfg.speed_pps,(unsigned)wheel_cfg.max_pwm,(unsigned)SLOW_STEER_RESERVE_PWM,(unsigned)SLOW_PIVOT_PWM,grid.gx1,grid.gy1,grid.gx2,grid.gy2,center_l,center_r,fast_pps,(unsigned)MAZE_ARC_WHEEL_SAFE_PPS,(unsigned)lroundf(MAZE_ARC_SPEED_MM_S*10.0f),slow_recheck);
+    /* Logger starts per-run file on MAZE,START, so report the actual flash
+     * state here as well as in the pre-countdown calibration check. */
+    BT_Printf("MAZE,LC_CONFIG,src=%s,status=%u,enabled=%u,lt_fall=%u,rt_fall=%u\r\n",
+              lc_active?"FLASH":"DISABLED",(unsigned)lc_flash_status,lc_active,
+              lc_cfg.left.t_fall,lc_cfg.right.t_fall);
 #ifdef MAZE_DIAG_CONTROLLER
     if(mode==5U)BT_Printf("MAZE,DB_CONFIG,b=%u,schema=%u,speed_pps=%u,diag_l=%u,diag_r=%u,side_l=%u,side_r=%u,front_l=%u,front_r=%u,post_cal=%u,post_l_on=%u,post_r_on=%u,post_l_off=%u,post_r_off=%u\r\n",
         MAZE_DIAG_METHOD,DB_SCHEMA,fast_pps,DB_DIAG_L_ON,DB_DIAG_R_ON,DB_SIDE_L_ON,DB_SIDE_R_ON,

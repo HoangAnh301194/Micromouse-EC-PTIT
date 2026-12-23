@@ -7,7 +7,11 @@
 /* MProf SS90E: inner alpha limit ~3151 deg/s^2, motor reversal guard 30 ms. */
 #define TURN_ARC_BRAKE_ALPHA 3000.0f
 #define TURN_ARC_BRAKE_LAG_S 0.030f
-#define TURN_ARC_BRAKE_V_MIN_RATIO 0.65f
+#define TURN_ARC_BRAKE_V_MIN_RATIO 0.35f
+#define TURN_ARC_SETTLE_V_RATIO 0.20f
+#define TURN_ARC_SETTLE_ZONE_DEG 8.0f
+#define TURN_ARC_SETTLE_RATE_DPS 45.0f
+#define TURN_ARC_SETTLE_MIN_W_DPS 40.0f
 
 static float clamp_f(float v, float lo, float hi)
 {
@@ -202,6 +206,12 @@ uint8_t TurnArc_Step(TurnArc_State *s,
     float err_deg = s->target_angle_deg - s->rel_yaw_deg;
     float rem_mag = dir * err_deg;
     s->angle_error_deg = err_deg;
+    /* Only latch after measured braking brought yaw rate down. Do not
+     * re-arm this on noise; terminal yaw correction owns the last degrees. */
+    if (c->measured_brake &&
+        (s->phase == TURN_ARC_PHASE_DECEL || s->phase == TURN_ARC_PHASE_EXIT) &&
+        fabsf(err_deg) <= TURN_ARC_SETTLE_ZONE_DEG && fabsf(gz_dps) <= TURN_ARC_SETTLE_RATE_DPS)
+        s->terminal_settle = 1U;
 
     if (s->phase == TURN_ARC_PHASE_ENTRY) {
         if (dist_mm >= c->entry_mm) {
@@ -261,14 +271,16 @@ uint8_t TurnArc_Step(TurnArc_State *s,
                 float min_w = (c->kind == TURN_ARC_SD45 || c->kind == TURN_ARC_DS45 ||
                                c->kind == TURN_ARC_SD135 || c->kind == TURN_ARC_DS135 ||
                                c->kind == TURN_ARC_DD90) ? 45.0f : 25.0f;
+                if (c->measured_brake && s->terminal_settle)
+                    min_w = fminf(TURN_ARC_SETTLE_MIN_W_DPS, w_env);
                 w_mag = clamp_f((w_env < w_prop) ? w_env : w_prop, min_w, c->max_w_dps);
             }
 
             s->v_ref_mm_s = c->speed_mm_s;
             if (c->measured_brake && s->phase == TURN_ARC_PHASE_DECEL) {
                 /* Avoid widening the turn excessively when angular speed drops. */
-                s->v_ref_mm_s *= clamp_f(w_mag / c->max_w_dps,
-                                         TURN_ARC_BRAKE_V_MIN_RATIO, 1.0f);
+                s->v_ref_mm_s *= s->terminal_settle ? TURN_ARC_SETTLE_V_RATIO :
+                    clamp_f(w_mag / c->max_w_dps, TURN_ARC_BRAKE_V_MIN_RATIO, 1.0f);
             }
             s->w_target_dps = dir * w_mag;
             s->w_cmd_dps = clamp_f(s->w_target_dps + c->gyro_rate_kp * (s->w_target_dps - gz_dps),
@@ -292,10 +304,23 @@ uint8_t TurnArc_Step(TurnArc_State *s,
             s->left_ref_pps = s->right_ref_pps = 0.0f;
             return 1U;
         }
-        s->v_ref_mm_s = c->speed_mm_s * (c->measured_brake ? TURN_ARC_BRAKE_V_MIN_RATIO : 1.0f);
+        s->v_ref_mm_s = c->speed_mm_s;
+        if (c->measured_brake) {
+            uint8_t aligned = fabsf(gz_dps) <= 45.0f && fabsf(exit_err) <= 1.5f;
+            /* At the required exit length, spend remaining time on angle
+             * only. Never continue translating only to reach the distance fallback. */
+            s->v_ref_mm_s *= aligned ? TURN_ARC_BRAKE_V_MIN_RATIO : TURN_ARC_SETTLE_V_RATIO;
+            if (!aligned && exit_traveled >= c->exit_mm) s->v_ref_mm_s = 0.0f;
+        }
         s->w_target_dps = 0.0f;
         s->w_cmd_dps = clamp_f(-c->heading_kp * exit_err - c->gyro_rate_kp * gz_dps,
                                -c->max_w_dps, c->max_w_dps);
+        if (c->measured_brake && s->terminal_settle &&
+            fabsf(exit_err) > 1.5f && fabsf(gz_dps) < 10.0f &&
+            fabsf(s->w_cmd_dps) < 30.0f) {
+            /* Bounded breakaway yaw request (not a relaxed pose criterion). */
+            s->w_cmd_dps = (exit_err > 0.0f ? -30.0f : 30.0f);
+        }
         cmd_vel_to_wheels(s->v_ref_mm_s, s->w_cmd_dps, &s->left_ref_pps, &s->right_ref_pps);
     }
 

@@ -58,6 +58,8 @@ void MProfMaze_StepStraight(MProfMazeAdapter *ad,
 /* Shared global 1 kHz physics controller instance for mutually-exclusive
  * MazeRun (STRAIGHT/ARC/SMOOTH_PATH/PIVOT/ALIGN) and Mode 7 motion tests. */
 void MProfDrive_Reset(void);
+/* Discard braking yaw integral once, at low-rate arc terminal transition. */
+void MProfDrive_ResetYawIntegral(void);
 
 /* Step shared 1 kHz physics controller from wheel PPS references & measurements.
  * - Auto-syncs live SPP robot mass (120g/130g) and battery VM (IR_GetVbatInstantMv).

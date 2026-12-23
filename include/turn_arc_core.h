@@ -44,7 +44,7 @@ typedef struct {
     float gyro_rate_kp;
     float heading_kp;
     uint16_t max_pwm;
-    uint8_t measured_brake; /* Opt-in MazeRun MProf SS90E only. */
+    uint8_t measured_brake; /* Opt-in MazeRun MProf SS90E/SS90F. */
 } TurnArc_Config;
 
 typedef enum {
@@ -58,6 +58,7 @@ typedef struct {
     uint8_t done;
     uint8_t timed_out;
     uint8_t exit_reason; /* Diagnostic only; does not enter the control law. */
+    uint8_t terminal_settle; /* Latched when measured yaw rate is low near target. */
     float target_angle_deg;
     float prev_yaw_deg;
     float rel_yaw_deg;

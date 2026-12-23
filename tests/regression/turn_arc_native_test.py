@@ -128,6 +128,32 @@ static void delayed_brake_run(uint8_t kind, int8_t dir, unsigned lag)
     assert(s.exit_reason == TURN_ARC_EXIT_YAW_GZ);
 }
 
+
+/* Replay both failed tails: angular progress at 87.5 deg, forward reference
+ * used to remain 218 mm/s even when gyro stalled. Keep yaw correction while
+ * limiting forward motion, and finish only after the exit yaw settles. */
+static void terminal_settle_regression(int8_t dir)
+{
+    TurnArc_Config c;
+    TurnArc_State s;
+    TurnArc_GetPreset(TURN_ARC_SS90E, dir, &c);
+    c.measured_brake=1U;c.speed_mm_s=335.0f;c.max_w_dps=255.0f;
+    c.alpha_dps2=6000.0f;c.angle_kp=10.5f;c.gyro_rate_kp=0.90f;
+    c.heading_kp=9.0f;c.exit_mm=7.0f;
+    TurnArc_Start(&s,&c,0.0f);
+    s.phase=TURN_ARC_PHASE_DECEL;
+    s.w_target_dps=dir*25.0f;
+    assert(TurnArc_Step(&s,&c,150.0f,dir*87.5f,dir*5.0f,0.001f));
+    assert(s.terminal_settle && s.phase==TURN_ARC_PHASE_DECEL);
+    assert(s.v_ref_mm_s<=67.1f && dir*s.w_target_dps>=39.9f);
+    assert(TurnArc_Step(&s,&c,152.0f,dir*88.2f,dir*5.0f,0.001f));
+    assert(s.phase==TURN_ARC_PHASE_EXIT && !s.done);
+    assert(TurnArc_Step(&s,&c,160.0f,dir*88.2f,0.0f,0.001f));
+    assert(!s.done && s.v_ref_mm_s==0.0f && dir*s.w_cmd_dps>0.0f);
+    assert(TurnArc_Step(&s,&c,160.0f,dir*89.0f,0.0f,0.001f));
+    assert(s.done && s.exit_reason==TURN_ARC_EXIT_YAW_GZ);
+}
+
 int main(void)
 {
     TurnArc_Config c;
@@ -164,6 +190,8 @@ int main(void)
     assert(s.timed_out == 1U && s.done == 0U && s.left_ref_pps == 0.0f && s.right_ref_pps == 0.0f);
     assert(!TurnArc_Step(&s, &c, 0.0f, NAN, 0.0f, TURN_ARC_DT_S));
 
+    terminal_settle_regression(1);
+    terminal_settle_regression(-1);
     measured_brake_regression(1);
     measured_brake_regression(-1);
     for(uint8_t kind=TURN_ARC_SS90E;kind<=TURN_ARC_SS90F;kind++){
