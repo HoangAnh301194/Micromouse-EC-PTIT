@@ -13,6 +13,7 @@ HARNESS = r"""
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include "inverse_dynamics_ctrl.h"
 
 static int near(float a, float b, float tol) {
@@ -28,6 +29,25 @@ int main(void) {
     VMComp_Init(&vm, 0.05f, 7.40f);
     VMComp_Update(&vm, 7.40f, 0);
     InvDyn_Init(&st, NULL);
+
+    /* Presets change only the next run's longitudinal acceleration term. */
+    assert(InvDyn_GetMassG() == 120);
+    assert(st.params.kA_long_v_s2_rad == 0.01204f);
+    assert(InvDyn_SetMassG(130));
+    assert(!InvDyn_SetMassG(125) && InvDyn_GetMassG() == 130);
+    InvDynState heavy;
+    InvDyn_Init(&heavy, NULL);
+    assert(near(heavy.params.kA_long_v_s2_rad, 0.012919625f, 1e-8f));
+    assert(heavy.params.kA_yaw_v_s2_rad == st.params.kA_yaw_v_s2_rad);
+    ref.a_ref_m_s2 = 2.0f;
+    InvDyn_Step(&st, &ref, 0, 0, &vm, 1, 0.001f, &out);
+    float light_ff = out.u_ff_long_v;
+    InvDyn_Step(&heavy, &ref, 0, 0, &vm, 1, 0.001f, &out);
+    assert(near(out.u_ff_long_v - light_ff, 0.1034853f, 1e-5f));
+    assert(InvDyn_SetMassG(120));
+    InvDyn_Init(&st, NULL);
+    assert(st.params.kA_long_v_s2_rad == 0.01204f);
+    ref.a_ref_m_s2 = 0.0f;
 
     /* 1. Zero command -> zero output, no chatter */
     InvDyn_Step(&st, &ref, 0.0f, 0.0f, &vm, 1, 0.001f, &out);

@@ -2,6 +2,30 @@
 
 **Nhánh:** giomuadongbac | **Ngày cập nhật:** 28/10/2026 | **Nền tảng đã thử:** Windows 11 + Python 3.12 + JDY-33.
 
+## Chọn khối lượng robot sau khi thay pin
+
+1. Nạp firmware từ nhánh có hỗ trợ cấu hình khối lượng và mở `tools/classic_spp_dashboard.py` cùng phiên bản.
+2. Kết nối SPP, dừng chuyển động và luồng đo. Trong **Terminal**, mở **Robot** cạnh nút **Clear** và chọn **120 g** hoặc **130 g** theo tổng khối lượng đã cân, gồm cả pin.
+3. Chờ nút hiển thị mức STM32 xác nhận trước khi chạy. Nếu vẫn hiện `— g`, kiểm tra firmware và kết nối lại. Dashboard không tự gửi cấu hình khi kết nối.
+
+STM32 giữ lựa chọn trong RAM khi ngắt Bluetooth. Sau khi cấp nguồn lại hoặc reset, mặc định là **120 g**. Khi dùng pin đưa tổng khối lượng lên 130 g, chọn lại sau mỗi lần khởi động.
+
+| Lệnh SPP (một byte) | Phản hồi |
+| --- | --- |
+| `?` | Trong thông tin kết nối có `MASS,VALUES,g=120` hoặc `MASS,VALUES,g=130` |
+| `[` | `MASS,APPLIED,g=120` |
+| `]` | `MASS,APPLIED,g=130` |
+
+Nếu đang chạy, firmware từ chối đổi mức bằng `MASS,REJECT,BUSY`. Dòng `MTEST,START` ghi thêm `mass_g` để đối chiếu các lần thử.
+
+### Phần mô hình chịu ảnh hưởng
+
+InvDyn lấy hệ số mới khi khởi tạo lần chạy tiếp theo (MTEST v16, v17, v18). Mức danh định 120 g giữ nguyên hệ số đo trên sàn với robot 119 g. Mô hình giữ phần không tải trung bình hai động cơ và giả định tổn hao truyền động không đổi khi tăng tải.
+
+`kA_long = 0.01204 + (0.01204 − 0.0014845) × (m_g − 120) / 120` (V·s²/rad).
+
+Ở 130 g, `kA_long ≈ 0.01292` là ước tính cần đo lại trên sàn. Chỉ thành phần bù gia tốc dọc thay đổi. Hệ số quay cần thêm dữ liệu về phân bố khối lượng. PID, hình học và các giới hạn tốc độ giữ nguyên. MazeRun chuẩn dùng bộ điều khiển khác, còn adapter `mode_menu_mprof` hiện truyền gia tốc tham chiếu bằng 0 nên lựa chọn này chưa làm đổi đầu ra khi chạy mê cung.
+
 ## 1. Kết nối hoạt động như thế nào?
 
 Micromouse chỉ sử dụng **một module JDY-33**:

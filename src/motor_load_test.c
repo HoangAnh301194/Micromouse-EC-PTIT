@@ -1098,9 +1098,10 @@ void MTEST_Service(uint32_t now_ms)
     }
     if (start_pending) {
         start_pending = 0U;
-        BT_Printf("MTEST,START,mode=%u,val_l=%ld,val_r=%ld,dur_ms=%u,ramp_ms=%u,wheel=%u\r\n",
+        BT_Printf("MTEST,START,mode=%u,val_l=%ld,val_r=%ld,dur_ms=%u,ramp_ms=%u,wheel=%u,mass_g=%u\r\n",
                   (unsigned)test_mode, (long)target_l, (long)target_r,
-                  (unsigned)dur_ms, (unsigned)ramp_ms, (unsigned)test_wheel);
+                  (unsigned)dur_ms, (unsigned)ramp_ms, (unsigned)test_wheel,
+                  (unsigned)InvDyn_GetMassG());
     }
     while (q_tail != q_head) {
         MTestSample s = queue[q_tail];

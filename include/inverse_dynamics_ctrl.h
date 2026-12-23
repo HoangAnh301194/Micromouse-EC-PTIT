@@ -81,6 +81,11 @@ typedef struct {
     float int_w_v;
 } InvDynState;
 
+/* Total robot mass including battery. Set only while idle, before the next
+ * controller initialization. Invalid presets leave the current value intact. */
+uint8_t InvDyn_SetMassG(uint16_t grams);
+uint16_t InvDyn_GetMassG(void);
+
 /* Load default SI parameters from Phase 1.1 / 2 / 2.2 measurements. */
 void InvDyn_DefaultParams(InvDynParams *p);
 

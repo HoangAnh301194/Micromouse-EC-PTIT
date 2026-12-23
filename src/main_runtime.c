@@ -43,6 +43,7 @@
 #include "turn_arc.h"
 #include "diag_straight.h"
 #include "motor_load_test.h"
+#include "inverse_dynamics_ctrl.h"
 #include "flash_storage.h"
 #include "ir_calibration_360.h"
 #include "oled_shared.h"
@@ -896,6 +897,15 @@ int Main_Runtime(void)
                 else if(command=='G'||mode_menu.active_encoder_option==MENU_CAL_MPU)CalHub_Start(&mode_menu,&ir_calibration,mpu_status==MPU6050_OK?&mpu:0,now);
             } else if (MazeRun_Consume(command,&mode_menu,mpu_status==MPU6050_OK?&mpu:0,test_resource_mask,now,(DW_Busy() || FA_Busy() || TA_Busy() || DIAG_Busy() || MTEST_Busy() || EncoderOneBox_IsRunning() || IRC_IsMotionActive(&ir_calibration))) || MTEST_Consume(command,&mode_menu,test_resource_mask,now,(DW_Busy() || FA_Busy() || TA_Busy() || DIAG_Busy() || MazeRun_Selected(&mode_menu) || EncoderOneBox_IsRunning() || IRC_IsMotionActive(&ir_calibration))) || DW_Consume(command,&mode_menu,now) || FA_Consume(command,&mode_menu,now) || TA_Consume(command,&mode_menu,now) || DIAG_Consume(command,&mode_menu,now) || MultiMenu_Consume(command,&mode_menu,now) || PidMenu_Consume(command, &mode_menu, now)) {
                 /* gain configuration never enters the single-byte command dispatcher */
+            } else if (command == '[' || command == ']') {
+                /* Absolute presets are safe to retry. Never retune a running test. */
+                if (MazeRun_Busy() || DW_Busy() || FA_Busy() || TA_Busy() ||
+                    DIAG_Busy() || MTEST_Busy() || EncoderOneBox_IsRunning() ||
+                    CalHub_Busy() || IRC_IsMotionActive(&ir_calibration) || mode_menu.stream_running) {
+                    BT_SendString("MASS,REJECT,BUSY\r\n");
+                } else if (InvDyn_SetMassG(command == '[' ? 120U : 130U)) {
+                    BT_Printf("MASS,APPLIED,g=%u\r\n", (unsigned)InvDyn_GetMassG());
+                }
             } else if (command == '?') {
                 BT_SendString("SPP CONNECTED\r\n");
                 if (mpu_status == MPU6050_OK) {
@@ -908,6 +918,7 @@ int Main_Runtime(void)
                     BT_Printf("BOOT,DEGRADED,MPU_STATUS=%u,STEP=%u,I2C=%u\r\n",
                               (unsigned)mpu_status, (unsigned)mpu.init_step,
                               (unsigned)mpu.init_i2c_status);
+                BT_Printf("MASS,VALUES,g=%u\r\n", (unsigned)InvDyn_GetMassG());
                 BT_SendString("ONEBOX,PROFILE,ENABLED\r\n");
                 BT_SendString("TEST,PROFILE,UNIFIED,IR,MPU,ENC,MOTOR\r\n");
                 ModeMenu_ReportSnapshot(&mode_menu, &ir_calibration);

@@ -3,6 +3,23 @@
 #include <math.h>
 #include <string.h>
 
+/* Treat the 119 g floor measurement as the nominal 120 g preset to
+ * preserve the validated feedforward exactly at power-up. */
+#define NOMINAL_MASS_G 120U
+static volatile uint16_t robot_mass_g = NOMINAL_MASS_G;
+
+uint8_t InvDyn_SetMassG(uint16_t grams)
+{
+    if (grams != NOMINAL_MASS_G && grams != 130U) return 0U;
+    robot_mass_g = grams;
+    return 1U;
+}
+
+uint16_t InvDyn_GetMassG(void)
+{
+    return robot_mass_g;
+}
+
 static float ClampF(float v, float lo, float hi)
 {
     if (v < lo) return lo;
@@ -27,7 +44,13 @@ void InvDyn_DefaultParams(InvDynParams *p)
     /* Phase 1.1 kV + Phase 2 constrained floor fit (tuned +0.06 V on kS_long from v16 A/B cruise log). */
     p->kS_long_v = 0.30f;
     p->kV_wheel_v_s_rad = 0.03509f;
-    p->kA_long_v_s2_rad = 0.01204f;
+    /* Phase 1.1 mean no-load kA stays fixed. Only the extra inertia
+     * reflected by translation scales with mass (constant drivetrain loss).
+     * Battery position is unknown, so retain the measured yaw fit. */
+    const float ka_motor = (0.001474f + 0.001495f) * 0.5f;
+    const float ka_floor = 0.01204f;
+    const float delta = ((float)InvDyn_GetMassG() - NOMINAL_MASS_G) / NOMINAL_MASS_G;
+    p->kA_long_v_s2_rad = ka_floor + (ka_floor - ka_motor) * delta;
     p->v_eps_m_s = 0.04f;
 
     /* Phase 2.2 unclipped IMU yaw fit + Phase 2.3 rolling-turn scrub reduction. */

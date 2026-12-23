@@ -4,6 +4,11 @@
 
 **Nguyên tắc:** trạng thái *đã bàn giao* chỉ áp dụng trong phạm vi đã kiểm tra; CI PASS không thay thế phép đo trên MCU và encoder có xung không chứng minh đã đo được điện áp/dòng điện. Khi có kết quả mới, cập nhật hồ sơ này và giữ nguyên các log gốc.
 
+## Khối lượng robot qua Classic SPP (`feature/spp-robot-mass`)
+
+- [Cách chọn 120 g hoặc 130 g](docs/classic_spp/README.md) trong Terminal. Mặc định 120 g khi reset. InvDyn điều chỉnh phần quán tính của tải trong `kA_long` cho MTEST v16–v18. Chưa hiệu chỉnh yaw hoặc thay đổi MazeRun.
+- Build PlatformIO `mode_menu_96m` và `mode_menu_mprof` đạt. [Kiểm thử dashboard](tests/regression/spp_mass_test.py) và [kiểm thử InvDyn trên máy tính](tests/regression/inverse_dynamics_native_test.py) đạt. Ở 2 m/s², mức 130 g tăng bù khoảng 0,103 V mỗi bánh. Chưa kiểm tra SPP trên MCU hay đo chuyển động với hai pin. Cần đối chiếu log tăng tốc và giảm tốc trên cùng mặt sàn.
+
 ## Tầng 5+ — Chained Motion (`v18`), Compact SPP Dump (`2.57×`), `SS90` Square & Xác thực 3 Profile (23/12/2026 — `phys-modeling`)
 
 - **Tối ưu xả log (`src/motor_load_test.c`, `tools/vm_1khz_debug.py`):** thêm định dạng compact CSV `D,<t>,<pl>,<pr>,...` (`~50 B/dòng` vs `~125 B/dòng`), tốc độ tăng từ `~89 dòng/s` lên **`~226–229 dòng/s` (`2.57×`)**; giữ tương thích ngược `MTEST,DATA,...`.

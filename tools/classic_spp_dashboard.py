@@ -38,6 +38,7 @@ from spp_dual_log import (DualSessionLog, classify_spp_line,
 
 
 BAUD = 115200
+MASS_COMMANDS = {"120": b"[", "130": b"]"}
 # Never assume a persistent Windows COM number; auto-pick only if unambiguous.
 PREFERRED_PORT = ""
 MAX_EVENTS = 4096
@@ -119,7 +120,7 @@ class SPPReader:
         self.stop.set()
 
     def send_menu(self, command: bytes) -> bool:
-        if command not in (b"N", b"K", b"O", b"P", b"G", b"g", b"E", b"Y", b"I", b"V", b"R", b"C") or not self.thread or not self.thread.is_alive():
+        if command not in (b"N", b"K", b"O", b"P", b"G", b"g", b"E", b"Y", b"I", b"V", b"R", b"C", *MASS_COMMANDS.values()) or not self.thread or not self.thread.is_alive():
             return False
         if command != b"P" and self.tx_guard and self.tx_guard(command):
             return False
@@ -438,6 +439,13 @@ class Dashboard:
         term_bar.pack(fill="x", pady=(0, 3))
         ttk.Label(term_bar, text="Log sự kiện & trả lời từ STM32", style="Muted.TLabel").pack(side="left")
         ttk.Button(term_bar, text="Clear", command=self.clear_status).pack(side="right")
+        self.mass_button = ttk.Menubutton(term_bar, text="Robot: — g", state="disabled")
+        mass_menu = tk.Menu(self.mass_button, tearoff=False)
+        for grams, cmd in MASS_COMMANDS.items():
+            mass_menu.add_command(label=f"Robot + pin: {grams} g",
+                                  command=lambda c=cmd: self._set_robot_mass(c))
+        self.mass_button.configure(menu=mass_menu)
+        self.mass_button.pack(side="right", padx=6)
         self.status_text = self._make_log_text(term_pane, "word")
         left = ttk.LabelFrame(panes, text="Continuous data — sensor samples", padding=5)
         dashboard = self.sensor_dashboard = ttk.LabelFrame(left, text="Sensor Dashboard", padding=2)
@@ -1678,6 +1686,8 @@ class Dashboard:
 
     def _set_menu_ready(self, ready: bool):
         self.menu_ready = ready
+        if not ready:
+            self.mass_button.configure(text="Robot: — g", state="disabled")
         state = "normal" if ready else "disabled"
         self.next_btn.configure(state=state)
         self.select_btn.configure(state=state)
@@ -1821,6 +1831,14 @@ class Dashboard:
         cmd = f"v{mode},{vl},{vr},{dur},{ramp},{wheel};".encode("ascii")
         if self.send_menu(cmd):
             self.mtest_summary.set(f"Đang gửi {cmd.decode('ascii')} ...")
+
+    def _set_robot_mass(self, command: bytes):
+        if (self.test_stream_running or self.onebox_start_pending or self.mtest_running
+                or self.maze_running or self.reader.motion_lease.is_set()):
+            self.status.set("Dừng thử nghiệm trước khi đổi khối lượng robot.")
+            return
+        if self.send_menu(command):
+            self.status.set("Đang chờ STM32 xác nhận khối lượng robot…")
 
     def send_menu(self, command: bytes):
         if command != b"P":
@@ -2082,7 +2100,18 @@ class Dashboard:
             if len(coords)>=4:c.create_line(*coords,fill=color,width=1.5)
         self.dgc_dirty=False
 
+    def _handle_mass(self, line: str):
+        if line.startswith(("MASS,VALUES,", "MASS,APPLIED,")):
+            grams = kv_fields(line).get("g")
+            if self.menu_ready and grams in MASS_COMMANDS:
+                self.mass_button.configure(text=f"Robot: {grams} g", state="normal")
+                self.status.set(f"STM32 xác nhận khối lượng robot gồm pin: {grams} g")
+        elif line == "MASS,REJECT,BUSY":
+            self.status.set("STM32 đang bận. Dừng thử nghiệm rồi chọn lại khối lượng.")
+
     def handle_line(self, line: str):
+        if line.startswith("MASS,"):
+            self._handle_mass(line)
         if line.startswith("VM,"):
             f = kv_fields(line)
             try:

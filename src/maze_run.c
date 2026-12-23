@@ -2339,6 +2339,7 @@ uint8_t MazeRun_Consume(char c,const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
         frame_active=0U;
         if(c=='N' || c=='K'){MazeRun_Abort();return 1U;}
         if(c=='?')values();
+        if(c=='[' || c==']') BT_SendString("MASS,REJECT,BUSY\r\n");
         return 1U;
     }
     if(frame_active){
