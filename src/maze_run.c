@@ -644,16 +644,23 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
 #if defined(USE_MPROF_CONTROLLER)
     dw_cfg=DW_Default;dw_cfg.speed_pps=sm_fast?fast_pps:explore_pps;
     dw_cfg.cells=1U;
-    /* Gains from the same bank used by the manual Double Wall tuner.
-     * Maze PPS settings remain authoritative for actual run speed. */
+    /* Sync gains, cap, AND speed_pps from the Flash DW profile bank:
+     * Mode 2 -> SEARCH (0), Mode 3 -> FAST (1), Mode 4/5 -> SPEED (2). */
     DW_ProfileBank bank;
     if(Flash_LoadDWProfiles(&bank)!=FLASH_OK)DW_ProfileDefaults(&bank);
-    uint8_t profile=sm_fast?(fast_pps>=3200U?2U:1U):0U;
+    uint8_t profile=(sm==4U || sm==5U)?2U:(sm==3U?1U:0U);
     maze_straight_profile=profile;
     DW_Config profile_cfg;
     if(DW_ProfileDecode(bank.field[profile],&profile_cfg,0,0,0)){
         dw_cfg.kp=profile_cfg.kp;dw_cfg.ki=profile_cfg.ki;dw_cfg.kd=profile_cfg.kd;dw_cfg.kg=profile_cfg.kg;
-        dw_cfg.cap=profile_cfg.cap; /* Shared StraightMotion applies the actual-speed cap. */
+        dw_cfg.cap=profile_cfg.cap;
+        dw_cfg.speed_pps=profile_cfg.speed_pps;
+        if(sm_fast){
+            fast_pps=profile_cfg.speed_pps;
+            fast_terminal_pps=fminf(MAZE_ARC_SPEED_MM_S,(float)fast_pps/TURN_ARC_COUNTS_PER_MM)*TURN_ARC_COUNTS_PER_MM;
+        }else{
+            explore_pps=profile_cfg.speed_pps;
+        }
     }
     wheel_cfg=DriveWheel_CorridorDefault;wheel_cfg.max_pwm=SLOW_PWM;
     pivot_cfg=wheel_cfg;pivot_cfg.max_pwm=SLOW_PIVOT_PWM;pivot_cfg.ff.ks=120.0f;pivot_cfg.ff.kv=0.145f;

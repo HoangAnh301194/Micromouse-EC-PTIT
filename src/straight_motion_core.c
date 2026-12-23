@@ -38,20 +38,30 @@ uint8_t StraightMotion_Steer(StraightMotion_State *s,DW_Core *dw,const DW_Config
     if(!s || !dw || !DW_ConfigValid(cfg) || profile>=DW_PROFILE_COUNT)return 0U;
     DW_Config effective=*cfg;
     effective.cap=StraightMotion_ProfileCap(cfg,profile);
-    uint8_t fusion=(uint8_t)(mask && !near_turn);
+    /* Immediate falling-edge cliff guard: drop a collapsing channel before
+     * WallMask finishes its 5-tick debounce, preventing full-cap kicks. */
+    uint8_t use_mask=mask&3U;
+    if((use_mask&1U) && ref_l>0U && (uint32_t)l*100U<(uint32_t)ref_l*55U)use_mask&=(uint8_t)~1U;
+    if((use_mask&2U) && ref_r>0U && (uint32_t)r*100U<(uint32_t)ref_r*55U)use_mask&=(uint8_t)~2U;
+    uint8_t fusion=(uint8_t)(use_mask && !near_turn);
     if(fusion){
-        if(!DW_StepFusion(dw,&effective,l,r,ref_l,ref_r,gz_dps,STRAIGHT_DT_S,mask))return 0U;
+        if(!DW_StepFusion(dw,&effective,l,r,ref_l,ref_r,gz_dps,STRAIGHT_DT_S,use_mask))return 0U;
         float e=DriveHeading_WrapDeg(heading_deg-yaw_deg);
-        float excess=e>1.0f?e-1.0f:e<-1.0f?e+1.0f:0.0f;
-        float pull=fmaxf(0.0f,1.0f-fabsf(dw->error)/0.20f);
-        dw->output=clampf_local(dw->output*(profile==0U?1.45f:1.6f)-55.0f*excess*pull,
+        float excess=e>0.5f?e-0.5f:e<-0.5f?e+0.5f:0.0f;
+        /* Direct 1.0x gain (no hidden 1.45x/1.6x multiplier). Keep gyro
+         * heading counter-pull active across all error magnitudes so losing
+         * a wall never disables heading stabilization. In single-wall mode
+         * soften wall authority and strengthen heading hold. */
+        float wall_scale=(use_mask==3U)?1.0f:0.60f;
+        float heading_k=(use_mask==3U)?55.0f:75.0f;
+        dw->output=clampf_local(dw->output*wall_scale-heading_k*excess,
                                 -effective.cap,effective.cap);
     }else if(!DW_StepHeading(dw,&effective,heading_deg,yaw_deg,gz_dps,45.0f))return 0U;
-    uint8_t signature=(uint8_t)((mask&3U)|(fusion?4U:0U)|(arc_armed?8U:0U));
+    uint8_t signature=(uint8_t)((use_mask&3U)|(fusion?4U:0U)|(arc_armed?8U:0U));
     if(s->signature==0xFFU){s->steer_pps=dw->output;s->slew_ticks=0U;}
-    else if(signature!=s->signature)s->slew_ticks=10U;
+    else if(signature!=s->signature)s->slew_ticks=25U;
     s->signature=signature;
-    if(s->slew_ticks){s->steer_pps+=clampf_local(dw->output-s->steer_pps,-120.0f,120.0f);s->slew_ticks--;}
+    if(s->slew_ticks){s->steer_pps+=clampf_local(dw->output-s->steer_pps,-35.0f,35.0f);s->slew_ticks--;}
     else s->steer_pps=dw->output;
     return 1U;
 }

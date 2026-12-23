@@ -4,14 +4,14 @@
 
 #define TURN_ARC_PI_F         3.14159265f
 #define TURN_ARC_DEG_TO_RAD_F (TURN_ARC_PI_F / 180.0f)
-/* MProf SS90E: inner alpha limit ~3151 deg/s^2, motor reversal guard 30 ms. */
-#define TURN_ARC_BRAKE_ALPHA 3000.0f
+/* MProf SS90E/F high-speed braking and terminal settle parameters. */
+#define TURN_ARC_BRAKE_ALPHA 4500.0f
 #define TURN_ARC_BRAKE_LAG_S 0.030f
 #define TURN_ARC_BRAKE_V_MIN_RATIO 0.35f
-#define TURN_ARC_SETTLE_V_RATIO 0.20f
+#define TURN_ARC_SETTLE_V_RATIO 0.25f
 #define TURN_ARC_SETTLE_ZONE_DEG 8.0f
 #define TURN_ARC_SETTLE_RATE_DPS 45.0f
-#define TURN_ARC_SETTLE_MIN_W_DPS 40.0f
+#define TURN_ARC_SETTLE_MIN_W_DPS 75.0f
 
 static float clamp_f(float v, float lo, float hi)
 {
@@ -124,21 +124,21 @@ uint8_t TurnArc_GetMaze90Config(uint8_t kind, int8_t dir, float mode_mm_s,
     const float angle_kp = mprof ? 10.5f : 13.5f;
     if (mode_mm_s >= TURN_ARC_MAZE_SPEED_MM_S) {
         out->speed_mm_s = TURN_ARC_MAZE_SPEED_MM_S;
-        out->max_w_dps = mprof ? 255.0f : 280.0f;
-        out->alpha_dps2 = 6000.0f;
+        out->max_w_dps = mprof ? 720.0f : 800.0f;
+        out->alpha_dps2 = 12000.0f;
         out->entry_mm = chained ? 2.5f : 3.5f;
         out->exit_mm = 7.0f;
         out->gyro_rate_kp = mprof ? 0.90f : 0.55f;
     } else {
         float ratio = mode_mm_s / out->speed_mm_s;
-        float max_w = fminf(600.0f, out->max_w_dps * ratio);
+        float max_w = fminf(720.0f, out->max_w_dps * ratio);
         float w_pps_per_dps = 0.5f * TURN_ARC_WHEEL_BASE_MM *
                               TURN_ARC_DEG_TO_RAD_F * TURN_ARC_COUNTS_PER_MM;
         float wheel_cap_w = (TURN_ARC_WHEEL_MAX_PPS -
                              mode_mm_s * TURN_ARC_COUNTS_PER_MM - 80.0f) / w_pps_per_dps;
         out->speed_mm_s = mode_mm_s;
         out->max_w_dps = fmaxf(120.0f, fminf(max_w, wheel_cap_w));
-        out->alpha_dps2 = fminf(5500.0f, out->alpha_dps2 * ratio * ratio);
+        out->alpha_dps2 = fminf(12000.0f, out->alpha_dps2 * ratio * ratio);
     }
     out->angle_kp = angle_kp;
     out->heading_kp = 9.0f;

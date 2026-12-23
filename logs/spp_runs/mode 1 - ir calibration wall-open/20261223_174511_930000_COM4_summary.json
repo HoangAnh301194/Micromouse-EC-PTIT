@@ -1,0 +1,96 @@
+{
+  "source": "20261223_174511_930000_COM4.csv",
+  "samples": {
+    "WALL": 150,
+    "OPEN": 0
+  },
+  "calibration_method": "stationary_two_condition_wall_open",
+  "quality": "CANDIDATE_ONLY_NOT_GEOMETRY_VALIDATED",
+  "auto_apply": false,
+  "channels": {
+    "L0": {
+      "WALL": {
+        "n": 150,
+        "min": 384,
+        "max": 407,
+        "mean": 389.79,
+        "std": 2.94,
+        "p10": 387,
+        "p90": 393,
+        "p95": 395
+      },
+      "wall_off": 160,
+      "wall_on": 288
+    },
+    "L45": {
+      "WALL": {
+        "n": 150,
+        "min": 242,
+        "max": 252,
+        "mean": 247.33,
+        "std": 1.45,
+        "p10": 246,
+        "p90": 249,
+        "p95": 249
+      },
+      "wall_off": 96,
+      "wall_on": 160
+    },
+    "L90": {
+      "WALL": {
+        "n": 150,
+        "min": 490,
+        "max": 509,
+        "mean": 501.23,
+        "std": 2.63,
+        "p10": 499,
+        "p90": 504,
+        "p95": 504
+      },
+      "wall_off": 181,
+      "wall_on": 330
+    },
+    "R0": {
+      "WALL": {
+        "n": 150,
+        "min": 538,
+        "max": 570,
+        "mean": 550.73,
+        "std": 4.39,
+        "p10": 546,
+        "p90": 555,
+        "p95": 557
+      },
+      "wall_off": 202,
+      "wall_on": 373
+    },
+    "R45": {
+      "WALL": {
+        "n": 150,
+        "min": 205,
+        "max": 224,
+        "mean": 218.17,
+        "std": 3.04,
+        "p10": 214,
+        "p90": 221,
+        "p95": 222
+      },
+      "wall_off": 96,
+      "wall_on": 160
+    },
+    "R90": {
+      "WALL": {
+        "n": 150,
+        "min": 523,
+        "max": 543,
+        "mean": 533.25,
+        "std": 3.51,
+        "p10": 530,
+        "p90": 538,
+        "p95": 541
+      },
+      "wall_off": 202,
+      "wall_on": 373
+    }
+  }
+}

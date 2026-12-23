@@ -142,6 +142,11 @@ class SPPReader:
     def send_cells(self, cells, speed=100):
         return isinstance(cells,int) and 1<=cells<=15 and isinstance(speed,int) and 42<=speed<=100 and self._enqueue(f"m{cells:02d}{speed:03d};".encode("ascii"))
 
+    def send_lc_import(self, values):
+        if len(values) != 12 or any(not isinstance(v, int) or v < 0 or v > 20000 for v in values):
+            return False
+        return self._enqueue(("j" + ",".join(str(v) for v in values) + ";").encode("ascii"))
+
     def _enqueue(self, command):
         if not self.thread or not self.thread.is_alive():
             return False
@@ -781,10 +786,12 @@ class Dashboard:
         ttk.Button(self.cal_hub_panel,text="Retake",command=lambda:self.reader.send_menu(b"R") if self.menu_ready else None).grid(row=1,column=2)
         self.cal_hub_open_btn=ttk.Button(self.cal_hub_panel,text="Bắt đầu đo OPEN (O)",state="disabled",command=self.request_calibration_open)
         self.cal_hub_open_btn.grid(row=2,column=0,columnspan=3,sticky="ew",pady=(3,2))
-        ttk.Label(self.cal_hub_panel,textvariable=self.cal_hub_progress,wraplength=350).grid(row=3,column=0,columnspan=3,sticky="w")
-        ttk.Label(self.cal_hub_panel,textvariable=self.cal_hub_status,wraplength=350).grid(row=4,column=0,columnspan=3,sticky="w")
+        self.cal_hub_import_btn=ttk.Button(self.cal_hub_panel,text="Import LC (9 CSV) → Flash",command=self.import_lc_from_folder)
+        self.cal_hub_import_btn.grid(row=3,column=0,columnspan=3,sticky="ew",pady=(0,2))
+        ttk.Label(self.cal_hub_panel,textvariable=self.cal_hub_progress,wraplength=350).grid(row=4,column=0,columnspan=3,sticky="w")
+        ttk.Label(self.cal_hub_panel,textvariable=self.cal_hub_status,wraplength=350).grid(row=5,column=0,columnspan=3,sticky="w")
         self.dgc_canvas=tk.Canvas(self.cal_hub_panel,width=350,height=200,bg="#101923",highlightthickness=0)
-        self.dgc_canvas.grid(row=5,column=0,columnspan=3,sticky="ew")
+        self.dgc_canvas.grid(row=6,column=0,columnspan=3,sticky="ew")
         self.dgc_canvas.grid_remove()
         self._sync_sensor_panels()
 
@@ -2246,7 +2253,7 @@ class Dashboard:
                 self.cal_hub_status.set("DONE — "+self._cal_center_summary)
             else:
                 self.cal_hub_status.set(line)
-        elif line.startswith(("CALH,REJECT,","CALH,LC_SAVE,","LC_CAL,START,","LC_CAL,PROGRESS,","LC_CAL,HOLD_START,","LC_CAL,HOLD_RESET,","LC_CAL,BAD_PUSH,","LC_CAL,RESULT,","LC_CAL,END,")):
+        elif line.startswith(("CALH,REJECT,","CALH,LC_SAVE,","CALH,LC_VALUES,","LC_CAL,START,","LC_CAL,PROGRESS,","LC_CAL,HOLD_START,","LC_CAL,HOLD_RESET,","LC_CAL,BAD_PUSH,","LC_CAL,RESULT,","LC_CAL,END,")):
             self.cal_hub_status.set(line)
         if line.startswith("MAZE,ARMED,"):
             try:self.maze_armed=int(kv_fields(line)["mode"])
@@ -3152,6 +3159,174 @@ class Dashboard:
             self.cal_hub_status.set("Đang gửi lệnh bắt đầu đo OPEN...")
         else:
             self.cal_note.set("Không gửi được lệnh đo OPEN qua SPP")
+
+    def import_lc_from_folder(self):
+        if not self.menu_ready or not self.reader:
+            messagebox.showwarning("Import LC", "Chưa kết nối SPP với robot.")
+            return
+        if self.active_test_name != "Calibration":
+            messagebox.showwarning("Import LC", "Hãy vào Mode 1 — Calibration trước khi import LC.")
+            return
+        default_dir = Path(__file__).resolve().parents[1] / "logs" / "uet_map_calib"
+        folder = filedialog.askdirectory(
+            title="Chọn thư mục chứa post/, wall_lost/, wall_enter/",
+            initialdir=str(default_dir if default_dir.is_dir() else Path.cwd()),
+        )
+        if not folder:
+            return
+        base = Path(folder)
+
+        def load_bins(path: Path):
+            with path.open("r", encoding="utf-8", errors="replace", newline="") as fp:
+                rows = list(csv.DictReader(fp))
+            if not rows or "x100" not in rows[0] or "L0" not in rows[0] or "R0" not in rows[0]:
+                raise ValueError(f"Thiếu cột x100/L0/R0: {path.name}")
+            bins_l, bins_r, seen = [0] * 91, [0] * 91, [False] * 91
+            for r in rows:
+                b = int(round((float(r["x100"]) / 100.0) / 2.0))
+                if 0 <= b <= 90 and not seen[b]:
+                    bins_l[b] = int(r["L0"])
+                    bins_r[b] = int(r["R0"])
+                    seen[b] = True
+            if not seen[0] or not seen[90]:
+                raise ValueError(f"Sweep chưa đủ quãng đường 0..180 mm: {path.name}")
+            for arr in (bins_l, bins_r):
+                last = arr[0]
+                for i in range(91):
+                    if seen[i]:
+                        last = arr[i]
+                    else:
+                        arr[i] = last
+            return bins_l, bins_r
+
+        def pick_3(sub: str, optional: bool = False):
+            d = base / sub
+            if not d.is_dir():
+                if optional:
+                    return []
+                raise ValueError(f"Thiếu thư mục con: {sub}/")
+            files = sorted(d.glob("*.csv"))
+            good = []
+            for f in files:
+                try:
+                    good.append((f.name, load_bins(f)))
+                except ValueError:
+                    continue
+            if len(good) < 3:
+                if optional and len(good) == 0:
+                    return []
+                raise ValueError(f"{sub}/ cần ít nhất 3 CSV hợp lệ (tìm thấy {len(good)}).")
+            return good[-3:]
+
+        def fit_side(data, side: int, has_post: bool):
+            start_k = 0 if has_post else 1
+            noise, post_min, post_max, wall_min = 0, 4095, 0, 4095
+            for k in range(start_k, 3):
+                for _name, pair in data[k]:
+                    v = pair[side]
+                    peak = max(v)
+                    if peak >= 4090:
+                        raise ValueError("Bão hòa ADC (>=4090)")
+                    for i in range(91):
+                        if (k == 2 and i <= 10) or (k == 1 and i >= 80) or (k == 0 and (i <= 10 or i >= 80)):
+                            noise = max(noise, v[i])
+                    if k == 0:
+                        post_min, post_max = min(post_min, peak), max(post_max, peak)
+                    else:
+                        wall_min = min(wall_min, peak)
+            if has_post:
+                if post_min < noise + 24 or wall_min < post_max + 30:
+                    raise ValueError(f"Tách ngưỡng kém (noise={noise}, post={post_min}..{post_max}, wall_min={wall_min})")
+                t_fall = noise + (post_min - noise) // 3
+                t_post = noise + 2 * (post_min - noise) // 3
+                t_wall = post_max + (wall_min - post_max) // 2
+            else:
+                if wall_min < noise + 60:
+                    raise ValueError(f"Tách ngưỡng kém (noise={noise}, wall_min={wall_min})")
+                t_fall = noise + (wall_min - noise) // 3
+                t_wall = noise + 2 * (wall_min - noise) // 3
+                t_post = (t_fall + t_wall) // 2
+            t_fall = max(1, t_fall)
+            pos = {}
+            spreads = {}
+            for k in range(start_k, 3):
+                vals = []
+                for name, pair in data[k]:
+                    v = pair[side]
+                    state, open_, events, px = 0, 0, 0, None
+                    if k == 1 and v[0] <= t_wall:
+                        raise ValueError(f"{name}: bắt đầu không có tường")
+                    if k != 1 and v[0] >= t_fall:
+                        raise ValueError(f"{name}: bắt đầu phải ở vùng trống")
+                    if k == 2 and v[90] <= t_wall:
+                        raise ValueError(f"{name}: kết thúc không có tường")
+                    if k != 2 and v[90] >= t_fall:
+                        raise ValueError(f"{name}: kết thúc phải ở vùng trống")
+                    for i in range(91):
+                        ev = 0
+                        if v[i] > t_wall:
+                            if state != 2 and open_:
+                                ev = 3
+                            state = 2
+                        elif has_post and v[i] > t_post and state == 0:
+                            state = 1
+                        if v[i] < t_fall:
+                            if state:
+                                ev = 2 if state == 2 else 1
+                            state = 0
+                            open_ = 1
+                        if ev:
+                            events += 1
+                            if ev != k + 1 or i == 0 or events != 1:
+                                raise ValueError(f"{name}: phát hiện sự kiện không hợp lệ (ev={ev}, kỳ vọng={k+1})")
+                            th = t_wall if ev == 3 else t_fall
+                            delta = v[i] - v[i - 1]
+                            if delta == 0:
+                                raise ValueError(f"{name}: delta=0")
+                            px = 2.0 * ((i - 1) + (th - v[i - 1]) / delta)
+                    if events != 1 or px is None or not (90.0 <= px <= 165.0):
+                        raise ValueError(f"{name}: vị trí cạnh ngoài khoảng 90..165 mm ({px})")
+                    vals.append(px)
+                svals = sorted(vals)
+                pos[k] = svals[1]
+                spreads[k] = svals[2] - svals[0]
+            return (t_fall, t_post, t_wall,
+                    pos[0] if has_post else 0.0, pos[1], pos[2], spreads)
+
+        try:
+            post = pick_3("post", optional=True)
+            lost = pick_3("wall_lost")
+            enter = pick_3("wall_enter")
+            has_post = len(post) == 3
+            data = {0: post, 1: lost, 2: enter}
+            left = fit_side(data, 0, has_post)
+            right = fit_side(data, 1, has_post)
+        except Exception as exc:
+            messagebox.showerror("Import LC thất bại", str(exc))
+            return
+
+        values = [
+            int(left[0]), int(left[1]), int(left[2]),
+            int(round(left[3] * 100)), int(round(left[4] * 100)), int(round(left[5] * 100)),
+            int(right[0]), int(right[1]), int(right[2]),
+            int(round(right[3] * 100)), int(round(right[4] * 100)), int(round(right[5] * 100)),
+        ]
+        max_spread = max(*left[6].values(), *right[6].values())
+        warn = f"\n⚠ Độ lệch lặp lại tối đa: {max_spread:.1f} mm (> 8 mm)" if max_spread > 8.0 else f"\nĐộ lệch lặp lại tối đa: {max_spread:.1f} mm (OK)"
+        msg = (
+            f"Nguồn: {base.name} ({'9 sweep' if has_post else '6 sweep, không post'})\n\n"
+            f"LEFT : fall={left[0]}, post={left[1]}, wall={left[2]} | "
+            f"x_post={left[3]:.2f}, x_lost={left[4]:.2f}, x_enter={left[5]:.2f} mm\n"
+            f"RIGHT: fall={right[0]}, post={right[1]}, wall={right[2]} | "
+            f"x_post={right[3]:.2f}, x_lost={right[4]:.2f}, x_enter={right[5]:.2f} mm\n"
+            f"{warn}\n\nGửi và lưu thẳng vào Flash STM32?"
+        )
+        if not messagebox.askokcancel("Xác nhận Import LC → Flash", msg):
+            return
+        if self.reader.send_lc_import(values):
+            self.cal_hub_status.set("Đang gửi LC import → Flash STM32...")
+        else:
+            messagebox.showerror("Import LC", "Không gửi được lệnh import qua SPP.")
 
     def request_calibration_again(self):
         if (not self.menu_ready or self.active_test_name != "Calibration"):

@@ -11,6 +11,7 @@
 #include "system_timer.h"
 #include "board.h"
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #define CAL_SAMPLES 150U
@@ -68,6 +69,7 @@ void CalHub_Report(MPU6050_Handle_t *mpu){
     BT_Printf("CALH,STATUS,ir=%u,mpu=%u,dw=%u,fa=%u,lc=%u,post=%u,lost=%u,enter=%u\r\n",
         ir_ok,mpu&&mpu->calibrated&&!mpu->calibrating,dw_ok,fa_ok,lc_ok,
         data.count[0],data.count[1],data.count[2]);
+    if(lc_ok)report_fit(&lc,"FLASH");
     if(ir_ok)BT_Printf("CALH,IR_FLASH,l0=%u/%u,r0=%u/%u,l45=%u/%u,r45=%u/%u,l90=%u/%u,r90=%u/%u,seq=%lu\r\n",
         ir.wall_off_l0,ir.wall_on_l0,ir.wall_off_r0,ir.wall_on_r0,
         ir.wall_off_l45,ir.wall_on_l45,ir.wall_off_r45,ir.wall_on_r45,
@@ -128,6 +130,72 @@ void CalHub_Retake(const ModeMenu *m, IRC_Context *irc, MPU6050_Handle_t *mpu, u
     if(m->active_encoder_option==MENU_CAL_IR||m->active_encoder_option==MENU_CAL_MPU||
        m->active_encoder_option==MENU_CAL_DW||m->active_encoder_option==MENU_CAL_FA||diag_option(m->active_encoder_option))
         CalHub_Start(m,irc,mpu,now);
+}
+static char lc_rx_buf[128];
+static uint8_t lc_rx_len=0U,lc_rx_active=0U;
+static void lc_import_apply(const char *buf,const ModeMenu *m,IRC_Context *irc,MPU6050_Handle_t *mpu){
+    if(!m||m->page!=MODE_MENU_PAGE_CAL||CalHub_Busy()||IRC_IsMotionActive(irc)||
+       !Motor_OutputsLocked()||!Control_IsRunning()){
+        BT_SendString("CALH,REJECT,reason=BUSY_OR_NOT_LOCKED\r\n");return;
+    }
+    if(!sync_sequence()||Flash_LoadIRCalibChecked(&ir_ref)!=FLASH_OK||!ir_ref.has_open_calib){
+        BT_SendString("CALH,REJECT,reason=NEED_IR_WALL_OPEN\r\n");return;
+    }
+    unsigned v[12];
+    int consumed=0;
+    if(sscanf(buf,"%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u%n",
+              &v[0],&v[1],&v[2],&v[3],&v[4],&v[5],
+              &v[6],&v[7],&v[8],&v[9],&v[10],&v[11],&consumed)!=12 ||
+       buf[consumed]!='\0'){
+        BT_SendString("CALH,REJECT,reason=LC_IMPORT_BAD_FRAME\r\n");return;
+    }
+    LC_Config cfg;
+    memset(&cfg,0,sizeof cfg);
+    LC_GetDefaultConfig(&cfg);
+    cfg.left.t_fall=(uint16_t)v[0];
+    cfg.left.t_post=(uint16_t)v[1];
+    cfg.left.t_wall=(uint16_t)v[2];
+    cfg.left.x_edge_post_mm=(float)v[3]/100.0f;
+    cfg.left.x_edge_wall_mm=(float)v[4]/100.0f;
+    cfg.left.x_edge_wall_enter_mm=(float)v[5]/100.0f;
+    cfg.left.enabled=1U;
+    cfg.right.t_fall=(uint16_t)v[6];
+    cfg.right.t_post=(uint16_t)v[7];
+    cfg.right.t_wall=(uint16_t)v[8];
+    cfg.right.x_edge_post_mm=(float)v[9]/100.0f;
+    cfg.right.x_edge_wall_mm=(float)v[10]/100.0f;
+    cfg.right.x_edge_wall_enter_mm=(float)v[11]/100.0f;
+    cfg.right.enabled=1U;
+    if(!LC_ConfigValid(&cfg)){
+        BT_SendString("CALH,REJECT,reason=LC_IMPORT_INVALID\r\n");return;
+    }
+    report_fit(&cfg,"IMPORT");
+    flash_begin();
+    Flash_Status_t st=Flash_SaveLCConfig(&cfg);
+    flash_end(0U);
+    BT_Printf("CALH,LC_SAVE,status=%u\r\n",st);
+    CalHub_Report(mpu);
+}
+uint8_t CalHub_Consume(char ch,const ModeMenu *m,IRC_Context *irc,MPU6050_Handle_t *mpu){
+    if(lc_rx_active){
+        if(ch==';'){
+            lc_rx_buf[lc_rx_len]='\0';
+            lc_rx_active=0U;
+            lc_import_apply(lc_rx_buf,m,irc,mpu);
+            return 1U;
+        }
+        if((ch>='0'&&ch<='9')||ch==','){
+            if(lc_rx_len+1U<sizeof(lc_rx_buf)){lc_rx_buf[lc_rx_len++]=ch;return 1U;}
+        }
+        lc_rx_active=0U;lc_rx_len=0U;
+        BT_SendString("CALH,REJECT,reason=LC_IMPORT_BAD_FRAME\r\n");
+        return 1U;
+    }
+    if(ch=='j'&&m&&m->page==MODE_MENU_PAGE_CAL){
+        lc_rx_active=1U;lc_rx_len=0U;
+        return 1U;
+    }
+    return 0U;
 }
 static uint8_t complete_trace(void){
     for(unsigned s=0;s<2;s++){

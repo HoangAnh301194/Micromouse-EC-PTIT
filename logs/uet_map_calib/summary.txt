@@ -1,0 +1,22 @@
+uet_map_calib — Snapshot 2026-12-23
+==================================
+
+LC Sweeps (raw CSV + events.txt — du 9/9 luot hop le):
+- post (3/3 DONE):
+  - 20261223_180807_870000_COM4
+  - 20261223_180834_963000_COM4
+  - 20261223_180849_725000_COM4
+- wall_lost (3/3 DONE):
+  - 20261223_174927_184000_COM4
+  - 20261223_175001_756000_COM4
+  - 20261223_175044_236000_COM4
+- wall_enter (3/3 DONE):
+  - 20261223_175107_611000_COM4
+  - 20261223_175116_191000_COM4
+  - 20261223_175124_189000_COM4
+
+Flash snapshot (tu log 17:45:40):
+CALH,STATUS,ir=1,mpu=1,dw=0,fa=1,lc=0,post=0,lost=0,enter=0
+CALH,IR_FLASH,l0=160/288,r0=202/373,l45=96/160,r45=96/160,l90=181/330,r90=202/373,seq=93
+CALH,FA_FLASH,l90=1176,r90=1418,l90_th=98/196,r90_th=110/220
+CALH,MPU_FLASH,bias_mdps=-1583,valid=235

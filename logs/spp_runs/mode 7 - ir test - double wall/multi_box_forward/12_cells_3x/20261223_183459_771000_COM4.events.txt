@@ -1,0 +1,11 @@
+2026-12-23T18:34:59.771 DW,START,cells=12,rounds=3,speed_pps=1510,pwm_max=1000,target=5436,wheel_pid=1,mpu_pid=1,wall_pid=1,wall_mask=3,fa_en=1,fa_saved=1,gyro_fb=1
+2026-12-23T18:34:59.776 DW,STRAIGHT_CFG,law=SHARED_MPROF_V1,profile=0,cap=280,speed_pps=1510,lc=1,gyro_fb=1
+2026-12-23T18:34:59.778 DW,LC_CONFIG,src=FLASH,status=0,enabled=1
+2026-12-23T18:34:59.779 DW,STEER_SWITCH,ms=4,round=1,leg=1,mask=3,prev=0,fusion=1,u10=-350,yaw_err10=0
+2026-12-23T18:35:03.628 DW,LEG,round=1,leg=1,dl=5404,dr=5468
+2026-12-23T18:35:04.245 DW,LEG,round=1,leg=2,dl=-348,dr=284
+2026-12-23T18:35:04.340 DW,STEER_SWITCH,ms=4550,round=1,leg=3,mask=3,prev=0,fusion=1,u10=-350,yaw_err10=0
+2026-12-23T18:35:08.122 DW,FA_BEGIN,round=1,leg=3,l90=482,r90=563,ref_l90=481,ref_r90=527
+2026-12-23T18:35:08.408 DW,FA_END,reason=SETTLED,round=1,leg=3,aligned=1,l90=512,r90=557,ed=-285,ey=33,dur_ms=304
+2026-12-23T18:35:08.453 DW,LEG,round=1,leg=3,dl=5394,dr=5441
+2026-12-23T18:35:08.562 DW,RESULT,reason=STOP,ms=8800,rounds=1,dl=5391,dr=5441,locked=1

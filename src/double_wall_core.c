@@ -2,13 +2,13 @@
 #include "drive_base_core.h"
 #include "encoder_onebox_core.h"
 #include <math.h>
-/* Locked SEARCH v4 default for enc-269 (0.39735 mm/cnt, 130 g): e_rms=0.096, e_max=0.260, pwm_pk=496. */
-const DW_Config DW_Default = {1100.0f, 0.0f, 15.0f, 300.0f, 1130U, 5U, 4.5f};
+/* Tuned direct 1.0x defaults for enc-269 (no external 1.45x/1.6x gain). */
+const DW_Config DW_Default = {850.0f, 0.0f, 22.0f, 250.0f, 1130U, 5U, 5.5f};
 void DW_ProfileDefaults(DW_ProfileBank *bank) {
     static const DW_ProfileBank defaults={1U,{
-        {110000U,0U,1500U,300U,1130U,5U,3U,450U,1U,1U},
-        {95000U,0U,1800U,420U,2517U,5U,3U,380U,1U,1U},
-        {85000U,0U,1600U,520U,3775U,5U,3U,320U,1U,1U}
+        {85000U,0U,2200U,250U,1130U,5U,3U,550U,1U,1U},
+        {70000U,0U,2600U,340U,2517U,5U,3U,520U,1U,1U},
+        {60000U,0U,2800U,420U,3775U,5U,3U,480U,1U,1U}
     }};
     if(bank)*bank=defaults;
 }

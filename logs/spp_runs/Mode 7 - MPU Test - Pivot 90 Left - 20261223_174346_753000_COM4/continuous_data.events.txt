@@ -1,0 +1,2 @@
+2026-12-23T17:43:46.753 PIVOT,START,target=90,ref_pps=2500,pwm_max=1000,law=SHARED_MPROF_V1,yaw_tol_cd=160,gz_tol=20,settle=6
+2026-12-23T17:43:47.467 PIVOT,RESULT,reason=DONE,L=-154,R=143,ms=563,locked=1

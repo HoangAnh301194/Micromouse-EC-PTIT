@@ -895,7 +895,7 @@ int Main_Runtime(void)
                 else if(command=='O')(void)IRC_ConfirmOpen(&ir_calibration, now);
                 else if(command=='R') CalHub_Retake(&mode_menu,&ir_calibration,mpu_status==MPU6050_OK?&mpu:0,now);
                 else if(command=='G'||mode_menu.active_encoder_option==MENU_CAL_MPU)CalHub_Start(&mode_menu,&ir_calibration,mpu_status==MPU6050_OK?&mpu:0,now);
-            } else if (MazeRun_Consume(command,&mode_menu,mpu_status==MPU6050_OK?&mpu:0,test_resource_mask,now,(DW_Busy() || FA_Busy() || TA_Busy() || DIAG_Busy() || MTEST_Busy() || EncoderOneBox_IsRunning() || IRC_IsMotionActive(&ir_calibration))) || MTEST_Consume(command,&mode_menu,test_resource_mask,now,(DW_Busy() || FA_Busy() || TA_Busy() || DIAG_Busy() || MazeRun_Selected(&mode_menu) || EncoderOneBox_IsRunning() || IRC_IsMotionActive(&ir_calibration))) || DW_Consume(command,&mode_menu,now,test_resource_mask,(MazeRun_Busy() || FA_Busy() || TA_Busy() || DIAG_Busy() || MTEST_Busy() || EncoderOneBox_IsRunning() || IRC_IsMotionActive(&ir_calibration) || CalHub_Busy())) || FA_Consume(command,&mode_menu,now) || TA_Consume(command,&mode_menu,now) || DIAG_Consume(command,&mode_menu,now) || MultiMenu_Consume(command,&mode_menu,now) || PidMenu_Consume(command, &mode_menu, now)) {
+            } else if (CalHub_Consume(command,&mode_menu,&ir_calibration,mpu_status==MPU6050_OK?&mpu:0) || MazeRun_Consume(command,&mode_menu,mpu_status==MPU6050_OK?&mpu:0,test_resource_mask,now,(DW_Busy() || FA_Busy() || TA_Busy() || DIAG_Busy() || MTEST_Busy() || EncoderOneBox_IsRunning() || IRC_IsMotionActive(&ir_calibration))) || MTEST_Consume(command,&mode_menu,test_resource_mask,now,(DW_Busy() || FA_Busy() || TA_Busy() || DIAG_Busy() || MazeRun_Selected(&mode_menu) || EncoderOneBox_IsRunning() || IRC_IsMotionActive(&ir_calibration))) || DW_Consume(command,&mode_menu,now,test_resource_mask,(MazeRun_Busy() || FA_Busy() || TA_Busy() || DIAG_Busy() || MTEST_Busy() || EncoderOneBox_IsRunning() || IRC_IsMotionActive(&ir_calibration) || CalHub_Busy())) || FA_Consume(command,&mode_menu,now) || TA_Consume(command,&mode_menu,now) || DIAG_Consume(command,&mode_menu,now) || MultiMenu_Consume(command,&mode_menu,now) || PidMenu_Consume(command, &mode_menu, now)) {
                 /* gain configuration never enters the single-byte command dispatcher */
             } else if (command == '[' || command == ']') {
                 /* Absolute presets are safe to retry. Never retune a running test. */
@@ -1032,7 +1032,7 @@ int Main_Runtime(void)
                         test_resource_mask == (TEST_RES_MPU|TEST_RES_ENCODER|TEST_RES_MOTOR) &&
                         EncoderOneBox_StartPivot(&mpu,target)){
 #if defined(USE_MPROF_CONTROLLER)
-                        BT_Printf("PIVOT,START,target=%d,ref_pps=1150,pwm_max=1000,law=SHARED_MPROF_V1,yaw_tol_cd=160,gz_tol=20,settle=6\r\n",(int)target);
+                        BT_Printf("PIVOT,START,target=%d,ref_pps=2500,pwm_max=1000,law=SHARED_MPROF_V1,yaw_tol_cd=160,gz_tol=20,settle=6\r\n",(int)target);
 #else
                         BT_Printf("PIVOT,START,target=%d,ref_pps=%d,pwm_max=%d\r\n",(int)target,(int)motion_config.cruise,ONEBOX_MAX_PWM);
 #endif
