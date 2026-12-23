@@ -628,11 +628,16 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
     dw_cfg=DW_Default;dw_cfg.speed_pps=sm_fast?fast_pps:explore_pps;
     dw_cfg.cells=1U;
     if(sm_fast){
-        dw_cfg.kp=1500.0f;dw_cfg.ki=0.0f;dw_cfg.kd=12.0f;dw_cfg.kg=6.5f;
-        dw_cfg.cap=fminf(900.0f,0.28f*(float)dw_cfg.speed_pps);
+        if(fast_pps>=3200U){
+            dw_cfg.kp=850.0f;dw_cfg.ki=0.0f;dw_cfg.kd=16.0f;dw_cfg.kg=3.2f;
+            dw_cfg.cap=520.0f;
+        }else{
+            dw_cfg.kp=950.0f;dw_cfg.ki=0.0f;dw_cfg.kd=18.0f;dw_cfg.kg=3.8f;
+            dw_cfg.cap=fminf(420.0f,0.22f*(float)dw_cfg.speed_pps);
+        }
     }else{
         dw_cfg.kp=1100.0f;dw_cfg.ki=0.0f;dw_cfg.kd=15.0f;dw_cfg.kg=4.5f;
-        dw_cfg.cap=fminf(450.0f,0.28f*(float)dw_cfg.speed_pps);
+        dw_cfg.cap=fminf(300.0f,0.28f*(float)dw_cfg.speed_pps);
     }
     wheel_cfg=DriveWheel_CorridorDefault;wheel_cfg.max_pwm=SLOW_PWM;
     pivot_cfg=wheel_cfg;pivot_cfg.max_pwm=SLOW_PIVOT_PWM;pivot_cfg.ff.ks=120.0f;pivot_cfg.ff.kv=0.145f;

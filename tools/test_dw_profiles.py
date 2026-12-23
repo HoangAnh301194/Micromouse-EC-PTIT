@@ -21,9 +21,9 @@ from pathlib import Path
 import serial
 
 PROFILES = [
-    {"name": "SEARCH", "kp": 1100.0, "ki": 0.0, "kd": 15.0, "cap": 300, "speed_pps": 1130, "kg": 4.5},
-    {"name": "FAST",   "kp": 1500.0, "ki": 0.0, "kd": 12.0, "cap": 560, "speed_pps": 2517, "kg": 6.5},
-    {"name": "SPEED",  "kp": 1600.0, "ki": 0.0, "kd": 10.0, "cap": 750, "speed_pps": 3775, "kg": 7.0},
+    {"name": "SEARCH", "kp": 1100.0, "ki": 0.0, "kd": 15.0, "cap": 300, "speed_pps": 1130, "kg": 4.5},  # ACCEPTED 23/12/2026: e_rms=0.058
+    {"name": "FAST",   "kp":  950.0, "ki": 0.0, "kd": 18.0, "cap": 420, "speed_pps": 2517, "kg": 3.8},  # Retuned to remove bang-bang limit cycle
+    {"name": "SPEED",  "kp":  850.0, "ki": 0.0, "kd": 16.0, "cap": 520, "speed_pps": 3775, "kg": 3.2},  # Retuned to stop -750<->+750 & PWM=1000 saturation
 ]
 
 

@@ -4,6 +4,14 @@
 
 **Nguyên tắc:** trạng thái *đã bàn giao* chỉ áp dụng trong phạm vi đã kiểm tra; CI PASS không thay thế phép đo trên MCU và encoder có xung không chứng minh đã đo được điện áp/dòng điện. Khi có kết quả mới, cập nhật hồ sơ này và giữ nguyên các log gốc.
 
+## Tích hợp toàn diện `InvDyn + VMComp + MPROF_GYRO_Z_SCALE` & Nghiệm thu `SEARCH` trên Map thật (`130 g`, 23/12/2026)
+
+- **Phạm vi tích hợp (`#if defined(USE_MPROF_CONTROLLER)` — `[env:mode_menu_mprof]`):** nối bộ điều khiển động lực học dùng chung (`MProfDrive_StepPPS` với sync khối lượng `120 g / 130 g`, EMA `a_ref`/`alpha_ref` FF, và `MPROF_GYRO_Z_SCALE = 1.0145f` một điểm tại ranh giới đọc IMU) vào toàn bộ `MazeRun` (`STRAIGHT`, `ARC`, `SMOOTH_PATH`, `PIVOT`, `ALIGN`) và `Mode 7` (`Double Wall`, `Front Align`, `TurnArc`, `DiagStraight`, `EncoderOneBox` + `FastPivot 180°` vòng kín, `MotorLoadTest v16/v17/v18`). Bản `mode_menu_96m` giữ nguyên tương thích cũ.
+- **Kết quả thực nghiệm `Double Wall` 5 ô trên map thật (`130 g`, `Front Align` + `FastPivot 180°`):**
+  - **✅ NGHIỆM THU `SEARCH` (`0.45 m/s`, `1130 PPS`, 6 rounds = 12 legs, [20261223_141505](logs/spp_runs/mode%207%20-%20ir%20test%20-%20double%20wall/multi_box_forward/5_cells_6x/20261223_141505_902000_COM4.csv)):** `Kp=1100, Ki=0, Kd=15, Kg=4.5, Cap=300` → **`e_rms = 0.058`** (giảm gần `2×` so với `0.096` trước tích hợp), `e_max = 0.201`, chỉ `10%` mẫu `|e| > 0.10`, `pwm_pk = 487`, `sat = 0`, `gz_pk = 67.1°/s`, hoàn thành **12/12 legs**.
+  - **`FAST` (`1.00 m/s`, `2517 PPS`, 6 rounds = 12 legs, [20261223_141716](logs/spp_runs/mode%207%20-%20ir%20test%20-%20double%20wall/multi_box_forward/5_cells_6x/20261223_141716_099000_COM4.csv)):** hoàn thành **12/12 legs** (`e_rms = 0.093, e_max = 0.327, pwm_pk = 792, sat = 0`), nhưng `Kg=6.5` / `Kp=1500` hơi gắt (`gz_pk = 164.4°/s`, `u_pk = 560`). **Đã tinh chỉnh:** `Kp=950, Ki=0, Kd=18, Kg=3.8, Cap=420` (chờ chạy xác nhận).
+  - **`SPEED` (`1.50–1.59 m/s`, `3775–4000 PPS`, 4 lượt × 3 rounds = 24 legs, [142300](logs/spp_runs/mode%207%20-%20ir%20test%20-%20double%20wall/multi_box_forward/5_cells_3x/20261223_142300_794000_COM4.csv)..[142452](logs/spp_runs/mode%207%20-%20ir%20test%20-%20double%20wall/multi_box_forward/5_cells_3x/20261223_142452_133000_COM4.csv)):** hoàn thành **4/4 lượt** (`sp_pk = 3794..4022 PPS`, hết hẳn `PIVOT_ENCODER`), `Front Align` giảm từ `40–57 s` xuống `11.5–12.6 s`. Tuy nhiên `Kg=7.0` / `Kp=1600` gây limit-cycle `u: -750 ↔ +750` và chạm `pwm_pk = 1000` (`1–2` mẫu/lượt). **Đã tinh chỉnh:** `Kp=850, Ki=0, Kd=16, Kg=3.2, Cap=520` (chờ chạy xác nhận).
+
 ## Khối lượng robot qua Classic SPP (`feature/spp-robot-mass`)
 
 - [Cách chọn 120 g hoặc 130 g](docs/classic_spp/README.md) trong Terminal. Mặc định 120 g khi reset. InvDyn điều chỉnh phần quán tính của tải trong `kA_long` cho MTEST v16–v18. Chưa hiệu chỉnh yaw hoặc thay đổi MazeRun.
