@@ -1,2 +1,0 @@
-PIVOT,REJECT,reason=MPU_NOT_STILL,mask=14,required=14,valid=1,age_us=959,gz_cd=-1342
-TEST,MPU,READY,START_ON_PC,cal_ms=9001,bias_mdps=-1486,prev_mdps=-1535,retries=0,blocks=8,max_std_mdps=48,span_mdps=244,mean_span_mdps=25

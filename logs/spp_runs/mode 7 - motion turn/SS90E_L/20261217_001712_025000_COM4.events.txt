@@ -1,2 +1,0 @@
-2026-12-17T00:17:12.025 TURN,START,kind=0,name=SS90E,dir=1,speed_mm_s=180,max_w_dps=300,alpha_dps2=2000,entry_mm=32,exit_mm=5,target_deg=90,max_pwm=1000,feature=0,side=0,landmark10=0,lead10=0,fl_ref=767,fr_ref=713
-2026-12-17T00:17:15.023 TURN,RESULT,reason=TIMEOUT,kind=0,name=SS90E,dir=1,ms=2900,yaw_cd=4,target_cd=9000,err_cd=8996,dist10=5323,dl=-924,dr=3603,locked=1,run_dist10=5323,triggered=1
