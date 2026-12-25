@@ -5,8 +5,8 @@
 #define TURN_ARC_PI_F         3.14159265f
 #define TURN_ARC_DEG_TO_RAD_F (TURN_ARC_PI_F / 180.0f)
 /* MProf SS90E/F high-speed braking and terminal settle parameters. */
-#define TURN_ARC_BRAKE_ALPHA 7500.0f
-#define TURN_ARC_BRAKE_LAG_S 0.020f
+#define TURN_ARC_BRAKE_ALPHA 4500.0f
+#define TURN_ARC_BRAKE_LAG_S 0.030f
 #define TURN_ARC_BRAKE_V_MIN_RATIO 0.70f
 #define TURN_ARC_SETTLE_V_RATIO 0.70f
 #define TURN_ARC_SETTLE_ZONE_DEG 8.0f
@@ -124,10 +124,10 @@ uint8_t TurnArc_GetMaze90Config(uint8_t kind, int8_t dir, float mode_mm_s,
     const float angle_kp = mprof ? 10.5f : 13.5f;
     if (mode_mm_s >= TURN_ARC_MAZE_SPEED_MM_S) {
         out->speed_mm_s = TURN_ARC_MAZE_SPEED_MM_S;
-        out->max_w_dps = mprof ? 380.0f : 380.0f;
-        out->alpha_dps2 = 7500.0f;
+        out->max_w_dps = mprof ? 332.5f : 332.5f;
+        out->alpha_dps2 = 6000.0f;
         out->entry_mm = chained ? 2.5f : 3.5f;
-        out->exit_mm = 4.0f;
+        out->exit_mm = mprof ? 6.0f : 4.0f;
         out->gyro_rate_kp = mprof ? 0.90f : 0.55f;
     } else {
         float ratio = mode_mm_s / out->speed_mm_s;
@@ -369,7 +369,13 @@ uint8_t TurnArc_Step(TurnArc_State *s,
              * of exit distance. */
             if (!aligned) {
                 if (fabsf(exit_err) > 1.5f) {
-                    s->v_ref_mm_s *= (exit_traveled >= c->exit_mm) ? 0.0f : 0.25f;
+                    /* Only halt forward motion when rotation has actually slowed
+                     * into the terminal settle rate band; slamming v_ref to 0 while
+                     * |gz| is still high triggers reverse deadtime and yaw bounce. */
+                    uint8_t rot_settled = fabsf(gz_dps) <= TURN_ARC_SETTLE_RATE_DPS;
+                    s->v_ref_mm_s *= (exit_traveled >= c->exit_mm && rot_settled)
+                                         ? 0.0f
+                                         : (rot_settled ? 0.25f : 0.55f);
                 } else {
                     s->v_ref_mm_s *= TURN_ARC_SETTLE_V_RATIO;
                 }
@@ -430,10 +436,10 @@ void TurnArc_GetPathPreset(uint8_t kind,int8_t dir,TurnArc_Config *out)
 #if defined(USE_MPROF_CONTROLLER)
     if(!out || kind<TURN_ARC_SS180 || kind>=TURN_ARC_KIND_COUNT)return;
     out->measured_brake=1U;
-    /* 273.3 mm/s is the measured-law ideal 180 mm lane fit (native model).
+    /* 269.8 mm/s is the measured-law ideal 180 mm lane fit (native model).
      * No iterative geometry simulation inside the 1 kHz leg transition.
      * Planner revalidates the lane pitch whenever the model changes. */
-    if(kind==TURN_ARC_SS180)out->speed_mm_s=273.3f;
+    if(kind==TURN_ARC_SS180)out->speed_mm_s=269.8f;
 #endif
 }
 uint8_t TurnArc_PathTrackingOK(const TurnArc_State *s,const TurnArc_Config *c,

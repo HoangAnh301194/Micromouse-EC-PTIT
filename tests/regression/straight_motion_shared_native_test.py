@@ -7,6 +7,7 @@ import os
 ROOT=Path(__file__).resolve().parents[2]
 HARNESS=r"""
 #include "straight_motion_core.h"
+#include "path_motion_core.h"
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
@@ -77,37 +78,54 @@ static void check_search_ramp(void){
 static void check_speed_ramp(void){
     StraightMotion_State s;
     float l,r;
-    assert(StraightMotion_RampMs(2,0)==200U && StraightMotion_RampMs(2,1)==200U);
-    assert(StraightMotion_AccelPps2(2)==25500.0f && StraightMotion_DecelPps2(2)==25500.0f);
+    assert(StraightMotion_RampMs(2,0)==400U && StraightMotion_RampMs(2,1)==400U);
+    assert(StraightMotion_AccelPps2(2)==9000.0f && StraightMotion_DecelPps2(2)==9000.0f);
     assert(StraightMotion_RampMs(1,0)==420U && StraightMotion_AccelPps2(1)==6000.0f);
     for(unsigned plan=0;plan<=1;plan++){
         StraightMotion_Reset(&s,0);
         unsigned reach=0;
-        for(unsigned t=1;t<=200;t++){
+        for(unsigned t=1;t<=600;t++){
             float prev=s.previous_pps;
-            StraightMotion_References(&s,2,t,6885,5100,0,plan,&l,&r);
-            assert(s.previous_pps<=prev+25.501f);
+            StraightMotion_References(&s,2,t,10000,5100,0,plan,&l,&r);
+            assert(s.previous_pps<=prev+9.001f);
             near(l,r,0.001f);
             if(!reach && s.previous_pps>=5099.99f)reach=t;
         }
-        assert(reach==200U);
+        assert(reach==567U);
         near(l,5100,0.01f);
     }
     StraightMotion_Reset(&s,5100);
-    float rem=0.0f;
-    for(unsigned t=0;t<200;t++){
-        float expected=fmaxf(480.0f,5100.0f-25.5f*t);
-        rem=(expected*expected-480.0f*480.0f)/(2.0f*25500.0f);
+    for(unsigned t=0;t<560;t++){
+        float expected=fmaxf(480.0f,5100.0f-9.0f*t);
+        float rem=(expected*expected-480.0f*480.0f)/(2.0f*9000.0f);
         int32_t counts=(int32_t)ceilf(rem);
         StraightMotion_References(&s,2,1000+t,counts,5100,0,0,&l,&r);
-        near(l,fminf(5100.0f,sqrtf(480.0f*480.0f+2.0f*25500.0f*counts)),0.1f);
+        near(l,fminf(5100.0f,sqrtf(480.0f*480.0f+2.0f*9000.0f*counts)),0.1f);
     }
     near(l,480,0.01f);
-    puts("SPEED reaches 5100 PPS at 200 ms; symmetric envelope 25500 PPS/s");
+    puts("SPEED reaches 5100 PPS smoothly; symmetric envelope 9000 PPS/s^2");
+}
+static void check_path_terminal_stop(void){
+    float ref_speed=560.0f,pos=0.0f;
+    const float total_mm=300.0f;
+    uint8_t resume=0U;
+    for(unsigned t=0;t<2500U && pos<total_mm;t++){
+        float rem=total_mm-pos;
+        PathMotion_Refs refs=PathMotion_StraightStep(rem,2.0f,0.0f,0.0f,0.0f,0.0f,
+            560.0f,0.0f,0U,0U,PATH_MPROF_HEADING_KP,PATH_MPROF_GYRO_KD,
+            PATH_MPROF_STEER_CAP_PPS,0,0,&resume,&ref_speed);
+        assert(isfinite(refs.left_pps) && isfinite(refs.right_pps));
+        /* Simulate realistic 25 ms motor lag above ref_speed */
+        float actual=ref_speed+fminf(40.0f,0.18f*ref_speed);
+        pos+=fmaxf(5.0f,actual)*0.001f;
+    }
+    assert(ref_speed<20.0f);
+    puts("PASS PathMotion_StraightStep terminal stop brings ref_speed near zero before end");
 }
 int main(void){
     check_search_ramp();
     check_speed_ramp();
+    check_path_terminal_stop();
     DW_ProfileBank bank;DW_ProfileDefaults(&bank);DW_Config c;
     assert(DW_ProfileDecode(bank.field[0],&c,0,0,0));near(StraightMotion_ProfileCap(&c,0),250,0.001f);
     assert(DW_ProfileDecode(bank.field[1],&c,0,0,0));c.speed_pps=1760;
@@ -137,7 +155,7 @@ def main():
         p=Path(td)
         (p/"test.c").write_text(HARNESS)
         exe=p/("test.exe" if os.name=="nt" else "test")
-        sources=["straight_motion_core","double_wall_core","drive_base_core","encoder_onebox_core","longitudinal_cal_core"]
+        sources=["straight_motion_core","double_wall_core","drive_base_core","encoder_onebox_core","longitudinal_cal_core","diagonal_bench"]
         subprocess.run(["gcc","-std=c99","-Wall","-Wextra","-Werror","-I",str(ROOT/"include"),
                         *[str(ROOT/"src"/f"{s}.c") for s in sources],str(p/"test.c"),"-lm","-o",str(exe)],check=True)
         subprocess.run([str(exe)],check=True)

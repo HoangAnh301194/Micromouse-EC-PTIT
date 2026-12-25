@@ -8,10 +8,11 @@
 
 #define PATH_MPROF_ACCEL_MM_S2 2000.0f
 #define PATH_MPROF_START_ACCEL_MM_S2 1800.0f
-#define PATH_MPROF_HEADING_KP 45.0f
-#define PATH_MPROF_GYRO_KD 5.0f
+#define PATH_MPROF_HEADING_KP 38.0f
+#define PATH_MPROF_GYRO_KD 8.5f
 #define PATH_MPROF_STEER_CAP_PPS 2500.0f
 #define PATH_MPROF_ENTRY_RESERVE_MM 20.0f
+#define PATH_MPROF_STOP_RESERVE_MM 16.0f
 typedef struct {
     float left_pps,right_pps,heading_pps,steer_pps,correction_deg,corridor_scale;
 } PathMotion_Refs;
@@ -37,18 +38,29 @@ static inline PathMotion_Refs PathMotion_StraightStep(float remaining,float cros
 {
     PathMotion_Refs z={0};
     float accel=first?PATH_MPROF_START_ACCEL_MM_S2:PATH_MPROF_ACCEL_MM_S2;
-    float rem=fmaxf(0.0f,remaining-(end_speed>0?PATH_MPROF_ENTRY_RESERVE_MM:0.0f));
-    float target=fmaxf(38.0f,fminf(max_speed,sqrtf(end_speed*end_speed+2.0f*accel*rem)));
+    float target;
+    if(end_speed>0.0f){
+        float rem=fmaxf(0.0f,remaining-PATH_MPROF_ENTRY_RESERVE_MM);
+        target=fmaxf(38.0f,fminf(max_speed,sqrtf(end_speed*end_speed+2.0f*accel*rem)));
+    }else if(remaining>PATH_MPROF_STOP_RESERVE_MM){
+        float rem=remaining-PATH_MPROF_STOP_RESERVE_MM;
+        target=fminf(max_speed,sqrtf(38.0f*38.0f+2.0f*accel*rem));
+    }else{
+        target=PathMotion_Clamp(remaining*(38.0f/PATH_MPROF_STOP_RESERVE_MM),0.0f,38.0f);
+    }
     if(diagonal && r){
-        target=fmaxf(38.0f,target*r->speed_scale);
+        target=end_speed>0.0f?fmaxf(38.0f,target*r->speed_scale):target*r->speed_scale;
         *speed=DB_DiagRampSpeed(*speed,target,r->speed_scale,resume);
     }else{
-        float change=accel*TURN_ARC_DT_S;
-        *speed+=PathMotion_Clamp(target-*speed,-change,change);
+        float up_change=accel*TURN_ARC_DT_S;
+        float dn_change=(end_speed<=0.0f?1.60f:1.35f)*accel*TURN_ARC_DT_S;
+        *speed+=PathMotion_Clamp(target-*speed,-dn_change,up_change);
     }
+    float stop_taper=(end_speed<=0.0f && remaining<30.0f)
+                         ?PathMotion_Clamp(remaining/30.0f,0.15f,1.0f):1.0f;
     float base=*speed*TURN_ARC_COUNTS_PER_MM;
-    float cap=fminf(cap_pps,0.4f*base);
-    z.correction_deg=diagonal && r?r->correction_deg:PathMotion_Clamp(cross*0.4f,-5.0f,5.0f);
+    float cap=fminf(cap_pps,0.4f*base)*stop_taper;
+    z.correction_deg=(diagonal && r?r->correction_deg:PathMotion_Clamp(cross*0.4f,-5.0f,5.0f))*stop_taper;
     z.heading_pps=DriveHeading_Steer(target_yaw+z.correction_deg,yaw,gz,heading_kp,gyro_kd,cap);
     z.steer_pps=z.heading_pps;z.corridor_scale=1.0f;
     if(diagonal && o){

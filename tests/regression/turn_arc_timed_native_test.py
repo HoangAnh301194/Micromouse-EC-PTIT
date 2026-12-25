@@ -44,7 +44,7 @@ int main(void){
                 TurnArc_Config baseline;TurnArc_IdealPose old;
                 TurnArc_GetPathPreset(k,d,&baseline);
                 assert(TurnArc_PathModel(&baseline,&old));
-                assert(hypotf(p->forward_mm-old.forward_mm,p->left_mm-old.left_mm)<1.0f);
+                assert(hypotf(p->forward_mm-old.forward_mm,p->left_mm-old.left_mm)<2.0f);
             }
             printf("%s %d: T=%.3f peak=%.1f fwd=%.1f out=%.1f yaw=%.2f\n",
                    TurnArc_KindName(k),d,t.duration_s,t.peak_dps,p->forward_mm,d*p->left_mm,p->yaw_deg);

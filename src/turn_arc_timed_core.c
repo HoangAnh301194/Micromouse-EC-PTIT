@@ -126,19 +126,19 @@ void TurnArc_GetTimedPreset(uint8_t kind,int8_t dir,TurnArc_Config *out){
        These are kinematic candidates, not floor-validated presets. */
     switch(kind){
     case TURN_ARC_SS90E:case TURN_ARC_SS90F:
-        out->speed_mm_s=320.0f*1.40f;out->max_w_dps=347.8f*1.40f;out->alpha_dps2=7500.0f*1.40f*1.40f;
+        out->speed_mm_s=320.0f;out->max_w_dps=347.8f;out->alpha_dps2=7500.0f;
         out->entry_mm=3.5f;out->exit_mm=4.0f;break;
     case TURN_ARC_SS180:
-        out->speed_mm_s=273.3f*1.20f;out->max_w_dps=181.5f*1.20f;out->alpha_dps2=1100.0f*1.20f*1.20f;
+        out->speed_mm_s=273.3f;out->max_w_dps=181.5f;out->alpha_dps2=1100.0f;
         out->entry_mm=5.17f;out->exit_mm=5.0f;out->heading_kp*=2.40f;break;
     case TURN_ARC_SD45:case TURN_ARC_DS45:
-        out->speed_mm_s=246.4f*1.50f;out->max_w_dps=244.5f*1.50f;out->alpha_dps2=4917.8f*1.50f*1.50f;
+        out->speed_mm_s=246.4f;out->max_w_dps=244.5f;out->alpha_dps2=4917.8f;
         out->entry_mm=26.59f;out->exit_mm=15.0f;break;
     case TURN_ARC_SD135:case TURN_ARC_DS135:
-        out->speed_mm_s=225.0f*1.50f;out->max_w_dps=263.0f*1.50f;out->alpha_dps2=1896.7f*1.50f*1.50f;
+        out->speed_mm_s=225.0f;out->max_w_dps=263.0f;out->alpha_dps2=1896.7f;
         out->entry_mm=11.8f;out->exit_mm=10.0f;out->heading_kp*=1.35f;break;
     case TURN_ARC_DD90:
-        out->speed_mm_s=230.0f*1.50f;out->max_w_dps=315.5f*1.50f;out->alpha_dps2=4094.3f*1.50f*1.50f;
+        out->speed_mm_s=230.0f;out->max_w_dps=315.5f;out->alpha_dps2=4094.3f;
         out->entry_mm=22.28f;out->exit_mm=5.0f;break;
     default:break;
     }

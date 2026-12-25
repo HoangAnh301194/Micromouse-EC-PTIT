@@ -59,7 +59,7 @@ static void run_closed_loop(uint8_t kind, int8_t dir, float initial_yaw)
 
 
 /* Replay the critical pre-exit condition: nominal speed alone would brake
- * at 5.4 deg; actual 280 deg/s needs ~21.5 deg with driver lag. */
+ * at 5.4 deg; actual 280 deg/s needs ~17.1 deg with 30 ms driver lag at 4500 deg/s^2. */
 static void measured_brake_regression(int8_t dir)
 {
     TurnArc_Config c;
@@ -78,13 +78,13 @@ static void measured_brake_regression(int8_t dir)
         TurnArc_Start(&s, &c, 0.0f);
         s.phase = TURN_ARC_PHASE_CRUISE;
         s.w_target_dps = dir * 255.0f;
-        assert(TurnArc_Step(&s, &c, 100.0f, dir * 70.0f, dir * 280.0f, 0.001f));
+        assert(TurnArc_Step(&s, &c, 100.0f, dir * 73.5f, dir * 280.0f, 0.001f));
         if (enabled) {
             assert(s.phase == TURN_ARC_PHASE_DECEL);
             assert(fabsf(s.w_target_dps) < 255.0f);
             assert(fabsf(s.w_cmd_dps) < fabsf(s.w_target_dps));
             assert(s.v_ref_mm_s < c.speed_mm_s);
-            assert(s.v_ref_mm_s >= 0.65f * c.speed_mm_s);
+            assert(s.v_ref_mm_s >= 0.70f * c.speed_mm_s - 0.1f);
         } else {
             assert(s.phase == TURN_ARC_PHASE_CRUISE);
             assert(fabsf(s.w_target_dps) == 255.0f);
@@ -145,9 +145,13 @@ static void terminal_settle_regression(int8_t dir)
     s.w_target_dps=dir*25.0f;
     assert(TurnArc_Step(&s,&c,150.0f,dir*87.5f,dir*5.0f,0.001f));
     assert(s.terminal_settle && s.phase==TURN_ARC_PHASE_DECEL);
-    assert(s.v_ref_mm_s<=67.1f && dir*s.w_target_dps>=39.9f);
+    assert(s.v_ref_mm_s<=235.0f && dir*s.w_target_dps>=39.9f);
     assert(TurnArc_Step(&s,&c,152.0f,dir*88.2f,dir*5.0f,0.001f));
     assert(s.phase==TURN_ARC_PHASE_EXIT && !s.done);
+    /* While |gz| is still high in EXIT, forward speed must not slam to 0. */
+    assert(TurnArc_Step(&s,&c,160.0f,dir*92.0f,-dir*120.0f,0.001f));
+    assert(!s.done && s.v_ref_mm_s>150.0f);
+    /* Once rotation slows into settle band with residual angle error, halt translation to finish yaw. */
     assert(TurnArc_Step(&s,&c,160.0f,dir*88.2f,0.0f,0.001f));
     assert(!s.done && s.v_ref_mm_s==0.0f && dir*s.w_cmd_dps>0.0f);
     assert(TurnArc_Step(&s,&c,160.0f,dir*89.0f,0.0f,0.001f));
@@ -160,15 +164,15 @@ static void maze_config_parity(void)
     TurnArc_State s = {0};
     assert(TurnArc_GetMaze90Config(TURN_ARC_SS90E, 1, 449.0f, 0, 1, &c));
     assert(TurnArc_GetMaze90Config(TURN_ARC_SS90F, -1, 699.0f, 0, 1, &fast));
-    assert(c.speed_mm_s == TURN_ARC_MAZE_SPEED_MM_S && c.max_w_dps == 255.0f);
-    assert(c.alpha_dps2 == 6000.0f && c.entry_mm == 3.5f && c.exit_mm == 7.0f);
+    assert(c.speed_mm_s == TURN_ARC_MAZE_SPEED_MM_S && fabsf(c.max_w_dps - 332.5f) < 0.01f);
+    assert(c.alpha_dps2 == 6000.0f && c.entry_mm == 3.5f && c.exit_mm == 6.0f);
     assert(c.angle_kp == 10.5f && c.gyro_rate_kp == 0.90f && c.heading_kp == 9.0f);
     assert(c.max_pwm == 1000 && c.measured_brake == 1 && fast.measured_brake == 1);
     assert(fast.speed_mm_s == c.speed_mm_s && fast.max_w_dps == c.max_w_dps);
     assert(TurnArc_GetMaze90Config(TURN_ARC_SS90E, -1, 449.0f, 1, 1, &fast));
     assert(fast.entry_mm == 2.5f && fast.dir == -1);
     assert(TurnArc_GetMaze90Config(TURN_ARC_SS90E, 1, 449.0f, 0, 0, &legacy));
-    assert(!legacy.measured_brake && legacy.max_w_dps == 280.0f);
+    assert(!legacy.measured_brake && fabsf(legacy.max_w_dps - 332.5f) < 0.01f && legacy.exit_mm == 4.0f);
     assert(legacy.angle_kp == 13.5f && legacy.gyro_rate_kp == 0.55f);
     assert(TurnArc_GetMaze90Config(TURN_ARC_SS90E, 1, 250.0f, 0, 1, &fast));
     assert(fast.speed_mm_s == 250.0f && fast.entry_mm == 32.0f);

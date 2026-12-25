@@ -177,7 +177,19 @@ void InvDyn_Step(InvDynState *st,
     err_w = ref->omega_ref_rad_s - omega_meas_rad_s;
 
     if (fb_headroom > 0.01f) {
-        st->int_v_v = ClampF(st->int_v_v + p->ki_v * err_v * dt_s, -int_cap, int_cap);
+        float ki_v_eff = p->ki_v;
+        /* P0: Rapidly unwind stored longitudinal integral when it opposes
+         * active deceleration or pushes the robot above reference speed
+         * (prevents high-speed drag windup +0.6..+1.1 V from causing
+         * v_in overspeed into turns and terminal stop overshoot). */
+        if (st->int_v_v * err_v < 0.0f &&
+            (fabsf(err_v) > 0.025f || ref->a_ref_m_s2 * st->int_v_v < -0.02f ||
+             fabsf(ref->v_ref_m_s) < 0.04f)) {
+            float decay = fmaxf(0.0f, 1.0f - 45.0f * dt_s);
+            st->int_v_v *= decay;
+            ki_v_eff = 3.5f * p->ki_v;
+        }
+        st->int_v_v = ClampF(st->int_v_v + ki_v_eff * err_v * dt_s, -int_cap, int_cap);
         st->int_w_v = ClampF(st->int_w_v + p->ki_w * err_w * dt_s, -int_cap, int_cap);
     } else {
         /* Back off slightly when completely saturated by FF (no windup). */

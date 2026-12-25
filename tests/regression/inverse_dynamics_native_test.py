@@ -112,6 +112,19 @@ int main(void) {
     InvDyn_Step(&st, &ref, 0.0f, 0.0f, &vm, 6, 0.001f, &out);
     assert(out.fault == 1 && out.pwm_l == 0 && out.pwm_r == 0);
 
+    /* 8. P0: Stored high-speed drag integral unwinds rapidly during braking / overspeed */
+    InvDyn_Init(&st, NULL);
+    st.int_v_v = 0.80f;
+    ref.v_ref_m_s = 0.40f;
+    ref.a_ref_m_s2 = -2.0f;
+    ref.omega_ref_rad_s = 0.0f;
+    ref.alpha_ref_rad_s2 = 0.0f;
+    for (int i = 0; i < 60; ++i) {
+        InvDyn_Step(&st, &ref, 0.47f, 0.0f, &vm, 10 + i, 0.001f, &out);
+    }
+    assert(st.int_v_v < 0.06f);
+    assert(out.u_fb_long_v < -0.10f);
+
     printf("PASS inverse_dynamics_native_test\n");
     return 0;
 }

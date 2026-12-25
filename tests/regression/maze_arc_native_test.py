@@ -40,6 +40,7 @@ void Control_Stop(void) {}
 void Control_SetTestResources(uint8_t mask) { (void)mask; }
 void IR_Stop(void) {}
 void Motor_Brake(void) { ref_left=ref_right=0.0f; }
+void Motor_KeepAlive(void) {}
 void Motor_SetPairPermille(int16_t left, int16_t right) { (void)left; (void)right; }
 void Motor_GetAppliedPairPermille(int16_t *left, int16_t *right) { *left = *right = 0; }
 int32_t Encoder_GetLeftCount(void) { return count_l; }
@@ -527,8 +528,8 @@ static void verify_motion_limits(void) {
     ir_cal.open_l90=ir_cal.open_r90=0U;
     fa_ref.wall_on_l90=544U;fa_ref.wall_on_r90=501U;
     assert(side_wall_on(288U,160U)==263U && side_wall_on(330U,181U)==301U);
-    assert(classify_mid(200U,288U,160U)==0 && classify_mid(201U,288U,160U)==1);
-    assert(classify_mid(228U,330U,181U)==0 && classify_mid(229U,330U,181U)==1);
+    assert(classify_mid(220U,288U,160U)==0 && classify_mid(221U,288U,160U)==1);
+    assert(classify_mid(252U,330U,181U)==0 && classify_mid(253U,330U,181U)==1);
     sensors.ema10_adc[IR_WALL_L90]=110U;sensors.ema10_adc[IR_WALL_R90]=105U;
     assert(sense(&sensors)==4);
     sensors.ema10_adc[IR_WALL_R90]=99U;

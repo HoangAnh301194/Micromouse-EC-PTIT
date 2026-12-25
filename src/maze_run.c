@@ -69,16 +69,18 @@
 #if defined(USE_MPROF_CONTROLLER)
 #define FAST_DECEL_PPS2 STRAIGHT_DECEL_PPS2 /* Mode 3 Dijkstra timing */
 #define MAZE_BRAKE_DECEL_PPS2 StraightMotion_DecelPps2(maze_straight_profile)
-#define ARC_ENTRY_OFFSET_COUNTS ((int32_t)(115.0f / MOTION_MM_PER_COUNT + 0.5f))
+#define ARC_ENTRY_OFFSET_COUNTS ((int32_t)(105.0f / MOTION_MM_PER_COUNT + 0.5f))
+#define ARC_POSITION_GUARD_MM 38.0f
+#define ARC_EXIT_FWD_TOL_MM   25.0f
 #else
 #define FAST_DECEL_PPS2 16000.0f
 #define MAZE_BRAKE_DECEL_PPS2 FAST_DECEL_PPS2
-#define ARC_ENTRY_OFFSET_COUNTS 1246L
+#define ARC_ENTRY_OFFSET_COUNTS ((int32_t)(93.1f / MOTION_MM_PER_COUNT + 0.5f))
 #endif
 #define FAST_TURN_PRESET TURN_ARC_SS90F
 #define MAZE_ARC_WHEEL_SAFE_PPS TURN_ARC_WHEEL_MAX_PPS
 #define MAZE_ARC_SPEED_MM_S TURN_ARC_MAZE_SPEED_MM_S
-#define MAX_CHAIN_ARCS 5U
+#define MAX_CHAIN_ARCS 3U
 #define IR_WALL_CENTER_DIST_MM 42.0f
 #define PATH_ACCEL_MM_S2 2000.0f
 #define PATH_START_ACCEL_MM_S2 1800.0f
@@ -724,10 +726,11 @@ void MazeRun_StartKey(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t resources,
 static void set_wait(uint8_t expect,uint8_t next,uint32_t now){
     uint32_t p=irq_lock();if(phase==expect){phase_ms=now;obs_n=0U;last_scan=0U;phase=next;}irq_unlock(p);
 }
-static void reset_leg(int32_t l,int32_t r,int32_t offset_counts){
+static void reset_leg_ex(int32_t l,int32_t r,int32_t offset_counts,uint8_t preserve_drive){
     DW_Reset(&dw);LC_Reset(&lc);lc_scan=0U;
 #if defined(USE_MPROF_CONTROLLER)
-    if(offset_counts==0L)MProfDrive_Reset();
+    if(!preserve_drive)MProfDrive_Reset();
+    else MProfDrive_ResetYawIntegral();
     StraightMotion_Reset(&maze_straight,0.0f);
     maze_explore_prev_pps = offset_counts>0L ? arc_cfg.speed_mm_s*TURN_ARC_COUNTS_PER_MM : 0.0f;
     if(offset_counts>0L && arc_cfg.measured_brake){
@@ -735,6 +738,8 @@ static void reset_leg(int32_t l,int32_t r,int32_t offset_counts){
         maze_explore_prev_pps=clampf(0.5f*(Encoder_GetLeftSpeedPPS()+Encoder_GetRightSpeedPPS()),
                                      0.0f,maze_explore_prev_pps);
     }
+#else
+    (void)preserve_drive;
 #endif
     start_l=last_l=l;start_r=last_r=r;
     dl=dr=0;ticks=settle_ticks=stall_l=stall_r=0U;imu_stale_ticks=0U;
@@ -758,6 +763,9 @@ static void reset_leg(int32_t l,int32_t r,int32_t offset_counts){
     prev_brake_state=0xFFU;
     steer_slew_ticks=0U;
     steer_smoothed=0.0f;
+}
+static void reset_leg(int32_t l,int32_t r,int32_t offset_counts){
+    reset_leg_ex(l,r,offset_counts,(uint8_t)(offset_counts>0L));
 }
 static uint8_t begin_motion(uint8_t expect,uint8_t next,uint8_t heading,uint32_t now){
     uint32_t p=irq_lock();
@@ -915,12 +923,19 @@ static void step_arc(int32_t l,int32_t r){
     float ds=dist_mm-arc_last_mm;
     TurnArc_ProjectDelta(ds,prev_yaw,arc.rel_yaw_deg,arc_cfg.dir,&arc_forward_mm,&arc_outgoing_mm);
     arc_last_mm=dist_mm;
+#if defined(USE_MPROF_CONTROLLER)
+    float pos_guard_tol=ARC_POSITION_GUARD_MM;
+    float exit_fwd_tol=ARC_EXIT_FWD_TOL_MM;
+#else
     float center_tol=CENTER_TOL_COUNTS*MOTION_MM_PER_COUNT;
-    if(dist_mm<arc_start_mm-2.0f || arc_forward_mm>ONEBOX_CELL_MM+center_tol ||
+    float pos_guard_tol=center_tol;
+    float exit_fwd_tol=center_tol;
+#endif
+    if(dist_mm<arc_start_mm-2.0f || arc_forward_mm>ONEBOX_CELL_MM+pos_guard_tol ||
        arc_outgoing_mm>ARC_EXIT_MAX_MM){fail("ARC_POSITION");return;}
     if(arc.done){
         uint8_t pose_ok=!(fabsf(DriveHeading_WrapDeg(grid_yaw(arc_dir)-yaw))>5.0f ||
-                          fabsf(arc_forward_mm-ONEBOX_CELL_MM)>center_tol || arc_outgoing_mm<=0.0f ||
+                          fabsf(arc_forward_mm-ONEBOX_CELL_MM)>exit_fwd_tol || arc_outgoing_mm<=0.0f ||
                           !TurnArc_ExitSettled(&arc,&arc_cfg));
         int32_t lat10=(int32_t)lroundf(arc_entry_lat_mm*10.0f);
         if(lat10<-120L)lat10=-120L;
@@ -1126,7 +1141,10 @@ static void step_smooth_path(void){
             if(db_rec_out.timeout){fail("DIAG_RECOVERY_TIMEOUT");return;}
         }
 #endif
-        if(remaining<=0.0f){
+        float cur_speed=fmaxf(0.0f,0.5f*(speed_l+speed_r)*MOTION_MM_PER_COUNT);
+        float sb_stop_mm=(last && cur_speed>=45.0f)?(cur_speed*cur_speed)/(2.0f*2600.0f):0.0f;
+        uint8_t stop_now=last && remaining<=22.0f && (remaining<=0.0f || remaining<=sb_stop_mm);
+        if(remaining<=0.0f || stop_now){
 #ifdef MAZE_DIAG_CONTROLLER
             if(bench_diag && db_out.entry_blocked){fail("DIAG_ARC_IR_BLOCKED");return;}
             if(bench_diag && !last && db_rec_out.blocked){fail("DIAG_ARC_RECOVERY_BLOCKED");return;}
@@ -1835,8 +1853,15 @@ static void maze_run_tick_core(void){
                 path_leg=path_reported=0U;
                 path_x=fly_x;path_y=fly_y;path_prev_heading=fly_hd;
                 float cur_mm_s=fmaxf(0.0f,0.5f*(Encoder_GetLeftSpeedPPS()+Encoder_GetRightSpeedPPS())*MOTION_MM_PER_COUNT);
+#if defined(USE_MPROF_CONTROLLER)
+                float prev_ref_mm_s=maze_straight.previous_pps*MOTION_MM_PER_COUNT;
+                reset_leg_ex(l,r,0L,1U);
+                path_prev_sum=0;path_distance=0.0f;
+                path_ref_speed=(prev_ref_mm_s>38.0f)?clampf(cur_mm_s,0.80f*prev_ref_mm_s,1.15f*prev_ref_mm_s):cur_mm_s;
+#else
                 reset_leg(l,r,0L);
                 path_prev_sum=0;path_distance=0.0f;path_ref_speed=cur_mm_s;
+#endif
                 path_last_ir_bias=path_last_correction=0.0f;
 #ifdef MAZE_DIAG_CONTROLLER
                 db_reset_leg();
@@ -1941,8 +1966,9 @@ static void maze_run_tick_core(void){
     if(straight_offset_counts && !seg_cells_done)ramp_ticks+=DriveProfile_CorridorDefault.ramp_ticks;
     float ref_l=0.0f,ref_r=0.0f;
 #if defined(USE_MPROF_CONTROLLER)
-    uint8_t preplanned=(uint8_t)(arc_armed || (is_fast_mode() && fast_end_turn && !arc_aborted &&
-                                                      (arc_armed || !fast_arc_checked)));
+    uint8_t preplanned=(uint8_t)(arc_armed || (is_fast_mode() && expect_smooth) ||
+                                 (is_fast_mode() && fast_end_turn && !arc_aborted &&
+                                  (arc_armed || !fast_arc_checked)));
     StraightMotion_References(&maze_straight,maze_straight_profile,ramp_ticks,rem,base,steer,
                               preplanned,&ref_l,&ref_r);
     /* Lateral entry correction is a distinct, optional arc-approach input. */
@@ -2393,7 +2419,8 @@ static uint8_t try_smooth_path(void){
         BT_Printf("MAZE,PATH,legs=%u,cells=%u,x=%u,y=%u,dir=%u\r\n",
                   path.count,path.cells,path.x,path.y,path.dir);
 #if defined(USE_MPROF_CONTROLLER) && defined(MAZE_DIAG_SHARED)
-        BT_Printf("MAZE,PATH_CFG,law=SHARED_MPROF_PATH_V1,method=2,variant=2,hkp100=4500,gkd100=500,cap=2500,measured_brake=1\r\n");
+        BT_Printf("MAZE,PATH_CFG,law=SHARED_MPROF_PATH_V1,method=2,variant=2,hkp100=%ld,gkd100=%ld,cap=%ld,measured_brake=1\r\n",
+                  (long)lroundf(PATH_MPROF_HEADING_KP*100.0f),(long)lroundf(PATH_MPROF_GYRO_KD*100.0f),(long)lroundf(PATH_MPROF_STEER_CAP_PPS));
         for(unsigned i=0;i<path.count;i++){
             const MazePathLeg *leg=&path.legs[i];
             BT_Printf("MAZE,PATH_PLAN,leg=%u,kind=%u,heading45=%u,turn=%d,len100=%ld,speed100=%ld,x100=%ld,y100=%ld\r\n",
@@ -2412,7 +2439,8 @@ static void report_path(void){
         BT_Printf("MAZE,PATH,legs=%u,cells=%u,x=%u,y=%u,dir=%u\r\n",
                   path.count,path.cells,path.x,path.y,path.dir);
 #if defined(USE_MPROF_CONTROLLER) && defined(MAZE_DIAG_SHARED)
-        BT_Printf("MAZE,PATH_CFG,law=SHARED_MPROF_PATH_V1,method=2,variant=2,hkp100=4500,gkd100=500,cap=2500,measured_brake=1\r\n");
+        BT_Printf("MAZE,PATH_CFG,law=SHARED_MPROF_PATH_V1,method=2,variant=2,hkp100=%ld,gkd100=%ld,cap=%ld,measured_brake=1\r\n",
+                  (long)lroundf(PATH_MPROF_HEADING_KP*100.0f),(long)lroundf(PATH_MPROF_GYRO_KD*100.0f),(long)lroundf(PATH_MPROF_STEER_CAP_PPS));
         for(unsigned i=0;i<path.count;i++){
             const MazePathLeg *lg=&path.legs[i];
             BT_Printf("MAZE,PATH_PLAN,leg=%u,kind=%u,heading45=%u,turn=%d,len100=%ld,speed100=%ld,x100=%ld,y100=%ld\r\n",
