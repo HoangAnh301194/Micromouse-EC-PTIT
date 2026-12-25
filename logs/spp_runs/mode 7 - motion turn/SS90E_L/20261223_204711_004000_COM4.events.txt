@@ -1,0 +1,3 @@
+2026-12-23T20:47:11.004 TURN,START,kind=0,name=SS90E,dir=1,speed_mm_s=320,max_w_dps=348,alpha_dps2=7500,entry_mm=4,exit_mm=4,target_deg=90,max_pwm=1000,feature=0,side=0,landmark10=0,lead10=0,fl_ref=481,fr_ref=527,measured_brake=1,direct_arc=1,lc_flash=0
+2026-12-23T20:47:11.901 TURN,ARC_POSE,origin=ARC_ENTRY,fwd10=593,out10=837,entry10=0
+2026-12-23T20:47:11.951 TURN,RESULT,reason=DONE,kind=0,name=SS90E,dir=1,ms=881,yaw_cd=9030,target_cd=9000,err_cd=-30,dist10=1390,dl=190,dr=519,locked=1,run_dist10=1390,triggered=1,exit_reason=1,terminal_settle=1

@@ -4,11 +4,11 @@
 #include <stdint.h>
 
 /* Standard 180.0 mm one-cell (post-to-post center-to-center) wheel increments.
- * Kinematics (34.0 mm wheels, 269 PPR -> pi*34/269 = 0.397079 mm/count):
- * 180.0 mm = 453.31 -> 453 counts (1500 RPM GA12-N20 ~9.6:1 gearbox).
+ * Measured effective wheel diameter 33.55 mm on 269 PPR (pi*33.55/269 = 0.39182 mm/count):
+ * 180.0 mm = 459.39 -> 459 counts (calibrated from 15-cell ALIGN_DONE +90..+100 counts).
  */
 #define ONEBOX_CELL_MM  180.0f
-#define ONEBOX_TARGET_L 453L
+#define ONEBOX_TARGET_L 459L
 #define ONEBOX_TARGET_R ONEBOX_TARGET_L
 #define ONEBOX_MAX_PWM 950
 #define ONEBOX_SPEED_PPS 900

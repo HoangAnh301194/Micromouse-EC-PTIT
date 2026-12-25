@@ -5,10 +5,10 @@
 #define TURN_ARC_PI_F         3.14159265f
 #define TURN_ARC_DEG_TO_RAD_F (TURN_ARC_PI_F / 180.0f)
 /* MProf SS90E/F high-speed braking and terminal settle parameters. */
-#define TURN_ARC_BRAKE_ALPHA 4500.0f
-#define TURN_ARC_BRAKE_LAG_S 0.030f
-#define TURN_ARC_BRAKE_V_MIN_RATIO 0.35f
-#define TURN_ARC_SETTLE_V_RATIO 0.25f
+#define TURN_ARC_BRAKE_ALPHA 7500.0f
+#define TURN_ARC_BRAKE_LAG_S 0.020f
+#define TURN_ARC_BRAKE_V_MIN_RATIO 0.70f
+#define TURN_ARC_SETTLE_V_RATIO 0.70f
 #define TURN_ARC_SETTLE_ZONE_DEG 8.0f
 #define TURN_ARC_SETTLE_RATE_DPS 45.0f
 #define TURN_ARC_SETTLE_MIN_W_DPS 75.0f
@@ -124,21 +124,21 @@ uint8_t TurnArc_GetMaze90Config(uint8_t kind, int8_t dir, float mode_mm_s,
     const float angle_kp = mprof ? 10.5f : 13.5f;
     if (mode_mm_s >= TURN_ARC_MAZE_SPEED_MM_S) {
         out->speed_mm_s = TURN_ARC_MAZE_SPEED_MM_S;
-        out->max_w_dps = mprof ? 720.0f : 800.0f;
-        out->alpha_dps2 = 12000.0f;
+        out->max_w_dps = mprof ? 380.0f : 380.0f;
+        out->alpha_dps2 = 7500.0f;
         out->entry_mm = chained ? 2.5f : 3.5f;
-        out->exit_mm = 7.0f;
+        out->exit_mm = 4.0f;
         out->gyro_rate_kp = mprof ? 0.90f : 0.55f;
     } else {
         float ratio = mode_mm_s / out->speed_mm_s;
-        float max_w = fminf(720.0f, out->max_w_dps * ratio);
+        float max_w = fminf(600.0f, out->max_w_dps * ratio);
         float w_pps_per_dps = 0.5f * TURN_ARC_WHEEL_BASE_MM *
                               TURN_ARC_DEG_TO_RAD_F * TURN_ARC_COUNTS_PER_MM;
         float wheel_cap_w = (TURN_ARC_WHEEL_MAX_PPS -
                              mode_mm_s * TURN_ARC_COUNTS_PER_MM - 80.0f) / w_pps_per_dps;
         out->speed_mm_s = mode_mm_s;
         out->max_w_dps = fmaxf(120.0f, fminf(max_w, wheel_cap_w));
-        out->alpha_dps2 = fminf(12000.0f, out->alpha_dps2 * ratio * ratio);
+        out->alpha_dps2 = fminf(7500.0f, out->alpha_dps2 * ratio * ratio);
     }
     out->angle_kp = angle_kp;
     out->heading_kp = 9.0f;
@@ -149,6 +149,7 @@ uint8_t TurnArc_GetMaze90Config(uint8_t kind, int8_t dir, float mode_mm_s,
 void TurnArc_MProfWheelRefs(const TurnArc_Config *c, float *left_pps, float *right_pps)
 {
     if (!c || !left_pps || !right_pps || !c->measured_brake) return;
+    if (c->kind == TURN_ARC_SS180) return;
     float mid_ref = 0.5f * (*left_pps + *right_pps);
     float diff_ref = 0.5f * (*right_pps - *left_pps) * (77.3f / 84.0f);
     *left_pps = mid_ref - diff_ref;
@@ -350,7 +351,7 @@ uint8_t TurnArc_Step(TurnArc_State *s,
         float exit_err = s->rel_yaw_deg - s->target_angle_deg;
         s->angle_error_deg = -exit_err;
         if (exit_traveled >= c->exit_mm &&
-            ((fabsf(gz_dps) <= 45.0f && fabsf(exit_err) <= 1.5f) || exit_traveled >= c->exit_mm + 12.0f)) {
+            ((fabsf(gz_dps) <= 45.0f && fabsf(exit_err) <= 1.5f) || exit_traveled >= c->exit_mm + 20.0f)) {
             s->exit_reason = (fabsf(gz_dps) <= 45.0f && fabsf(exit_err) <= 1.5f)
                 ? TURN_ARC_EXIT_YAW_GZ : TURN_ARC_EXIT_DISTANCE;
             s->done = 1U;
@@ -362,16 +363,23 @@ uint8_t TurnArc_Step(TurnArc_State *s,
         s->v_ref_mm_s = c->speed_mm_s;
         if (c->measured_brake) {
             uint8_t aligned = fabsf(gz_dps) <= 45.0f && fabsf(exit_err) <= 1.5f;
-            /* At the required exit length, spend remaining time on angle
-             * only. Never continue translating only to reach the distance fallback. */
-            s->v_ref_mm_s *= aligned ? TURN_ARC_BRAKE_V_MIN_RATIO : TURN_ARC_SETTLE_V_RATIO;
-            if (!aligned && exit_traveled >= c->exit_mm) s->v_ref_mm_s = 0.0f;
+            /* P0.2: Two-tier EXIT speed control. Keep smooth 0.70x momentum
+             * only when yaw error is already inside 1.5 deg; otherwise brake
+             * forward speed so the turn finishes settling before running out
+             * of exit distance. */
+            if (!aligned) {
+                if (fabsf(exit_err) > 1.5f) {
+                    s->v_ref_mm_s *= (exit_traveled >= c->exit_mm) ? 0.0f : 0.25f;
+                } else {
+                    s->v_ref_mm_s *= TURN_ARC_SETTLE_V_RATIO;
+                }
+            }
         }
         s->w_target_dps = 0.0f;
-        s->w_cmd_dps = clamp_f(-c->heading_kp * exit_err - c->gyro_rate_kp * gz_dps,
+        s->w_cmd_dps = clamp_f(-c->heading_kp * exit_err - (c->gyro_rate_kp * 1.25f) * gz_dps,
                                -c->max_w_dps, c->max_w_dps);
         if (c->measured_brake && s->terminal_settle &&
-            fabsf(exit_err) > 1.5f && fabsf(gz_dps) < 10.0f &&
+            fabsf(exit_err) > 1.5f && fabsf(gz_dps) < 25.0f &&
             fabsf(s->w_cmd_dps) < 30.0f) {
             /* Bounded breakaway yaw request (not a relaxed pose criterion). */
             s->w_cmd_dps = (exit_err > 0.0f ? -30.0f : 30.0f);
@@ -431,14 +439,16 @@ void TurnArc_GetPathPreset(uint8_t kind,int8_t dir,TurnArc_Config *out)
 uint8_t TurnArc_PathTrackingOK(const TurnArc_State *s,const TurnArc_Config *c,
                                float dist_mm,float planned_mm)
 {
+    float dist_margin=(c && c->kind==TURN_ARC_SS180)?45.0f:30.0f;
     return s && c && isfinite(dist_mm) && isfinite(planned_mm) &&
-        !s->timed_out && dist_mm>=-2.0f && dist_mm<=planned_mm+30.0f &&
+        !s->timed_out && dist_mm>=-2.0f && dist_mm<=planned_mm+dist_margin &&
         c->dir*s->rel_yaw_deg>=-8.0f && c->dir*s->angle_error_deg>=-8.0f;
 }
 uint8_t TurnArc_PathExitOK(const TurnArc_State *s,const TurnArc_Config *c,
                            float dx_mm,float dy_mm)
 {
     if(!TurnArc_ExitSettled(s,c))return 0U;
-    float max_err2=(c->kind==TURN_ARC_SD135 || c->kind==TURN_ARC_DS135)?900.0f:400.0f;
+    float max_err2=(c->kind==TURN_ARC_SD135 || c->kind==TURN_ARC_DS135 ||
+                    c->kind==TURN_ARC_SS180)?900.0f:400.0f;
     return dx_mm*dx_mm+dy_mm*dy_mm<=max_err2 && fabsf(s->angle_error_deg)<=6.0f;
 }

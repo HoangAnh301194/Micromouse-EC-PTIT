@@ -10,7 +10,7 @@
 #define TURN_ARC_COUNTS_PER_MM  ((float)ONEBOX_TARGET_L / ONEBOX_CELL_MM)
 #define TURN_ARC_WHEEL_MAX_PPS  8000.0f
 #define TURN_ARC_DT_S           0.001f
-#define TURN_ARC_MAZE_SPEED_MM_S 1000.0f
+#define TURN_ARC_MAZE_SPEED_MM_S 400.0f
 #define TURN_ARC_OUT_MAX_MM (0.75f * ONEBOX_CELL_MM)
 
 typedef enum {

@@ -10,10 +10,11 @@ HARNESS=r"""
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
-#include "drive_base_core.h"
+#include "straight_motion_core.h"
 int main(void){
-    const float base=1130.0f,end=380.0f,a=5200.0f,dt=0.001f;
+    const float base=1130.0f,end=380.0f,a=STRAIGHT_ACCEL_PPS2,dt=0.001f;
     const int cell=453,look=302;
+    assert(STRAIGHT_ACCEL_PPS2==STRAIGHT_DECEL_PPS2);
     float prev=base;
     /* Simulate five cells after startup. Verified continuation by 120 mm
        preserves full speed even as the cumulative stopping target changes. */

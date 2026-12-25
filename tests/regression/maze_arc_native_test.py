@@ -553,6 +553,7 @@ static void setup_mapping_case(void) {
     ir_cal.open_l90=ir_cal.open_r90=32U;
     fa_ref.l90=1176U;fa_ref.r90=1418U;
     fa_ref.wall_on_l90=1800U;fa_ref.wall_on_r90=1900U;
+    center_l=480U;center_r=520U;
     obs_n=0U;last_scan=0U;phase_ms=0U;
 }
 
@@ -656,7 +657,100 @@ static void odometry_reanchor_regression(void) {
     puts("PASS LC clamped correction and measured arc offset re-anchor");
 }
 
+static void two_stage_lookahead_regression(void) {
+    ModeMenu m={0};
+    m.page=MODE_MENU_PAGE_MAIN; m.focus=m.selected=1U; /* Mode 2 */
+
+    /* 1. Replay 183553 failure: approaching outer border (15,15) East (dir=1)
+     * from (14,15) with South wall at (14,15) still visible on R0=420 at +120 mm
+     * and L90/R90=16/23. Must NOT commit a false WALL_S in-flight or fail
+     * NO_VERIFIED_NEXT; must brake to (15,15) and observe stationary. */
+    setup_mapping_case();
+    assert(Maze_Init(&grid,16U,7U,7U,8U,8U,2U));
+    /* Seal L-corridor (0,0)->(0,15)->(14,15) so (15,15) South is the sole exit. */
+    Maze_SetEdge(&grid,0U,0U,1U,1U);
+    for(uint8_t y=0U;y<15U;y++)Maze_SetEdge(&grid,0U,y,1U,1U);
+    for(uint8_t x=1U;x<=14U;x++)Maze_SetEdge(&grid,x,15U,2U,1U);
+    assert(Maze_SetEdge(&grid,14U,15U,1U,0U)); /* Known open entry into (15,15) */
+    px=14U;py=15U;dir=1U;steps=29U;mode=2U;
+    target_yaw=imu_yaw=grid_yaw(dir);
+    reset_leg(0L,0L,0L);
+    phase=STRAIGHT;locked=0U;
+    sensors.ema10_adc[IR_WALL_L0]=325U;
+    sensors.ema10_adc[IR_WALL_R0]=440U; /* still seeing (14,15) South wall at +120..155 mm */
+    sensors.ema10_adc[IR_WALL_L45]=65U;
+    sensors.ema10_adc[IR_WALL_R45]=3U;
+    sensors.ema10_adc[IR_WALL_L90]=16U;
+    sensors.ema10_adc[IR_WALL_R90]=23U;
+    for(int32_t pos=100; pos<=410; pos+=15){
+        count_l=count_r=pos;
+        ++sensors.scan_count;
+        MazeRun_Tick();
+        MazeRun_Service(&m,&mpu,RES_ALL,100U+(uint32_t)pos,0U);
+        assert(phase==STRAIGHT && !(grid.known[15][15]&WALL_S));
+    }
+    assert(!seg_tentative && !seg_continue && target_counts==ONEBOX_TARGET_L);
+
+    /* 2. Open corridor at 1510 PPS (0.60 m/s): Stage 1 (+70..95 mm) latches
+     * seg_tentative=1 via L45/R45 without writing grid; Stage 2 (+150 mm)
+     * commits grid via L0/R0 and promotes seg_continue=1. */
+    setup_mapping_case();
+    assert(Maze_Init(&grid,16U,7U,7U,8U,8U,2U));
+    assert(Maze_SetEdge(&grid,0U,1U,0U,0U)); /* Known open entry into (0,2) */
+    px=0U;py=1U;dir=0U;steps=1U;mode=2U;
+    target_yaw=imu_yaw=grid_yaw(dir);
+    explore_pps=1510U;dw_cfg.speed_pps=1510U;
+    reset_leg(0L,0L,0L);
+    phase=STRAIGHT;locked=0U;
+    sensors.ema10_adc[IR_WALL_L0]=480U;sensors.ema10_adc[IR_WALL_R0]=520U;
+    sensors.ema10_adc[IR_WALL_L45]=60U;sensors.ema10_adc[IR_WALL_R45]=65U;
+    sensors.ema10_adc[IR_WALL_L90]=5U;sensors.ema10_adc[IR_WALL_R90]=7U;
+    for(int32_t pos=30; pos<=220; pos+=10){
+        count_l=count_r=pos;
+        ++sensors.scan_count;
+        MazeRun_Tick();
+        MazeRun_Service(&m,&mpu,RES_ALL,500U+(uint32_t)pos,0U);
+    }
+    assert(seg_tentative && !seg_continue && !seg_decided);
+    assert(target_counts==2L*ONEBOX_TARGET_L);
+    assert(!(grid.known[2][0]&(WALL_E|WALL_N))); /* Not committed yet! */
+    for(int32_t pos=380; pos<=410; pos+=5){
+        count_l=count_r=pos;
+        ++sensors.scan_count;
+        MazeRun_Tick();
+        MazeRun_Service(&m,&mpu,RES_ALL,800U+(uint32_t)pos,0U);
+    }
+    assert(seg_decided && seg_continue && !seg_tentative);
+    assert((grid.walls[2][0]&(WALL_W|WALL_E))==(WALL_W|WALL_E) && !(grid.walls[2][0]&WALL_N));
+
+    /* 3. Adaptive early front-wall warning: rising L90/R90 above baseline
+     * latches front_early_warn, revokes seg_tentative, and prevents continue. */
+    setup_mapping_case();
+    assert(Maze_Init(&grid,16U,7U,7U,8U,8U,2U));
+    assert(Maze_SetEdge(&grid,0U,1U,0U,0U));
+    px=0U;py=1U;dir=0U;steps=1U;mode=2U;
+    target_yaw=imu_yaw=grid_yaw(dir);
+    reset_leg(0L,0L,0L);
+    phase=STRAIGHT;locked=0U;
+    sensors.ema10_adc[IR_WALL_L0]=480U;sensors.ema10_adc[IR_WALL_R0]=520U;
+    sensors.ema10_adc[IR_WALL_L45]=60U;sensors.ema10_adc[IR_WALL_R45]=65U;
+    for(int i=0;i<4;i++){
+        count_l=count_r=40+i*10;
+        sensors.ema10_adc[IR_WALL_L90]=5U;sensors.ema10_adc[IR_WALL_R90]=7U;
+        ++sensors.scan_count;MazeRun_Tick();MazeRun_Service(&m,&mpu,RES_ALL,1000U+i,0U);
+    }
+    const uint16_t rise_l[4]={14U,16U,19U,23U}, rise_r[4]={16U,19U,22U,27U};
+    for(int i=0;i<4;i++){
+        count_l=count_r=175+i*12;
+        sensors.ema10_adc[IR_WALL_L90]=rise_l[i];sensors.ema10_adc[IR_WALL_R90]=rise_r[i];
+        ++sensors.scan_count;MazeRun_Tick();MazeRun_Service(&m,&mpu,RES_ALL,1100U+i,0U);
+    }
+    assert(front_early_warn && !seg_tentative && !seg_continue && target_counts==ONEBOX_TARGET_L);
+    puts("PASS two-stage lookahead: border stop defer, 0.60 m/s tentative continue, adaptive front warn");
+}
+
 int main(int argc,char **argv) {
+    two_stage_lookahead_regression();
     odometry_reanchor_regression();
     mapping_replay();
     if(argc==2 && strcmp(argv[1],"--mapping-only")==0)return 0;

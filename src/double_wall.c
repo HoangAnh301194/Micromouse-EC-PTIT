@@ -339,9 +339,11 @@ static void begin_run(uint32_t now) {
               (int)DW_MAX_PWM, (long)cfg.cells * ONEBOX_TARGET_L, (unsigned)mask,
               (unsigned)dw_front_align, (unsigned)fa_center_valid, (unsigned)dw_gyro_fallback);
 #if defined(USE_MPROF_CONTROLLER)
-    BT_Printf("DW,STRAIGHT_CFG,law=SHARED_MPROF_V1,profile=%u,cap=%ld,speed_pps=%u,lc=%u,gyro_fb=%u\r\n",
+    BT_Printf("DW,STRAIGHT_CFG,law=SHARED_MPROF_V1,profile=%u,cap=%ld,speed_pps=%u,lc=%u,gyro_fb=%u,ramp_ms=%u,accel_pps2=%lu,decel_pps2=%lu\r\n",
               dw_profile,(long)lroundf(StraightMotion_ProfileCap(&cfg,dw_profile)),cfg.speed_pps,
-              (unsigned)(dw_lc_enabled && lc_config_active),dw_gyro_fallback);
+              (unsigned)(dw_lc_enabled && lc_config_active),dw_gyro_fallback,
+              StraightMotion_RampMs(dw_profile,0U),
+              (unsigned long)StraightMotion_AccelPps2(dw_profile),(unsigned long)StraightMotion_DecelPps2(dw_profile));
     BT_Printf("DW,LC_CONFIG,src=%s,status=%u,enabled=%u\r\n",lc_config_active?"FLASH":"DISABLED",
               lc_flash_status,(unsigned)(dw_lc_enabled && lc_config_active));
 #endif

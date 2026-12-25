@@ -1,0 +1,4 @@
+ms,stage,run_dist10,l0,r0,l45,r45,l90,r90,scan,ir,gyro_enc_cd,peak_resid_cd,peak_dgz_cd,front_pk_l,front_pk_r,event,side,mark10,trig10
+50,3,0,42,0,0,9,0,1,21309,1,0,0,0,2,3,0,0,0,0
+100,3,0,35,6,2,9,3,2,21359,1,0,0,0,2,4,0,0,0,0
+121,3,0,40,3,1,9,2,0,21381,1,0,31,31,3,3,0,0,0,0

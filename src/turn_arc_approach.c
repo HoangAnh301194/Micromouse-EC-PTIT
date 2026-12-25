@@ -3,7 +3,7 @@
 #include <math.h>
 #include <string.h>
 
-#define TAA_STANDARD_START_FROM_CENTER_MM 93.1f
+#define TAA_STANDARD_START_FROM_CENTER_MM 105.0f
 #define TAA_STANDARD_SEARCH_LIMIT_MM     280.0f
 #define TAA_LANDMARK_WINDOW_MM            15.0f
 #define TAA_MIN_LEAD_MM                    0.0f
@@ -11,6 +11,16 @@
 #define TAA_START_OVERRUN_MM               2.0f
 #define TAA_YAW_MAX_DEG                    5.0f
 #define TAA_OPEN_SAMPLES                   3U
+
+uint8_t TAA_OpenGateStep(uint8_t *samples,uint8_t fresh,uint16_t raw,uint16_t filtered,
+                         uint16_t fall,uint16_t off)
+{
+    if(!samples)return 0U;
+    const uint16_t limit=off>fall?off:fall;
+    if(!fall || raw>=fall || filtered>=limit)*samples=0U;
+    else if(fresh && *samples<TAA_OPEN_SAMPLES)++*samples;
+    return *samples>=TAA_OPEN_SAMPLES;
+}
 
 uint8_t TAA_ConfigValid(const TAA_Config *cfg)
 {
@@ -82,7 +92,14 @@ static uint8_t find_feature(TAA_State *s, const TAA_Input *in, const LC_SideConf
      * ignored edge (including wall entry) must not move the next candidate. */
     s->lc.cumulative_corr_mm = 0.0f;
     if (!LC_Step(&s->lc, &s->lc_cfg, &sample, &feature)) return 0U;
+    const LC_SideRuntime *rt = (s->cfg.side > 0) ? &s->lc.left : &s->lc.right;
+    if (rt->state != LC_STATE_IDLE) s->seen_wall = 1U;
     if (!feature.correction_valid || !matches_feature(s->cfg.feature, feature.edge_kind)) {
+        if (!feature.correction_valid && feature.rejected_reason != LC_REJECT_NONE) {
+            if (feature.rejected_reason != LC_REJECT_NO_EDGE || s->last_lc_reject == 0U) {
+                s->last_lc_reject = (uint8_t)feature.rejected_reason;
+            }
+        }
         return 1U;
     }
 

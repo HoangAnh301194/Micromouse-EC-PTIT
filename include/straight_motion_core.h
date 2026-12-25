@@ -6,6 +6,26 @@
 #include "longitudinal_cal_core.h"
 #include <stdint.h>
 
+/* Shared MProf straight kinematic limits (decoded encoder counts/s^2). */
+#define STRAIGHT_ACCEL_PPS2 6000.0f
+#define STRAIGHT_DECEL_PPS2 6000.0f
+#define STRAIGHT_SEARCH_RAMP_MS 200U
+#define STRAIGHT_FAST_RAMP_MS 420U
+#define STRAIGHT_SPEED_RAMP_MS 400U
+#define STRAIGHT_SPEED_ACCEL_PPS2 9000.0f
+#define STRAIGHT_SPEED_DECEL_PPS2 9000.0f
+
+static inline uint32_t StraightMotion_RampMs(uint8_t profile,uint8_t preplanned){
+    return profile==2U?STRAIGHT_SPEED_RAMP_MS:
+           profile==0U && !preplanned?STRAIGHT_SEARCH_RAMP_MS:STRAIGHT_FAST_RAMP_MS;
+}
+static inline float StraightMotion_AccelPps2(uint8_t profile){
+    return profile==2U?STRAIGHT_SPEED_ACCEL_PPS2:STRAIGHT_ACCEL_PPS2;
+}
+static inline float StraightMotion_DecelPps2(uint8_t profile){
+    return profile==2U?STRAIGHT_SPEED_DECEL_PPS2:STRAIGHT_DECEL_PPS2;
+}
+
 /* Shared 1 kHz MProf straight reference generator. The callers own
  * route/cell updates, motion guards and turn/align transitions. */
 typedef struct {
@@ -36,6 +56,10 @@ void StraightMotion_References(StraightMotion_State *s, uint8_t profile,
 StraightMotion_Front StraightMotion_FrontGate(int32_t remaining_counts,
                      uint16_t fl,uint16_t fr,uint16_t ref_l,uint16_t ref_r,
                      uint8_t allow_end_wall,uint8_t strict_saturation);
+float StraightMotion_FrontApproachLimit(uint16_t fl,uint16_t fr,
+                                        uint16_t ref_l,uint16_t ref_r,
+                                        uint16_t open_l,uint16_t open_r,
+                                        float base_limit_pps,float decel_pps2);
 
 /* Both callers use identical LC freshness, +/-12 mm bound and invalid-sample
  * handling. Consumed=0 means no fresh scan; result describes accepted/rejected. */

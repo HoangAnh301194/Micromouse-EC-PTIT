@@ -1,0 +1,3 @@
+2026-12-23T20:56:35.315 TURN,START,kind=2,name=SS180,dir=1,speed_mm_s=273,max_w_dps=182,alpha_dps2=1100,entry_mm=5,exit_mm=5,target_deg=180,max_pwm=1000,feature=0,side=0,landmark10=0,lead10=0,fl_ref=481,fr_ref=527,measured_brake=1,direct_arc=1,lc_flash=0
+2026-12-23T20:56:37.008 TURN,ARC_POSE,origin=ARC_ENTRY,fwd10=-78,out10=2091,entry10=0
+2026-12-23T20:56:37.058 TURN,RESULT,reason=ARC_EXIT_POSE,kind=2,name=SS180,dir=1,ms=1671,yaw_cd=17670,target_cd=18000,err_cd=330,dist10=4390,dl=813,dr=1426,locked=1,run_dist10=4390,triggered=1,exit_reason=2,terminal_settle=1

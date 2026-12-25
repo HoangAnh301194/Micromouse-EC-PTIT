@@ -1,5 +1,8 @@
 #include "maze_path.h"
 #include "encoder_onebox_core.h"
+#if defined(USE_MPROF_TIMED_ARC_EXPERIMENT)
+#include "turn_arc_timed_core.h"
+#endif
 
 #include <math.h>
 
@@ -64,18 +67,38 @@ uint8_t MazePath_ClearPose(const MazeGrid *grid,float x,float y,float heading_de
 
 static uint8_t model_arc(uint8_t kind,float speed,ArcModel *model){
     TurnArc_Config cfg;
+#if defined(USE_MPROF_TIMED_ARC_EXPERIMENT)
+    TurnArc_Timed t;
+    TurnArc_GetTimedPreset(kind,1,&cfg);
+    (void)speed;
+    if(!TurnArc_TimedStart(&t,&cfg)){model->count=0U;return 0U;}
+#else
     TurnArc_GetPathPreset(kind,1,&cfg);
     if(speed>0.0f)cfg.speed_mm_s=speed;
+#endif
     TurnArc_State arc;
     TurnArc_Start(&arc,&cfg,0.0f);
     TurnArc_IdealPose p={0};
     model->count=0U;
     model->speed=cfg.speed_mm_s;
     model->points[model->count++]=(ArcPoint){0.0f,0.0f,0.0f};
-    float next_sample=SAMPLE_MM;
+    const float sample_mm=(kind==TURN_ARC_SS180)?2.5f:SAMPLE_MM;
+    float next_sample=sample_mm;
     const float dt=cfg.measured_brake?TURN_ARC_DT_S:0.002f;
     for(unsigned i=0;i<5000U;i++){
+#if defined(USE_MPROF_TIMED_ARC_EXPERIMENT)
+        if(!TurnArc_TimedStep(&t,&arc,&cfg,p.s_mm,p.yaw_deg,p.gz_dps,dt))break;
+        if(arc.timed_out)break;
+        if(!arc.done){
+            float dyaw=arc.w_cmd_dps*dt;
+            float ds=arc.v_ref_mm_s*dt;
+            float heading=(p.yaw_deg+0.5f*dyaw)*(3.14159265358979323846f/180.0f);
+            p.forward_mm+=ds*cosf(heading);p.left_mm+=ds*sinf(heading);
+            p.s_mm+=ds;p.yaw_deg+=dyaw;p.gz_dps=arc.w_cmd_dps;
+        }
+#else
         if(!TurnArc_IdealStep(&arc,&cfg,&p,dt))break;
+#endif
         if(arc.done){
             if(!TurnArc_ExitSettled(&arc,&cfg))break;
             model->points[model->count++]=(ArcPoint){p.forward_mm,p.left_mm,p.yaw_deg};
@@ -85,7 +108,7 @@ static uint8_t model_arc(uint8_t kind,float speed,ArcModel *model){
         if(p.s_mm>=next_sample){
             if(model->count>=ARC_SAMPLES-1U)break;
             model->points[model->count++]=(ArcPoint){p.forward_mm,p.left_mm,p.yaw_deg};
-            next_sample+=SAMPLE_MM;
+            next_sample+=sample_mm;
         }
     }
     model->count=0U;
@@ -213,13 +236,14 @@ static void fit(Search *search,const Pattern *p){
     }
 }
 
-static void route_patterns(Search *search,uint8_t from,uint8_t to,uint8_t allow_3arc){
+static void route_patterns(Search *search,uint8_t from,uint8_t to,uint8_t allow_3arc,uint8_t ortho_only){
     if(((to+8U-from)&7U)==4U){
         for(int8_t sign=-1;sign<=1;sign+=2){
             Pattern p={{from,to},{TURN_ARC_SS180},{sign},1U};
             fit(search,&p);
         }
     }
+    if(ortho_only)return;
     for(uint8_t d=1U;d<8U;d+=2U){
         uint8_t entry=(uint8_t)((d+8U-from)&7U);
         for(uint8_t e=1U;e<8U;e+=2U){
@@ -241,8 +265,9 @@ static void route_patterns(Search *search,uint8_t from,uint8_t to,uint8_t allow_
     }
 }
 
-uint8_t MazePath_Plan(const MazeGrid *grid,uint8_t x,uint8_t y,uint8_t dir,
-                      const uint8_t *route,uint8_t cells,float speed_limit,MazePath *out){
+static uint8_t maze_path_plan_impl(const MazeGrid *grid,uint8_t x,uint8_t y,uint8_t dir,
+                                   const uint8_t *route,uint8_t cells,float speed_limit,
+                                   uint8_t ortho_only,MazePath *out){
     if(!out)return 0U;
     out->count=0U;
     if(!grid || !route || cells<2U || cells>MAZE_PATH_MAX_CELLS || dir>3U ||
@@ -281,7 +306,7 @@ uint8_t MazePath_Plan(const MazeGrid *grid,uint8_t x,uint8_t y,uint8_t dir,
         search.best=search.max_distance+1.0f;
         search.out=&candidate;
         uint8_t allow_3=(cch[k]<=4U && !(i+1U<cells && i>=1U && route[i+1U]==route[i-1U] && route[i+1U]!=d));
-        route_patterns(&search,dir*2U,d*2U,allow_3);
+        route_patterns(&search,dir*2U,d*2U,allow_3,ortho_only);
         if(candidate.count){
             candidate.x=cx[k];candidate.y=cy[k];candidate.dir=d;candidate.cells=i+1U;
             *out=candidate;
@@ -289,4 +314,14 @@ uint8_t MazePath_Plan(const MazeGrid *grid,uint8_t x,uint8_t y,uint8_t dir,
         }
     }
     return 0U;
+}
+
+uint8_t MazePath_Plan(const MazeGrid *grid,uint8_t x,uint8_t y,uint8_t dir,
+                      const uint8_t *route,uint8_t cells,float speed_limit,MazePath *out){
+    return maze_path_plan_impl(grid,x,y,dir,route,cells,speed_limit,0U,out);
+}
+
+uint8_t MazePath_PlanOrtho180(const MazeGrid *grid,uint8_t x,uint8_t y,uint8_t dir,
+                              const uint8_t *route,uint8_t cells,float speed_limit,MazePath *out){
+    return maze_path_plan_impl(grid,x,y,dir,route,cells,speed_limit,1U,out);
 }

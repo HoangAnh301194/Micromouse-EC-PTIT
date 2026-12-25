@@ -2,8 +2,6 @@
 #include <math.h>
 
 #define STRAIGHT_DT_S 0.001f
-#define STRAIGHT_ACCEL_PPS2 5200.0f
-#define STRAIGHT_DECEL_PPS2 5200.0f
 #define STRAIGHT_WALL_DB 5U
 #define STRAIGHT_LC_LIMIT_MM 12.0f
 
@@ -73,12 +71,12 @@ void StraightMotion_References(StraightMotion_State *s,uint8_t profile,uint32_t 
     if(!s || !isfinite(base_pps) || base_pps<=0.0f || !isfinite(steer_pps)){
         *left_pps=*right_pps=0.0f;return;
     }
-    const DriveProfile_Config startup={profile==0U && !preplanned?320U:420U,340L,110L,0.05f,380.0f};
+    const DriveProfile_Config startup={StraightMotion_RampMs(profile,preplanned),340L,110L,0.05f,380.0f};
     float desired=base_pps*DriveProfile_Ramp(&startup,ticks,ONEBOX_TARGET_L,ONEBOX_TARGET_L,base_pps);
     float end_pps=profile==0U?380.0f:480.0f;
-    float out=preplanned?fminf(desired,s->previous_pps+STRAIGHT_ACCEL_PPS2*STRAIGHT_DT_S):
+    float out=preplanned?fminf(desired,s->previous_pps+StraightMotion_AccelPps2(profile)*STRAIGHT_DT_S):
         DriveProfile_ExplorePps(desired,end_pps,remaining_counts,s->previous_pps,
-                                STRAIGHT_ACCEL_PPS2,STRAIGHT_DECEL_PPS2,STRAIGHT_DT_S);
+                                StraightMotion_AccelPps2(profile),StraightMotion_DecelPps2(profile),STRAIGHT_DT_S);
     s->previous_pps=out;
     DriveBase_DesaturateDiff(out,steer_pps*(out/base_pps),DW_WHEEL_MAX,200.0f,left_pps,right_pps);
 }
@@ -94,6 +92,32 @@ StraightMotion_Front StraightMotion_FrontGate(int32_t rem,uint16_t fl,uint16_t f
        (calibrated && fl>(uint32_t)ref_l*22U/10U && fr>(uint32_t)ref_r*22U/10U) ||
        fl>=3900U || fr>=3900U)return STRAIGHT_FRONT_FAULT;
     return STRAIGHT_FRONT_CLEAR;
+}
+
+float StraightMotion_FrontApproachLimit(uint16_t fl,uint16_t fr,
+                                        uint16_t ref_l,uint16_t ref_r,
+                                        uint16_t open_l,uint16_t open_r,
+                                        float base_limit_pps,float decel_pps2){
+    if(ref_l<100U || ref_r<100U || decel_pps2<=0.0f)return base_limit_pps;
+    uint32_t th_l=(uint32_t)open_l+40U;
+    uint32_t th_r=(uint32_t)open_r+40U;
+    uint32_t pct_l=(uint32_t)ref_l/10U;
+    uint32_t pct_r=(uint32_t)ref_r/10U;
+    if(pct_l>th_l)th_l=pct_l;
+    if(pct_r>th_r)th_r=pct_r;
+    if((uint32_t)fl<th_l || (uint32_t)fr<th_r)return base_limit_pps;
+    /* Map stronger normalized front-wall IR reading to remaining mm before ref.
+     * Calibrated against 2026-12-23 logs (ref ~ 481/527, d0 = 37 mm):
+     * ADC ~ 50 -> ~70 mm, 115 -> ~39 mm, 270 -> ~12 mm, >=ref -> 0 mm. */
+    float norm_l=(float)fl/(float)ref_l;
+    float norm_r=(float)fr/(float)ref_r;
+    float r=norm_l>norm_r?norm_l:norm_r;
+    if(r>=1.0f)return fminf(base_limit_pps,260.0f);
+    float est_mm=fmaxf(0.0f,37.0f*(1.0f/sqrtf(r)-1.0f));
+    float est_counts=est_mm/MOTION_MM_PER_COUNT;
+    const float term_pps=260.0f;
+    float ir_limit=sqrtf(term_pps*term_pps+2.0f*decel_pps2*est_counts);
+    return fminf(base_limit_pps,ir_limit);
 }
 
 uint8_t StraightMotion_LCStep(LC_State *lc,const LC_Config *cfg,const LC_Input *in,

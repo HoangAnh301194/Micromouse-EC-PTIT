@@ -8,7 +8,7 @@ void DW_ProfileDefaults(DW_ProfileBank *bank) {
     static const DW_ProfileBank defaults={1U,{
         {85000U,0U,2200U,250U,1130U,5U,3U,550U,1U,1U},
         {70000U,0U,2600U,340U,2517U,5U,3U,520U,1U,1U},
-        {60000U,0U,2800U,420U,3775U,5U,3U,480U,1U,1U}
+        {60000U,0U,2800U,420U,5100U,5U,3U,480U,1U,1U}
     }};
     if(bank)*bank=defaults;
 }

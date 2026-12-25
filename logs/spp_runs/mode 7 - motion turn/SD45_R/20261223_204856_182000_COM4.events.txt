@@ -1,0 +1,3 @@
+2026-12-23T20:48:56.182 TURN,START,kind=3,name=SD45,dir=-1,speed_mm_s=246,max_w_dps=245,alpha_dps2=4918,entry_mm=27,exit_mm=15,target_deg=-45,max_pwm=1000,feature=0,side=0,landmark10=0,lead10=0,fl_ref=481,fr_ref=527,measured_brake=1,direct_arc=1,lc_flash=0
+2026-12-23T20:48:56.942 TURN,ARC_POSE,origin=ARC_ENTRY,fwd10=1058,out10=483,entry10=0
+2026-12-23T20:48:56.947 TURN,RESULT,reason=ARC_EXIT_POSE,kind=3,name=SD45,dir=-1,ms=701,yaw_cd=-4783,target_cd=-4500,err_cd=283,dist10=1380,dl=434,dr=270,locked=1,run_dist10=1380,triggered=1,exit_reason=2,terminal_settle=1

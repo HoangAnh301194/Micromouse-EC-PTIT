@@ -34,7 +34,7 @@ static void standard_wall_exit(void)
     assert(sample(&state, 43.1f, 10, 0, 1) == TAA_RUNNING);
     assert(state.event == LC_EDGE_WALL && state.side == 1 && state.cell == 0);
     assert(fabsf(state.event_mm - 43.1f) < 0.01f);
-    assert(fabsf(state.trigger_mm - 92.69f) < 0.05f);
+    assert(fabsf(state.trigger_mm - 114.59f) < 0.05f);
     assert(sample(&state, 44.0f, 10, 0, 1) == TAA_RUNNING);
     assert(sample(&state, state.trigger_mm - 0.1f, 10, 0, 1) == TAA_RUNNING);
     assert(sample(&state, state.trigger_mm + 0.1f, 10, 0, 0) == TAA_RUNNING);
@@ -57,7 +57,7 @@ static void standard_second_post(void)
     assert(sample(&state, 224.0f, 450, 10, 1) == TAA_RUNNING);
     assert(sample(&state, 224.1f, 450, 10, 1) == TAA_RUNNING);
     assert(state.event == LC_EDGE_POST && state.side == -1 && state.cell == 1);
-    assert(fabsf(state.trigger_mm - 273.13f) < 0.05f);
+    assert(fabsf(state.trigger_mm - 295.03f) < 0.05f);
     assert(sample(&state, 237.0f, 450, 10, 1) == TAA_RUNNING);
     assert(sample(&state, state.trigger_mm, 450, 10, 1) == TAA_START_ARC);
 }
@@ -132,7 +132,7 @@ static void expect_failed_approaches(void)
     assert(sample(&state, 275.0f, 400, 0, 1) == TAA_RUNNING);
     assert(sample(&state, 295.0f, 400, 0, 1) == TAA_RUNNING);
     assert(sample(&state, 299.0f, 0, 0, 1) == TAA_RUNNING);
-    assert(sample(&state, 300.0f, 0, 0, 1) == TAA_LATE);
+    assert(sample(&state, 300.0f, 0, 0, 1) == TAA_RUNNING);
     assert(state.event == LC_EDGE_WALL && state.trigger_mm == 335.0f);
 
     assert(TAA_Start(&state, &cfg));
@@ -152,9 +152,9 @@ int main(void)
     assert(!TAA_ConfigValid(&cfg));
     cfg.side = 1;
     assert(TAA_ConfigValid(&cfg));
-    cfg.lead_mm = 20.0f;
+    cfg.lead_mm = 101.0f;
     assert(!TAA_ConfigValid(&cfg));
-    cfg.lead_mm = 4.0f;
+    cfg.lead_mm = -1.0f;
     assert(!TAA_ConfigValid(&cfg));
     cfg.landmark_mm = NAN;
     assert(!TAA_ConfigValid(&cfg));

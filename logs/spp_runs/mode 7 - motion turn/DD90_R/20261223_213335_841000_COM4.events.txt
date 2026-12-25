@@ -1,0 +1,3 @@
+2026-12-23T21:33:35.841 TURN,START,kind=7,name=DD90,dir=-1,speed_mm_s=345,max_w_dps=473,alpha_dps2=9212,entry_mm=22,exit_mm=5,target_deg=-90,max_pwm=1000,feature=0,side=0,landmark10=0,lead10=0,fl_ref=481,fr_ref=527,measured_brake=1,direct_arc=1,lc_flash=0
+2026-12-23T21:33:36.391 TURN,ARC_POSE,origin=ARC_ENTRY,fwd10=845,out10=317,entry10=0
+2026-12-23T21:33:36.405 TURN,RESULT,reason=FRONT_NEAR,kind=7,name=DD90,dir=-1,ms=504,yaw_cd=-8227,target_cd=-9000,err_cd=-773,dist10=1002,dl=409,dr=102,locked=1,run_dist10=1002,triggered=1,exit_reason=0,terminal_settle=0

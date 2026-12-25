@@ -1,0 +1,3 @@
+2026-12-23T20:49:33.698 TURN,START,kind=5,name=SD135,dir=1,speed_mm_s=225,max_w_dps=263,alpha_dps2=1897,entry_mm=12,exit_mm=10,target_deg=135,max_pwm=1000,feature=0,side=0,landmark10=0,lead10=0,fl_ref=481,fr_ref=527,measured_brake=1,direct_arc=1,lc_flash=0
+2026-12-23T20:49:34.838 TURN,ARC_POSE,origin=ARC_ENTRY,fwd10=394,out10=1369,entry10=0
+2026-12-23T20:49:34.897 TURN,RESULT,reason=ARC_EXIT_POSE,kind=5,name=SD135,dir=1,ms=1146,yaw_cd=13417,target_cd=13500,err_cd=83,dist10=2273,dl=346,dr=813,locked=1,run_dist10=2273,triggered=1,exit_reason=2,terminal_settle=1

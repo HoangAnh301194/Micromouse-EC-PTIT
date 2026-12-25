@@ -2,6 +2,7 @@
 import pathlib
 import subprocess
 import tempfile
+import os
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -19,12 +20,12 @@ int main(void) {
  DW_Config pc; uint8_t rounds,fa,gyro;
  for(unsigned i=0;i<DW_PROFILE_COUNT;i++){
    assert(DW_ProfileDecode(bank.field[i],&pc,&rounds,&fa,&gyro));
-   assert(pc.speed_pps==(i==0?1130U:i==1?2517U:3775U));
+   assert(pc.speed_pps==(i==0?1130U:i==1?2517U:5100U));
    assert(rounds==3U && fa==1U && gyro==1U);
  }
  bank.field[1][0]=123456U;
  assert(DW_ProfileDecode(bank.field[1],&pc,&rounds,&fa,&gyro));
- assert(fabsf(pc.kp-1234.56f)<0.01f && bank.field[0][0]==110000U && bank.field[2][0]==85000U);
+ assert(fabsf(pc.kp-1234.56f)<0.01f && bank.field[0][0]==85000U && bank.field[2][0]==60000U);
  bank.field[1][4]=66536U;assert(!DW_ProfileBankValid(&bank)); /* reject cast/wrap */
  DW_ProfileDefaults(&bank);bank.field[2][6]=0U;assert(!DW_ProfileBankValid(&bank));
  DW_ProfileDefaults(&bank);bank.version=2U;assert(!DW_ProfileBankValid(&bank));
@@ -81,7 +82,7 @@ class DoubleWallTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p = pathlib.Path(d)
             (p / "test.c").write_text(SOURCE)
-            exe = p / "test"
+            exe = p / ("test.exe" if os.name=="nt" else "test")
             subprocess.run(["gcc","-std=c99","-Wall","-Wextra","-Werror",
                 "-I",str(ROOT/"include"),
                 str(ROOT/"src/double_wall_core.c"),

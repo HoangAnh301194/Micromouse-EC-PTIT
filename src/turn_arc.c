@@ -48,6 +48,10 @@ typedef struct {
 static TurnArc_Config cfg;
 static TA_Course course;
 static uint8_t cfg_init;
+#if defined(USE_MPROF_TIMED_ARC_EXPERIMENT)
+#include "turn_arc_timed_core.h"
+static TurnArc_Timed timed_arc;
+#endif
 static TurnArc_State arc;
 static TAA_State approach;
 static DriveWheel_Pair ta_wheels;
@@ -76,6 +80,10 @@ static void unlock(uint32_t x) { if (!x) __enable_irq(); }
  * landmark/lead course remains independent; direct arc starts from rest. */
 static void get_test_preset(uint8_t kind, int8_t dir, TurnArc_Config *out)
 {
+#if defined(USE_MPROF_TIMED_ARC_EXPERIMENT)
+    TurnArc_GetTimedPreset(kind,dir,out);
+    return;
+#endif
 #if defined(USE_MPROF_CONTROLLER)
     if (kind == TURN_ARC_SS90E || kind == TURN_ARC_SS90F) {
         TurnArc_Config nominal;
@@ -281,9 +289,57 @@ void TA_Start(const ModeMenu *menu, uint8_t resources, uint32_t now)
     }
 
 #if defined(USE_MPROF_CONTROLLER)
+#if defined(USE_MPROF_TIMED_ARC_EXPERIMENT)
+    {
+        static uint8_t cached_valid = 0U;
+        static uint8_t cached_kind = 0U;
+        static int8_t cached_dir = 0;
+        static TurnArc_Timed cached_timed;
+        static TurnArc_IdealPose cached_pose;
+        if (!cached_valid || cached_kind != cfg.kind || cached_dir != cfg.dir) {
+            if (!TurnArc_TimedStart(&cached_timed, &cfg) || !TurnArc_TimedModel(&cfg, &cached_pose)) {
+                BT_SendString("TURN,REJECT,reason=TIMED_MODEL_INVALID\r\n");
+                return;
+            }
+            cached_valid = 1U;
+            cached_kind = cfg.kind;
+            cached_dir = cfg.dir;
+        }
+        timed_arc = cached_timed;
+        test_path_model = cached_pose;
+        timed_arc.turn_s = 0.0f;
+    }
+    /* TurnArc_TimedModel() can block for tens of ms (up to ~81 ms for SS180).
+       Wait briefly for a fresh valid IMU sample and refresh `now` before
+       unlocking the motors so tick 0 never sees a stale MPU reading. */
+    {
+        uint32_t wait_t0 = millis();
+        uint8_t imu_ok = 0U;
+        while ((uint32_t)(millis() - wait_t0) < 25U) {
+            if (DriveBase_ReadIMU(ta_mpu, &yaw_deg, &gz_dps) &&
+                isfinite(yaw_deg) && isfinite(gz_dps)) {
+                imu_ok = 1U;
+                break;
+            }
+        }
+        if (!imu_ok) {
+            BT_SendString("TURN,REJECT,reason=MPU_NOT_READY\r\n");
+            return;
+        }
+        if (fabsf(gz_dps) > 3.0f) {
+            BT_SendString("TURN,REJECT,reason=MPU_NOT_STILL\r\n");
+            return;
+        }
+        now = millis();
+    }
+    BT_Printf("TURN,TIMED_CFG,kind=%u,T_ms=%lu,peak10=%ld,ideal_fwd10=%ld,ideal_out10=%ld\r\n",
+        cfg.kind,(unsigned long)lroundf(timed_arc.duration_s*1000.0f),(long)lroundf(timed_arc.peak_dps*10.0f),
+        (long)lroundf(test_path_model.forward_mm*10.0f),(long)lroundf(cfg.dir*test_path_model.left_mm*10.0f));
+#else
     if(cfg.kind>=TURN_ARC_SS180 && !TurnArc_PathModel(&cfg,&test_path_model)){
         BT_SendString("TURN,REJECT,reason=PATH_MODEL_INVALID\r\n");return;
     }
+#endif
 #endif
     uint32_t x = lock();
     if (!Motor_OneBoxUnlockOutputs()) {
@@ -525,7 +581,11 @@ void TA_Tick(void)
 #if defined(USE_MPROF_CONTROLLER)
         uint8_t was_terminal = arc.terminal_settle;
 #endif
+#if defined(USE_MPROF_TIMED_ARC_EXPERIMENT)
+        if (!TurnArc_TimedStep(&timed_arc,&arc,&cfg,dist_mm-arc_start_mm,previous_yaw,sample.gz,TURN_ARC_DT_S)) {
+#else
         if (!TurnArc_Step(&arc, &cfg, dist_mm - arc_start_mm, previous_yaw, sample.gz, TURN_ARC_DT_S)) {
+#endif
             stop("MATH_FAULT", 0U);
             return;
         }
@@ -557,7 +617,11 @@ void TA_Tick(void)
         }
         if (arc.done) {
 #if defined(USE_MPROF_CONTROLLER)
+#if defined(USE_MPROF_TIMED_ARC_EXPERIMENT)
+            if(1){
+#else
             if(cfg.kind>=TURN_ARC_SS180){
+#endif
                 stop(TurnArc_PathExitOK(&arc,&cfg,arc_track_forward_mm-test_path_model.forward_mm,
                     arc_track_out_mm-cfg.dir*test_path_model.left_mm)?"DONE":"ARC_EXIT_POSE",1U);
                 return;

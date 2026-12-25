@@ -48,9 +48,14 @@ typedef struct {
     float event_mm;     /* Encoder position at event acceptance. */
     float trigger_mm;   /* Encoder position to start the configured arc. */
     uint8_t open_samples;
+    uint8_t last_lc_reject; /* Last LC_RejectReason (sticky for non-NO_EDGE). */
+    uint8_t seen_wall;      /* 1 if target side ever saw wall/post state. */
     uint8_t initialized;
 } TAA_State;
 
+/* Independent current opening proof: only new IR scans count, closed resets. */
+uint8_t TAA_OpenGateStep(uint8_t *samples,uint8_t fresh,uint16_t raw,uint16_t filtered,
+                         uint16_t fall,uint16_t off);
 uint8_t TAA_ConfigValid(const TAA_Config *cfg);
 uint8_t TAA_Start(TAA_State *s, const TAA_Config *cfg);
 TAA_Status TAA_Step(TAA_State *s, const TAA_Input *in, uint8_t fresh_ir);

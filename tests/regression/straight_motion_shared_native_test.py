@@ -2,6 +2,7 @@
 from pathlib import Path
 import subprocess
 import tempfile
+import os
 
 ROOT=Path(__file__).resolve().parents[2]
 HARNESS=r"""
@@ -43,7 +44,7 @@ static void run_profile(uint8_t profile){
         StraightMotion_References(&test,profile,tick,rem,a.base,test.steer_pps,0,&al,&ar);
         StraightMotion_References(&maze,profile,tick,rem,b.base,maze.steer_pps,0,&bl,&br);
         near(al,bl,0.0001f);near(ar,br,0.0001f);
-        assert(test.previous_pps<=prev+5.201f);
+        assert(test.previous_pps<=prev+StraightMotion_AccelPps2(profile)*0.001f+0.001f);
         assert(fabsf(al)<=DW_WHEEL_MAX && fabsf(ar)<=DW_WHEEL_MAX);
         prev=test.previous_pps;
     }
@@ -52,18 +53,65 @@ static void run_profile(uint8_t profile){
     StraightMotion_Reset(&maze,(float)c.speed_pps);
     StraightMotion_References(&maze,profile,2000,5,(float)c.speed_pps,0,0,&bl,&br);
     float end=profile==0?380.0f:480.0f;
-    float limit=sqrtf(end*end+2.0f*5200.0f*5.0f);
+    float limit=sqrtf(end*end+2.0f*StraightMotion_DecelPps2(profile)*5.0f);
     near(bl,limit,0.01f);
     prev=maze.previous_pps;
     StraightMotion_References(&maze,profile,2001,900,(float)c.speed_pps,0,0,&bl,&br);
-    assert(maze.previous_pps<=prev+5.201f);
+    assert(maze.previous_pps<=prev+StraightMotion_AccelPps2(profile)*0.001f+0.001f);
     near(bl,br,0.001f);
 }
+static void check_search_ramp(void){
+    StraightMotion_State s;StraightMotion_Reset(&s,0);
+    float l,r;
+    unsigned reach=0;
+    assert(STRAIGHT_SEARCH_RAMP_MS==200U && STRAIGHT_ACCEL_PPS2==6000.0f && STRAIGHT_DECEL_PPS2==6000.0f);
+    for(unsigned t=1;t<=STRAIGHT_SEARCH_RAMP_MS;t++){
+        float prev=s.previous_pps;
+        StraightMotion_References(&s,0,t,10000,1130,0,0,&l,&r);
+        assert(s.previous_pps<=prev+6.001f);
+        if(!reach && s.previous_pps>=1129.99f)reach=t;
+    }
+    assert(reach==200U);
+    printf("SEARCH reaches 1130 PPS at %u ms; symmetric limit 6000 PPS/s\n",reach);
+}
+static void check_speed_ramp(void){
+    StraightMotion_State s;
+    float l,r;
+    assert(StraightMotion_RampMs(2,0)==200U && StraightMotion_RampMs(2,1)==200U);
+    assert(StraightMotion_AccelPps2(2)==25500.0f && StraightMotion_DecelPps2(2)==25500.0f);
+    assert(StraightMotion_RampMs(1,0)==420U && StraightMotion_AccelPps2(1)==6000.0f);
+    for(unsigned plan=0;plan<=1;plan++){
+        StraightMotion_Reset(&s,0);
+        unsigned reach=0;
+        for(unsigned t=1;t<=200;t++){
+            float prev=s.previous_pps;
+            StraightMotion_References(&s,2,t,6885,5100,0,plan,&l,&r);
+            assert(s.previous_pps<=prev+25.501f);
+            near(l,r,0.001f);
+            if(!reach && s.previous_pps>=5099.99f)reach=t;
+        }
+        assert(reach==200U);
+        near(l,5100,0.01f);
+    }
+    StraightMotion_Reset(&s,5100);
+    float rem=0.0f;
+    for(unsigned t=0;t<200;t++){
+        float expected=fmaxf(480.0f,5100.0f-25.5f*t);
+        rem=(expected*expected-480.0f*480.0f)/(2.0f*25500.0f);
+        int32_t counts=(int32_t)ceilf(rem);
+        StraightMotion_References(&s,2,1000+t,counts,5100,0,0,&l,&r);
+        near(l,fminf(5100.0f,sqrtf(480.0f*480.0f+2.0f*25500.0f*counts)),0.1f);
+    }
+    near(l,480,0.01f);
+    puts("SPEED reaches 5100 PPS at 200 ms; symmetric envelope 25500 PPS/s");
+}
 int main(void){
+    check_search_ramp();
+    check_speed_ramp();
     DW_ProfileBank bank;DW_ProfileDefaults(&bank);DW_Config c;
-    assert(DW_ProfileDecode(bank.field[0],&c,0,0,0));near(StraightMotion_ProfileCap(&c,0),300,0.001f);
+    assert(DW_ProfileDecode(bank.field[0],&c,0,0,0));near(StraightMotion_ProfileCap(&c,0),250,0.001f);
     assert(DW_ProfileDecode(bank.field[1],&c,0,0,0));c.speed_pps=1760;
-    near(StraightMotion_ProfileCap(&c,1),387.2f,0.02f);
+    near(StraightMotion_ProfileCap(&c,1),340.0f,0.02f);
     for(uint8_t p=0;p<3;p++)run_profile(p);
     assert(StraightMotion_FrontGate(400,1200,1500,1176,1418,1,0)==STRAIGHT_FRONT_FAULT);
     assert(StraightMotion_FrontGate(200,1200,1500,1176,1418,1,0)==STRAIGHT_FRONT_END);
@@ -88,10 +136,11 @@ def main():
     with tempfile.TemporaryDirectory() as td:
         p=Path(td)
         (p/"test.c").write_text(HARNESS)
+        exe=p/("test.exe" if os.name=="nt" else "test")
         sources=["straight_motion_core","double_wall_core","drive_base_core","encoder_onebox_core","longitudinal_cal_core"]
         subprocess.run(["gcc","-std=c99","-Wall","-Wextra","-Werror","-I",str(ROOT/"include"),
-                        *[str(ROOT/"src"/f"{s}.c") for s in sources],str(p/"test.c"),"-lm","-o",str(p/"test")],check=True)
-        subprocess.run([str(p/"test")],check=True)
+                        *[str(ROOT/"src"/f"{s}.c") for s in sources],str(p/"test.c"),"-lm","-o",str(exe)],check=True)
+        subprocess.run([str(exe)],check=True)
     for file in ("maze_run.c","double_wall.c"):
         source=(ROOT/"src"/file).read_text()
         for function in ("StraightMotion_WallMask","StraightMotion_Steer","StraightMotion_References","StraightMotion_LCStep","StraightMotion_FrontGate","DriveBase_StepStraightPPS"):
