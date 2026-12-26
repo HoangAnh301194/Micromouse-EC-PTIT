@@ -27,6 +27,13 @@ static float yaw0,max_x;
 static LC_ManualData data;
 static uint16_t trace[2][LC_MANUAL_BINS];
 static uint8_t kind;
+#define FD_SPEED_MAX_MM_S 45.0f
+#define FD_SPEED_MIN_MM_S 30.0f /* > FA_BreakawayAssist 55 PPS (~21.8 mm/s) */
+#define FD_LEG_TIMEOUT_MS 20000U
+#define FD_TOTAL_TIMEOUT_MS (FD_LEG_TIMEOUT_MS + 10000U)
+#define FD_MAX_PAUSES 12U
+#define FD_SENSOR_BAD_MS 50U
+#define FD_PAUSE_MAX_MS 250U
 static FrontDistanceCapture fd_capture;
 static Flash_FACenter fd_center;
 static DriveWheel_Pair fd_wheels;
@@ -34,45 +41,82 @@ static MPU6050_Handle_t *fd_mpu;
 static volatile uint8_t fd_running,fd_pass,fd_done;
 static const char *volatile fd_fault;
 static uint32_t fd_leg_tick,fd_settle,fd_stall,fd_drops;
+static volatile uint8_t fd_paused;
+static uint16_t fd_pause_ms,fd_bad_ms;
+static uint8_t fd_pause_count,fd_fresh_count,fd_bad_mask;
+static uint32_t fd_fresh_ir,fd_fresh_imu;
+static volatile uint32_t fd_ir_age_us,fd_imu_age_us;
 static int32_t fd_l0,fd_r0;
 static float fd_yaw0;
-static float fd_vcmd;
-static void fd_reset_drive(void){DriveWheel_Reset(&fd_wheels);fd_vcmd=0;
+static float fd_vcmd, fd_last_vref;
+static int16_t fd_last_pl, fd_last_pr;
+static volatile uint8_t fd_phase_ev, fd_phase_from, fd_phase_to;
+static volatile int32_t fd_phase_x100;
+static const char *volatile fd_phase_reason;
+static void fd_reset_drive(void){DriveWheel_Reset(&fd_wheels);fd_vcmd=0;fd_last_vref=0;fd_last_pl=fd_last_pr=0;
 #if defined(USE_MPROF_CONTROLLER)
     MProfDrive_Reset();
 #endif
 }
-static void fd_stop(const char *reason){fd_running=0;Motor_LockOutputs();fd_fault=reason;fd_done=1;}
+static void fd_stop(const char *reason){
+    fd_phase_x100=(int32_t)lroundf(-0.5f*(Encoder_GetLeftCount()-fd_l0+Encoder_GetRightCount()-fd_r0)*MOTION_MM_PER_COUNT*100);
+    fd_phase_from=0;fd_phase_to=reason?0:1;fd_phase_reason=reason?reason:"REACHED_120";fd_phase_ev=1U;
+    fd_running=0;Motor_LockOutputs();fd_fault=reason;fd_done=1;
+}
 void CalHub_Tick(void){
     if(!fd_running)return;
     IR_WallSnapshot v;float a,gz;
     if(Board_ButtonPressed()||Board_GetClockFault()||Motor_OutputsLocked()){fd_stop("STOP_OR_LOCK");return;}
-    if(Control_GetWallIRSnapshot(&v)!=IR_WALL_VALID||!DriveBase_ReadIMU(fd_mpu,&a,&gz)){fd_stop("SENSOR_STALE");return;}
     int32_t l=Encoder_GetLeftCount()-fd_l0,r=Encoder_GetRightCount()-fd_r0;
-    float x=-0.5f*(l+r)*MOTION_MM_PER_COUNT,he=DriveHeading_WrapDeg(a-fd_yaw0);
+    float x=-0.5f*(l+r)*MOTION_MM_PER_COUNT;
     float sl=Encoder_GetLeftSpeedPPS(),sr=Encoder_GetRightSpeedPPS();
     if(x<-2||x>123){fd_stop("FD_POSITION_LIMIT");return;}
-    if(fabsf(he)>3||fabsf(gz)>35){fd_stop("FD_YAW_LIMIT");return;}
     if(fabsf((l-r)*MOTION_MM_PER_COUNT)>6){fd_stop("FD_LR_DIFF");return;}
     if(fabsf(sl*MOTION_MM_PER_COUNT)>80||fabsf(sr*MOTION_MM_PER_COUNT)>80){fd_stop("FD_OVERSPEED");return;}
+    if(++fd_leg_tick>FD_LEG_TIMEOUT_MS){fd_stop("TIMEOUT");return;}
+    IR_WallStatus ir_status=Control_GetWallIRSnapshot(&v);
+    MPU6050_Snapshot_t m={0};uint8_t imu_snap_ok=MPU6050_GetSnapshot(fd_mpu,&m);
+    uint8_t imu_ok=DriveBase_ReadIMU(fd_mpu,&a,&gz);
+    uint8_t bad=(ir_status!=IR_WALL_VALID?1U:0U)|(!imu_ok||!imu_snap_ok?2U:0U);
+    if(bad){
+        fd_ir_age_us=v.age_us;fd_imu_age_us=imu_snap_ok?(uint32_t)(micros()-m.completed_us):UINT32_MAX;
+        fd_bad_mask=bad;
+        Motor_SetPairPermille(0,0);
+        if(!fd_paused){fd_paused=1;fd_pause_ms=0;fd_bad_ms=0;fd_pause_count++;fd_fresh_ir=v.scan_count;fd_fresh_imu=m.sequence;fd_reset_drive();}
+        fd_fresh_count=0;fd_settle=0;
+        if(++fd_bad_ms>=FD_SENSOR_BAD_MS||++fd_pause_ms>=FD_PAUSE_MAX_MS||fd_pause_count>FD_MAX_PAUSES){fd_stop(bad==1?"IR_STALE":bad==2?"IMU_STALE":"IR_IMU_STALE");}
+        return;
+    }
+    float he=DriveHeading_WrapDeg(a-fd_yaw0);
+    if(fabsf(he)>3||fabsf(gz)>35){fd_stop("FD_YAW_LIMIT");return;}
     if(v.ema10_adc[IR_WALL_L90]>=3900||v.ema10_adc[IR_WALL_R90]>=3900||
        (v.ema10_adc[IR_WALL_L90]>fd_center.l90*1.25f&&v.ema10_adc[IR_WALL_R90]>fd_center.r90*1.25f)){
        fd_stop("FD_FRONT_NEAR");return;}
-    if(++fd_leg_tick>12000){fd_stop("TIMEOUT");return;}
-    float rem=(fd_pass&1U)?x:120.0f-x;
+    if(fd_paused){
+        Motor_SetPairPermille(0,0);fd_bad_ms=0;
+        if(++fd_pause_ms>=FD_PAUSE_MAX_MS){fd_stop("FD_RECOVERY_TIMEOUT");return;}
+        if(v.scan_count!=fd_fresh_ir&&m.sequence!=fd_fresh_imu){fd_fresh_ir=v.scan_count;fd_fresh_imu=m.sequence;if(fd_fresh_count<3)fd_fresh_count++;}
+        if(fd_fresh_count>=3&&fabsf(sl)<20&&fabsf(sr)<20){fd_paused=0;fd_reset_drive();}
+        return;
+    }
+    float rem=120.0f-x;
     if(rem<=1.0f){
         Motor_SetPairPermille(0,0);fd_reset_drive();
         if(fabsf(sl)<20&&fabsf(sr)<20){if(++fd_settle>=160U){
-            fd_settle=fd_leg_tick=fd_stall=0;
-            if(++fd_pass>=FD_PASSES){fd_stop(NULL);return;}
+            fd_stop(NULL);return;
         }}else fd_settle=0;
         return;
     }
     fd_settle=0;
-    float vref=fminf(35.0f,fmaxf(12.0f,2.5f*rem));if(!(fd_pass&1U))vref=-vref;
+    /* Keep floor speed above FA_BreakawayAssist (55 PPS ~21.8 mm/s) so FD
+     * overcomes low-speed friction across the final 6 mm to 163 mm / 43 mm. */
+    float vref=fminf(FD_SPEED_MAX_MM_S,fmaxf(FD_SPEED_MIN_MM_S,22.0f+1.5f*rem));
+    vref=-vref;
+    fd_last_vref=vref;
     fd_vcmd+=fmaxf(-0.20f,fminf(0.20f,vref-fd_vcmd));
     float pps=fd_vcmd/MOTION_MM_PER_COUNT;
     float steer=DriveHeading_Steer(fd_yaw0,a,gz,4.0f,0.25f,15.0f);
+    steer=fmaxf(-fabsf(pps),fminf(fabsf(pps),steer)); /* No forward wheel reference on retreat. */
     int16_t pl,pr;
 #if defined(USE_MPROF_CONTROLLER)
     MProfDrive_StepFrontAlignPPS(pps+steer,pps-steer,sl,sr,gz,1U,220.0f,&pl,&pr);
@@ -80,8 +124,9 @@ void CalHub_Tick(void){
     DriveWheel_Config cfg=DriveWheel_CorridorDefault;cfg.max_pwm=220.0f;
     DriveWheel_StepSigned(&fd_wheels,&cfg,pps+steer,pps-steer,sl,sr,&pl,&pr);
 #endif
+    fd_last_pl=pl;fd_last_pr=pr;
     if(fabsf(sl)<10&&fabsf(sr)<10&&(abs(pl)>185||abs(pr)>185)){
-        if(++fd_stall>400U){fd_stop("STALL");return;}
+        if(++fd_stall>400U){fd_phase_x100=(int32_t)lroundf(x*100);fd_stop("STALL");return;}
     }else fd_stall=0;
     Motor_SetPairPermille(pl,pr);
 }
@@ -401,8 +446,10 @@ void CalHub_Service(const ModeMenu *m,MPU6050_Handle_t *mpu,uint32_t now){
             fd_l0=Encoder_GetLeftCount();fd_r0=Encoder_GetRightCount();fd_mpu=mpu;
             memset(&fd_capture,0,sizeof fd_capture);fd_reset_drive();
             fd_pass=fd_done=0;fd_fault=NULL;fd_leg_tick=fd_settle=fd_stall=fd_drops=0;
+            fd_phase_ev=fd_phase_from=fd_phase_to=0;fd_phase_x100=0;fd_phase_reason=NULL;
+            fd_paused=fd_pause_count=fd_fresh_count=fd_bad_mask=0;fd_pause_ms=fd_bad_ms=0;fd_ir_age_us=fd_imu_age_us=0;
             if(!Motor_OneBoxUnlockOutputs()){finish("MOTOR_LOCKED");return;}
-            BT_Printf("FD,START,range_mm=43..163,rounds=3,speed_mm_s=35,ir_seq=%lu\r\n",(unsigned long)ir_seq);
+            BT_Printf("FD,START,range_mm=43..163,rounds=1,one_way=1,speed_mm_s=45,ir_seq=%lu\r\n",(unsigned long)ir_seq);
             fd_running=1;
         }
         if(diag_option(active)){
@@ -433,27 +480,34 @@ void CalHub_Service(const ModeMenu *m,MPU6050_Handle_t *mpu,uint32_t now){
         }return;
     }
     if(active==MENU_CAL_FRONT_DISTANCE){
+        if(fd_phase_ev){
+            fd_phase_ev=0U;
+            BT_Printf("FD,PHASE,ms=%lu,from=%u,to=%u,d100=%ld,reason=%s,pauses=%u,bad_mask=%u,ir_age_us=%lu,imu_age_us=%lu\r\n",
+                      (unsigned long)(now-start_ms),fd_phase_from,fd_phase_to,
+                      (long)(4300L+fd_phase_x100),fd_phase_reason?fd_phase_reason:"OK",fd_pause_count,fd_bad_mask,(unsigned long)fd_ir_age_us,(unsigned long)fd_imu_age_us);
+        }
         if(fd_done){
             fd_done=0;if(fd_fault){finish(fd_fault);return;}
             FrontDistanceLut lut;float e;
-            if(!FD_Fit(&fd_capture,&lut,&e)){finish("FIT_OR_VALIDATION_FAIL");return;}
+            if(!FD_FitOneWay(&fd_capture,&lut,&e)){finish("FIT_OR_VALIDATION_FAIL");return;}
             for(unsigned i=0;i<FD_BINS;i++)BT_Printf("FD,LUT,d100=%u,l90=%u,r90=%u\r\n",4300U+i*1000U,lut.adc[0][i],lut.adc[1][i]);
             flash_begin();Flash_Status_t st=Flash_SaveFrontDistance(&lut);flash_end(1U);
             BT_Printf("FD,SAVE,status=%u,validation_max100=%ld,drops=%lu\r\n",st,(long)lroundf(e*100),(unsigned long)fd_drops);
             finish(st==FLASH_OK?"DONE":"FLASH_SAVE");return;
         }
-        if(now-start_ms>80000U){fd_stop("TIMEOUT");return;}
+        if(now-start_ms>FD_TOTAL_TIMEOUT_MS){fd_stop("TIMEOUT");return;}
         if(now-last_ms<10U)return;
         IR_WallSnapshot v;if(Control_GetWallIRSnapshot(&v)!=IR_WALL_VALID||v.scan_count==scan)return;
         scan=v.scan_count;last_ms=now;
         unsigned p=fd_pass;int32_t l=Encoder_GetLeftCount()-fd_l0,r=Encoder_GetRightCount()-fd_r0;
         float x=-0.5f*(l+r)*MOTION_MM_PER_COUNT,a=fd_yaw0,gz=0;
         if(!DriveBase_ReadIMU(mpu,&a,&gz))return;
-        if(p==fd_pass&&p<FD_PASSES)FD_Add(&fd_capture,p,x,v.ema10_adc[IR_WALL_L90],v.ema10_adc[IR_WALL_R90]);
-        if(now-last_log_ms>=40U){last_log_ms=now;char line[224];
-            int len=snprintf(line,sizeof line,"FD_CSV,ms=%lu,pass=%u,d100=%ld,enc_l=%ld,enc_r=%ld,yaw_cd=%ld,gz_cd=%ld,v10=%ld,scan=%lu,L90=%u,R90=%u,l90=%u,r90=%u\r\n",
+        if(fd_running&&!fd_paused&&fabsf(DriveHeading_WrapDeg(a-fd_yaw0))<=3&&fabsf(gz)<=35)FD_AddOneWay(&fd_capture,x,v.ema10_adc[IR_WALL_L90],v.ema10_adc[IR_WALL_R90]);
+        if(now-last_log_ms>=40U){last_log_ms=now;char line[256];
+            int len=snprintf(line,sizeof line,"FD_CSV,ms=%lu,pass=%u,d100=%ld,enc_l=%ld,enc_r=%ld,yaw_cd=%ld,gz_cd=%ld,v10=%ld,vref10=%ld,pwm_l=%d,pwm_r=%d,scan=%lu,L90=%u,R90=%u,l90=%u,r90=%u\r\n",
                 (unsigned long)(now-start_ms),p,(long)lroundf((43+x)*100),(long)l,(long)r,(long)lroundf(DriveHeading_WrapDeg(a-fd_yaw0)*100),(long)lroundf(gz*100),
-                (long)lroundf(5*(Encoder_GetLeftSpeedPPS()+Encoder_GetRightSpeedPPS())*MOTION_MM_PER_COUNT),(unsigned long)scan,
+                (long)lroundf(5*(Encoder_GetLeftSpeedPPS()+Encoder_GetRightSpeedPPS())*MOTION_MM_PER_COUNT),
+                (long)lroundf(fd_last_vref*10.0f),(int)fd_last_pl,(int)fd_last_pr,(unsigned long)scan,
                 v.raw_adc[IR_WALL_L90],v.raw_adc[IR_WALL_R90],v.ema10_adc[IR_WALL_L90],v.ema10_adc[IR_WALL_R90]);
             if(len<=0||len>=(int)sizeof line||!BT_TrySendData((const uint8_t*)line,(uint16_t)len))fd_drops++;
         }return;

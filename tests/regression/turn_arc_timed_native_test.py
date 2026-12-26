@@ -20,6 +20,11 @@ int main(void){
     assert(!TAA_OpenGateStep(&proof,1,5,6,80,120));
     assert(!TAA_OpenGateStep(&proof,1,5,6,80,120));
     assert(TAA_OpenGateStep(&proof,1,5,6,80,120));
+    proof=0;
+    assert(!TAA_OpenGateStep(&proof,1,100,100,45,120));
+    assert(!TAA_OpenGateStep(&proof,1,100,100,45,120));
+    assert(TAA_OpenGateStep(&proof,1,100,100,45,120));
+    assert(!TAA_OpenGateStep(&proof,1,125,100,45,120) && proof==0);
     puts("PASS entry gate: fresh samples only, resets when wall present");
 
     for(unsigned k=0;k<TURN_ARC_KIND_COUNT;k++){

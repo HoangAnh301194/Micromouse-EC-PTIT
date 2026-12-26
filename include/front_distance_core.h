@@ -49,5 +49,32 @@ static inline uint8_t FD_Fit(const FrontDistanceCapture *c,FrontDistanceLut *t,f
         if(e>6)return 0;
     }return 1;
 }
+/* One physical retreat; odd/even samples within each bin form two
+ * interleaved groups. This is an internal consistency check, not a second run. */
+static inline void FD_AddOneWay(FrontDistanceCapture *c,float backward,uint16_t l,uint16_t r){
+    if(!c||!isfinite(backward)||backward< -1.5f||backward>121.5f)return;
+    int i=(int)lroundf(backward/FD_STEP_MM);
+    if(i<0||i>=(int)FD_BINS)return;
+    unsigned group=(c->count[0][i]+c->count[1][i])&1U;
+    FD_Add(c,group,backward,l,r);
+}
+static inline uint8_t FD_FitOneWay(const FrontDistanceCapture *c,FrontDistanceLut *t,float *max_error){
+    *max_error=0;
+    for(unsigned i=0;i<FD_BINS;i++){
+        unsigned n0=c->count[0][i],n1=c->count[1][i];
+        if(n0<2||n1<2)return 0;
+        for(unsigned side=0;side<2;side++)
+            t->adc[side][i]=(uint16_t)lroundf((float)(c->sum[0][side][i]+c->sum[1][side][i])/(n0+n1));
+    }
+    if(!FD_Valid(t))return 0;
+    for(unsigned g=0;g<2;g++)for(unsigned side=0;side<2;side++)for(unsigned i=0;i<FD_BINS;i++){
+        uint16_t a=(uint16_t)lroundf((float)c->sum[g][side][i]/c->count[g][i]);
+        if(i==0||i==FD_BINS-1){if(fabsf((float)a-t->adc[side][i])>fmaxf(6,0.08f*t->adc[side][i]))return 0;continue;}
+        float d=FD_Range(t,side,a);if(d<0)return 0;
+        float e=fabsf(d-(FD_START_MM+i*FD_STEP_MM));if(e>*max_error)*max_error=e;
+        if(e>6)return 0;
+    }
+    return 1;
+}
 #endif
 

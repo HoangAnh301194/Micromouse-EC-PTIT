@@ -22,6 +22,7 @@ ONEBOX_MM_PER_COUNT = ONEBOX_CELL_MM / ONEBOX_CELL_COUNTS
 
 DGC_KEYS = ('ms','offset_mm','dir','repeat','s100','enc_l','enc_r','yaw_cd','gz_cd','scan','L0','R0','L45','R45','L90','R90','l0','r0','l45','r45','l90','r90')
 FD_KEYS = ("ms","pass","d100","enc_l","enc_r","yaw_cd","gz_cd","v10","scan","L90","R90","l90","r90")
+FD_SPEED_KEYS = ("vref10","pwm_l","pwm_r")
 LC_CAL_KEYS = ('ms','kind','repeat','x100','enc_l','enc_r','L0','R0','L45','R45','L90','R90','yaw_cd')
 MAZE_LEGACY_KEYS = ('ms','mode','st','x','y','dir','l0','r0','l90','r90','wl','wr','wf','dl','dr','sp_l','sp_r','pwm_l','pwm_r','yaw_cd','gz_cd','target')
 MAZE_DIAG_IR_KEYS = ('l45','r45')
@@ -190,7 +191,8 @@ def sensor_test_csv(line, host_time=None):
         if not all(_DECIMAL.fullmatch(fields.get(k,"")) for k in FD_KEYS): return None
         d = {k:int(fields[k]) for k in FD_KEYS}
         if not (0<=d["pass"]<6 and 4100<=d["d100"]<=16600 and d["ms"]>=0 and all(0<=d[k]<=4095 for k in FD_KEYS[-4:])): return None
-        return ("FD", FD_KEYS, tuple(fields[k] for k in FD_KEYS))
+        keys = FD_KEYS + FD_SPEED_KEYS if all(_DECIMAL.fullmatch(fields.get(k,"")) for k in FD_SPEED_KEYS) else FD_KEYS
+        return ("FD", keys, tuple(fields[k] for k in keys))
     if line.startswith("DGC_CSV,"):
         fields = {}
         for item in line.strip().split(",")[1:]:

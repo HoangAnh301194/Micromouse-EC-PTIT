@@ -17,7 +17,15 @@ int main(void){
  assert(FD_Range(&lut,1,4095)<0);assert(FD_Range(&lut,0,0)<0);
  c.count[5][5]=0;assert(!FD_Fit(&c,&lut,&err));
  c.count[5][5]=4;c.sum[5][0][5]+=400;assert(!FD_Fit(&c,&lut,&err));
- puts("FRONT_DISTANCE_LUT_HOLDOUT_PASS");return 0;
+ memset(&c,0,sizeof c);
+ for(unsigned i=0;i<13;i++)for(unsigned n=0;n<6;n++){
+   uint16_t a=(uint16_t)(1200*43.0f*43.0f/((43+i*10)*(43+i*10))+32);
+   FD_AddOneWay(&c,i*10,a+n%2,a+10+n%2);
+ }
+ assert(FD_FitOneWay(&c,&lut,&err));assert(err<1.0f);
+ c.count[1][11]=1;assert(!FD_FitOneWay(&c,&lut,&err));
+ c.count[1][11]=3;c.sum[1][0][11]+=900;assert(!FD_FitOneWay(&c,&lut,&err));
+ puts("FRONT_DISTANCE_LUT_HOLDOUT_PASS / ONE_WAY_BIN_SPLIT_PASS");return 0;
 }
 '''
 with tempfile.TemporaryDirectory() as d:

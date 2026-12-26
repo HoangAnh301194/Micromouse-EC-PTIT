@@ -1,0 +1,10 @@
+2026-12-26T16:48:59.053 MAZE,START,mode=2,size=6,end_mode=2,speed_pps=1510,pwm_max=1000,pwm_reserve=0,pivot_pwm_max=1000,gx1=5,gy1=5,gx2=5,gy2=5,lr=593,rr=712,fast_pps=2000,arc_safe_pps=8000,arc_speed10=4500,recheck=0
+2026-12-26T16:48:59.063 MAZE,LC_CONFIG,src=FLASH,status=0,enabled=1,lt_fall=45,rt_fall=80
+2026-12-26T16:48:59.068 MAZE,LC_PATH_CONFIG,enabled=1,taa_cal=1,grid_reanchor=1
+2026-12-26T16:48:59.073 MAZE,STRAIGHT_CFG,law=SHARED_MPROF_V1,profile=0,cap=280,speed_pps=1510,ramp_ms=200,planned_ramp_ms=420,accel_pps2=6000,decel_pps2=6000
+2026-12-26T16:48:59.078 MAZE,FA_CFG,law=SHARED_MPROF_V1,kp_d100=220000,ki_d100=11000,kd_d100=1500,kp_y100=110000,kd_y100=1100,kg100=90,max_pps=1600,max_pwm=650,hold=0
+2026-12-26T16:48:59.082 MAZE,PIVOT_CFG,law=SHARED_MPROF_V1,yaw_tol_cd=160,gz_tol=20,settle=6,pwm=1000
+2026-12-26T16:48:59.132 CELL:0,0,E,0
+2026-12-26T16:48:59.137 MAZE,DEBUG_DUMP,rows=0,live_drops=0,schema=1
+2026-12-26T16:48:59.141 MAZE,DEBUG_END,unsent=0,live_drops=0
+2026-12-26T16:48:59.145 MAZE,RESULT,reason=NO_VERIFIED_NEXT,mode=2,ms=18,steps=0,x=0,y=0,dir=0,solved=0,locked=1,drops=0,ev_drops=0

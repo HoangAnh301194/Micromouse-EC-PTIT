@@ -17,7 +17,7 @@ uint8_t TAA_OpenGateStep(uint8_t *samples,uint8_t fresh,uint16_t raw,uint16_t fi
 {
     if(!samples)return 0U;
     const uint16_t limit=off>fall?off:fall;
-    if(!fall || raw>=fall || filtered>=limit)*samples=0U;
+    if(!fall || raw>=limit || filtered>=limit)*samples=0U;
     else if(fresh && *samples<TAA_OPEN_SAMPLES)++*samples;
     return *samples>=TAA_OPEN_SAMPLES;
 }
