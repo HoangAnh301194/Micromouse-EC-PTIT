@@ -300,6 +300,7 @@ class Dashboard:
         self.cal_thresholds={}
         self.cal_review=False
         self.cal_visible=False
+        self.cal_hub_active=False
         self.cal_note=tk.StringVar(value="Mode 1: chọn để bắt đầu")
         self.plot_a = tk.StringVar(value="l0")
         self.plot_b = tk.StringVar(value="r0")
@@ -1761,6 +1762,7 @@ class Dashboard:
             self.onebox_capable = False
             self.mpu_boot_ok = True
             self.cal_review = self.cal_visible = False
+            self.cal_hub_active = False
             self.cal_phase = self.cal_stage = "IDLE"
             self.cal_rows.clear()
             self.cal_thresholds.clear()
@@ -2205,15 +2207,19 @@ class Dashboard:
             kv=dict(x.split("=",1) for x in p[1:] if "=" in x)
             self.maze_armed={"Run Slow":2,"Run Faster":3,"A* Run":4,"Speedrun":5,"Reset Map":6}.get(kv.get("selected"),0) if p[0]=="Main" and kv.get("selected")==kv.get("focus") else 0
             if p[0]=="Calibration":
+                self.cal_hub_active=True
                 if not self.cal_hub_panel.winfo_manager():
                     self.cal_hub_panel.pack(fill="x",before=self.pid_status_bar,pady=4)
                 sel=self._CAL_UI_LABEL.get(kv.get("selected","None"),kv.get("selected","None"))
                 self.cal_hub_status.set("Selected: "+sel)
-            elif self.cal_hub_panel.winfo_manager():
-                self.cal_hub_panel.pack_forget()
+            else:
+                self.cal_hub_active=False
+                if self.cal_hub_panel.winfo_manager():
+                    self.cal_hub_panel.pack_forget()
         elif line.startswith(("Mode ","Selected mode ","Selected test ","Selected encoder option ","Selected mpu option ")):
             self.maze_armed=0
         if line.startswith("CALH,MENU,"):
+            self.cal_hub_active=True
             if not self.cal_hub_panel.winfo_manager():
                 self.cal_hub_panel.pack(fill="x",before=self.pid_status_bar,pady=4)
             f=kv_fields(line)
@@ -2227,6 +2233,7 @@ class Dashboard:
                     self._cal_center_summary=""
             except ValueError:pass
         elif line=="CALH,EXIT":
+            self.cal_hub_active=False
             if self.cal_hub_panel.winfo_manager():
                 self.cal_hub_panel.pack_forget()
         if line.startswith("CALH,STATUS,"):
@@ -2712,6 +2719,7 @@ class Dashboard:
             self.data_filter_combo.configure(state="readonly")
             self.data_filter.set("All")
             self.cal_visible=False
+            self.cal_hub_active=False
             self.cal_review=False
             self.cal_monitoring=False
             self.cal_phase="IDLE"
@@ -3166,7 +3174,7 @@ class Dashboard:
         if not self.menu_ready or not self.reader:
             messagebox.showwarning("Import LC", "Chưa kết nối SPP với robot.")
             return
-        if self.active_test_name != "Calibration":
+        if not (self.cal_hub_active or self.active_test_name == "Calibration"):
             messagebox.showwarning("Import LC", "Hãy vào Mode 1 — Calibration trước khi import LC.")
             return
         default_dir = Path(__file__).resolve().parents[1] / "logs" / "uet_map_calib"
