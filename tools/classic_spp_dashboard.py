@@ -779,7 +779,7 @@ class Dashboard:
         self.dgc_rows=[]
         self.dgc_dirty=False
         ttk.Combobox(self.cal_hub_panel,textvariable=self.cal_hub_choice,state="readonly",
-                     values=("IR WALL/OPEN","MPU Bias","Center (DW+FA)","Post Sweep","Wall Lost Sweep","Wall Enter Sweep","Save LC","Cal Status","Diag F -10","Diag F -5","Diag F 0","Diag F +5","Diag F +10","Diag R -10","Diag R -5","Diag R 0","Diag R +5","Diag R +10"),width=20).grid(row=0,column=0,columnspan=2,sticky="ew")
+                     values=("IR WALL/OPEN","MPU Bias","Center (DW+FA)","Post Sweep","Wall Lost Sweep","Wall Enter Sweep","Save LC","Cal Status","Diag F -10","Diag F -5","Diag F 0","Diag F +5","Diag F +10","Diag R -10","Diag R -5","Diag R 0","Diag R +5","Diag R +10","Front Distance Sweep"),width=20).grid(row=0,column=0,columnspan=2,sticky="ew")
         ttk.Button(self.cal_hub_panel,text="Select",command=lambda:self.quick_select_mode("CAL_"+self._CAL_UI_TARGET.get(self.cal_hub_choice.get(),self.cal_hub_choice.get()))).grid(row=0,column=2)
         ttk.Button(self.cal_hub_panel,text="Start / Save",command=lambda:self.reader.send_menu(b"G") if self.menu_ready else None).grid(row=1,column=0)
         ttk.Button(self.cal_hub_panel,text="Stop",command=lambda:self.reader.send_menu(b"P") if self.menu_ready else None).grid(row=1,column=1)
@@ -1591,7 +1591,7 @@ class Dashboard:
     _CAL_UI_TARGET = {"Center (DW+FA)": "Front Center"}
     _CAL_UI_LABEL = {"Side Center": "Center (DW+FA)", "Front Center": "Center (DW+FA)"}
     _MENU_OPTIONS = {
-        "Calibration": ("IR WALL/OPEN","MPU Bias","Side Center","Front Center","Post Sweep","Wall Lost Sweep","Wall Enter Sweep","Save LC","Cal Status","Diag F -10","Diag F -5","Diag F 0","Diag F +5","Diag F +10","Diag R -10","Diag R -5","Diag R 0","Diag R +5","Diag R +10","Back"),
+        "Calibration": ("IR WALL/OPEN","MPU Bias","Side Center","Front Center","Post Sweep","Wall Lost Sweep","Wall Enter Sweep","Save LC","Cal Status","Diag F -10","Diag F -5","Diag F 0","Diag F +5","Diag F +10","Diag R -10","Diag R -5","Diag R 0","Diag R +5","Diag R +10","Front Distance Sweep","Back"),
         "Main": ("Calibration", "Run Slow", "Run Faster", "A* Run", "Speedrun", "Reset Map", "System Test"),
         "System Test": ("IR Test", "Encoder Test", "MPU Test", "All Sensors Test", "Motion Turn", "Back"),
         "IR Test": ("IR Log", "Double Wall", "Front Align", "Back"),
@@ -1610,7 +1610,7 @@ class Dashboard:
         "SPEEDRUN": [("Main","Speedrun")],
         "RESET_MAP": [("Main","Reset Map")],
         "CAL": [("Main", "Calibration")],
-        **{"CAL_"+n:[("Main","Calibration"),("Calibration",n)] for n in ("IR WALL/OPEN","MPU Bias","Side Center","Front Center","Post Sweep","Wall Lost Sweep","Wall Enter Sweep","Save LC","Cal Status","Diag F -10","Diag F -5","Diag F 0","Diag F +5","Diag F +10","Diag R -10","Diag R -5","Diag R 0","Diag R +5","Diag R +10")},
+        **{"CAL_"+n:[("Main","Calibration"),("Calibration",n)] for n in ("IR WALL/OPEN","MPU Bias","Side Center","Front Center","Post Sweep","Wall Lost Sweep","Wall Enter Sweep","Save LC","Cal Status","Diag F -10","Diag F -5","Diag F 0","Diag F +5","Diag F +10","Diag R -10","Diag R -5","Diag R 0","Diag R +5","Diag R +10","Front Distance Sweep")},
         "IR_LOG": [("Main", "System Test"), ("System Test", "IR Test"), ("IR Test", "IR Log")],
         "DW": [("Main", "System Test"), ("System Test", "IR Test"), ("IR Test", "Double Wall")],
         "FA": [("Main", "System Test"), ("System Test", "IR Test"), ("IR Test", "Front Align")],
@@ -2178,6 +2178,8 @@ class Dashboard:
             except (KeyError, ValueError):
                 pass
             return
+        if line.startswith("FD,"):
+            self.cal_hub_status.set(line)
         if line.startswith("DGC,START,"):
             self.dgc_rows=[]
             self.dgc_canvas.grid()

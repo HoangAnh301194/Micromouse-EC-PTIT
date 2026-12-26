@@ -1,0 +1,2 @@
+2026-12-26T16:06:22.431 FD,START,range_mm=43..163,rounds=3,speed_mm_s=35,ir_seq=114
+2026-12-26T16:06:22.531 FD,END,reason=SWEEP_LIMIT

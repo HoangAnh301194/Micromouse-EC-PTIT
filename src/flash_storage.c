@@ -22,6 +22,7 @@
 #define REC_FA 5U
 #define REC_LC 6U
 #define REC_DW_PROFILES 7U
+#define REC_FRONT_DISTANCE 8U
 #define REC_COMMIT FLASH_REC_COMMIT
 #define REC_HEADER_BYTES 20U
 #define REC_COMMIT_OFFSET (FLASH_RECORD_SLOT_BYTES - 4U)
@@ -71,7 +72,7 @@ static uint8_t Flash_Valid(uint32_t address, uint32_t expected_type)
   if (h->magic != REC_MAGIC || (h->version_type >> 16U) != REC_VERSION ||
       h->sequence == 0U || h->length == 0U ||
       h->length > FLASH_RECORD_PAYLOAD_MAX) return 0U;
-  if (type != REC_MAP && type != REC_IR && type != REC_MPU && type != REC_DW && type != REC_FA && type != REC_LC && type != REC_DW_PROFILES) return 0U;
+  if (type != REC_MAP && type != REC_IR && type != REC_MPU && type != REC_DW && type != REC_FA && type != REC_LC && type != REC_DW_PROFILES && type != REC_FRONT_DISTANCE) return 0U;
   if (expected_type != 0U && type != expected_type) return 0U;
   return h->crc == Flash_RecordCrc32(h, (const void *)(address + REC_HEADER_BYTES));
 }
@@ -378,6 +379,17 @@ Flash_Status_t Flash_LoadLCConfig(LC_Config *cfg)
     *cfg=rec.config;return FLASH_OK;
 }
 
+typedef struct {uint32_t version,ir_sequence;FrontDistanceLut lut;} Flash_FrontDistanceRecord;
+Flash_Status_t Flash_SaveFrontDistance(const FrontDistanceLut *lut){
+    Flash_FrontDistanceRecord r={0};if(!FD_Valid(lut)||Flash_IRSequence(&r.ir_sequence)!=FLASH_OK)return FLASH_ERR_ARG;
+    r.version=1;r.lut=*lut;return Flash_Append(REC_FRONT_DISTANCE,&r,sizeof r);
+}
+Flash_Status_t Flash_LoadFrontDistance(FrontDistanceLut *lut){
+    Flash_FrontDistanceRecord r;uint32_t n=0,seq=0;if(!lut)return FLASH_ERR_ARG;
+    Flash_Status_t st=Flash_Load(REC_FRONT_DISTANCE,&r,sizeof r,&n);if(st!=FLASH_OK)return st;
+    if(n!=sizeof r||r.version!=1||Flash_IRSequence(&seq)!=FLASH_OK||seq!=r.ir_sequence||!FD_Valid(&r.lut))return FLASH_ERR_FORMAT;
+    *lut=r.lut;return FLASH_OK;
+}
 static uint8_t Flash_FACenterValid(const Flash_FACenter *center)
 {
   return center &&

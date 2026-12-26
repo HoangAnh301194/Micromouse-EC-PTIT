@@ -41,17 +41,17 @@ int main(void) {
         assert(m.encoder_focus==i);
         assert(ModeTest_Resources(&m)==0);
         assert(ModeMenu_Select(&m)==MODE_MENU_EVENT_CAL_CHANGE);
-        unsigned expected=i==MENU_CAL_MPU?TEST_RES_MPU:
+        unsigned expected=i==MENU_CAL_FRONT_DISTANCE?(TEST_RES_IR|TEST_RES_MPU|TEST_RES_ENCODER|TEST_RES_MOTOR):i==MENU_CAL_MPU?TEST_RES_MPU:
             i<=MENU_CAL_FA?TEST_RES_IR:
             (i<=MENU_CAL_ENTER || i>=MENU_CAL_DIAG_F_M10)?(TEST_RES_IR|TEST_RES_MPU|TEST_RES_ENCODER):0;
         assert(ModeTest_Resources(&m)==expected);
-        assert(!(ModeTest_Resources(&m)&TEST_RES_MOTOR));
+        assert(!!(ModeTest_Resources(&m)&TEST_RES_MOTOR)==(i==MENU_CAL_FRONT_DISTANCE));
         assert(ModeMenu_Select(&m)==MODE_MENU_EVENT_CAL_START);
     }
     ModeMenu_Next(&m); ModeMenu_Select(&m);
     assert(m.page==MODE_MENU_PAGE_MAIN);
     assert(ModeTest_Resources(&m)==0);
-    puts("PASS calibration navigation and motor-free resources");
+    puts("PASS calibration navigation and isolated front sweep motor resource");
     /* Navigation to each run mode, including A*, must grant all resources
        only after selection. Reset Map and System Test are not run modes. */
     for(unsigned mode=1;mode<=4;mode++){

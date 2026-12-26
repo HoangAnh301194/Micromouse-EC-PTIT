@@ -7,6 +7,7 @@
 #include "maze_path.h"
 #if defined(USE_MPROF_CONTROLLER)
 #include "maze_path_landmark.h"
+#include "maze_front_exit.h"
 #endif
 #if defined(DIAG_BENCH_METHOD)
 #if DIAG_BENCH_METHOD < 0 || DIAG_BENCH_METHOD > 3 || defined(DIAG_FUSION_SHADOW)
@@ -124,7 +125,7 @@ static uint32_t started,phase_ms,last_log,last_scan,log_drops;
 static volatile uint32_t ev_drops;
 #define MAZE_EVQ_CAP 32U
 #define MAZE_TRACE_CAP 24U
-enum { EV_ARC_DEC = 1, EV_ARC_EXIT, EV_STEER_SW, EV_BRAKE_DEC, EV_PATH_ARC_EXIT, EV_PATH_LC, EV_PATH_RUN_ADAPT, EV_M4_SHADOW, EV_LC_GATE };
+enum { EV_ARC_DEC = 1, EV_ARC_EXIT, EV_STEER_SW, EV_BRAKE_DEC, EV_PATH_ARC_EXIT, EV_PATH_LC, EV_PATH_RUN_ADAPT, EV_M4_SHADOW, EV_LC_GATE, EV_FRONT_EXIT };
 typedef struct {
     uint32_t ms;
     uint8_t type, x, y, dir, a, b, c, d;
@@ -233,6 +234,9 @@ static uint32_t path_lc_scan, m4_shadow_log_ms;
 static uint8_t path_lc_heading=255U, path_lc_leadin_valid=0U, path_lc_leadin_heading=255U;
 static float path_lc_axis_corr,path_lc_budget,path_entry_nom,path_exit_nom,path_lc_leadin_delta;
 static float path_prev_steer_pps;
+static FrontExitState grid_front_exit,path_front_exit;
+static FrontDistanceLut maze_fd_lut;static uint8_t maze_fd_valid;
+static float grid_front_exit_corr,grid_exit_nom;
 typedef struct {
     uint8_t valid, leg, applied, clear_ok, post_mask;
     int32_t ms, raw_dc100, raw_da100, raw_dy100, raw_corr100, app_corr100;
@@ -689,6 +693,10 @@ static void start_with_trigger(const ModeMenu *m,MPU6050_Handle_t *mpu,uint8_t r
     lc_flash_status=(uint8_t)lc_st;
     /* Enable map-gated path estimator and calibrated TAA. */
     lc_path_active=lc_active;
+#if defined(USE_MPROF_CONTROLLER)
+    maze_fd_valid=Flash_LoadFrontDistance(&maze_fd_lut)==FLASH_OK;
+    BT_Printf("MAZE,FRONT_DISTANCE,valid=%u\r\n",maze_fd_valid);
+#endif
 #if defined(USE_MPROF_CONTROLLER) && defined(MAZE_DIAG_SHARED)
     DiagT6_BuildCalib(&diag_t6_cal,&ir_cal,saved_l,saved_r,lc_st==FLASH_OK?&loaded_lc:0,fa_ref.l90,fa_ref.r90);
 #endif
@@ -862,8 +870,8 @@ static uint8_t try_start_arc(int32_t avg,float heading_error,uint16_t fl,uint16_
         /* When starting back near the (0,0) bottom wall, follow the walls until edge detection
          * instead of triggering a blind encoder turn inside the corridor at 93.1 mm. */
         uint8_t wait_leg0=(uint8_t)(leg0_start && (arc_approach.event!=LC_EDGE_NONE || turn_adc>=turn_fall));
-        float wait_mm=wait_leg0?150.0f:105.0f;
-        float min_start_mm=(leg0_start && arc_approach.event!=LC_EDGE_NONE)?fmaxf(98.0f,arc_approach.trigger_mm-5.0f):98.0f;
+        float wait_mm=wait_leg0?150.0f:94.0f;
+        float min_start_mm=(leg0_start && arc_approach.event!=LC_EDGE_NONE)?fmaxf(90.0f,arc_approach.trigger_mm-5.0f):90.0f;
         if(status!=TAA_START_ARC && dist_mm<wait_mm)return 0U;
         if(status==TAA_START_ARC && dist_mm<min_start_mm)return 0U;
 #if defined(USE_MPROF_CONTROLLER)
@@ -875,7 +883,7 @@ static uint8_t try_start_arc(int32_t avg,float heading_error,uint16_t fl,uint16_
         else if(fabsf(gz)>50.0f)reason=6U;
         else if(fabsf(heading_error)>8.0f)reason=7U;
         else if(fl>=fa_ref.l90 && fr>=fa_ref.r90)reason=8U;
-        float defer_mm=wait_leg0?fmaxf(105.0f,arc_approach.trigger_mm):105.0f;
+        float defer_mm=wait_leg0?fmaxf(105.0f,arc_approach.trigger_mm):94.0f;
         if(reason==5U && status==TAA_START_ARC && dist_mm<defer_mm){
             if(!arc_defer_logged){
                 arc_defer_logged=1U;
@@ -897,6 +905,9 @@ static uint8_t try_start_arc(int32_t avg,float heading_error,uint16_t fl,uint16_
         TurnArc_Start(&arc,&arc_cfg,target_yaw);
         arc_start_mm=arc_last_mm=arc_forward_mm=dist_mm-leg0_shift_mm;
         arc_outgoing_mm=0.0f;arc_front_near=0U;
+#if defined(USE_MPROF_CONTROLLER)
+        FrontExit_Reset(&grid_front_exit);grid_front_exit_corr=0.0f;grid_exit_nom=arc_cfg.exit_mm;
+#endif
         stall_l=stall_r=0U;
         arc_started_pending=1U;
         phase=ARC;
@@ -923,11 +934,42 @@ static uint8_t try_start_arc(int32_t avg,float heading_error,uint16_t fl,uint16_
     TurnArc_Start(&arc,&arc_cfg,target_yaw);
     arc_start_mm=arc_last_mm=arc_forward_mm=dist_mm-leg0_shift_mm;
     arc_outgoing_mm=0.0f;arc_front_near=0U;
+#if defined(USE_MPROF_CONTROLLER)
+        FrontExit_Reset(&grid_front_exit);grid_front_exit_corr=0.0f;grid_exit_nom=arc_cfg.exit_mm;
+#endif
     stall_l=stall_r=0U;
     arc_started_pending=1U;
     phase=ARC;
     return 1U;
 }
+#if defined(USE_MPROF_CONTROLLER)
+static float front_exit_candidate(FrontExitState *state,uint8_t d,float x,float y,float he,float v,
+    float nominal,float current,float *expected,float *measured){
+    if(!maze_fd_valid){state->reason=8U;return 0.0f;}
+    float delta=FrontExit_Sample(state,&grid,d,x,y,he,gz,v,ir.scan_count,
+        ir.ema10_adc[IR_WALL_L90],ir.ema10_adc[IR_WALL_R90],ir_cal.open_l90,ir_cal.open_r90,
+        fa_ref.l90,fa_ref.r90,expected,measured,&maze_fd_lut);
+    delta=FrontExit_Shorten(nominal,current,delta);
+    if(delta>0.0f&&!MazePath_ClearPose(&grid,x+PathLC_DX(d)*delta,y+PathLC_DY(d)*delta,d*90.0f,2.0f)){
+        state->reason=7;return 0.0f;
+    }
+    return delta;
+}
+static void grid_front_exit_adapt(void){
+    if(arc.phase!=TURN_ARC_PHASE_EXIT||arc.terminal_settle||grid_front_exit.used||!arc_cfg.measured_brake)return;
+    float out=arc_outgoing_mm+arc_cfg.dir*arc_entry_lat_mm;
+    float x=px*180.0f+dx[dir]*arc_forward_mm+dx[arc_dir]*out;
+    float y=py*180.0f+dy[dir]*arc_forward_mm+dy[arc_dir]*out;
+    float exp=0,meas=0;
+    float v=0.5f*(Encoder_GetLeftSpeedPPS()+Encoder_GetRightSpeedPPS())*MOTION_MM_PER_COUNT;
+    float delta=front_exit_candidate(&grid_front_exit,arc_dir,x,y,DriveHeading_WrapDeg(grid_yaw(arc_dir)-yaw),v,
+        grid_exit_nom,arc_cfg.exit_mm,&exp,&meas);
+    if(delta<=0.0f)return;
+    grid_front_exit.used=1;grid_front_exit_corr=delta;arc_cfg.exit_mm-=delta;
+    evq_push(EV_FRONT_EXIT,0U,arc_dir,1U,grid_front_exit.reason,(int32_t)lroundf(exp*100),
+        (int32_t)lroundf(meas*100),(int32_t)lroundf(delta*100),(int32_t)lroundf(arc_cfg.exit_mm*100));
+}
+#endif
 static void step_arc(int32_t l,int32_t r){
     if(ir.scan_count!=arc_scan){
         arc_scan=ir.scan_count;
@@ -941,6 +983,7 @@ static void step_arc(int32_t l,int32_t r){
     float prev_yaw=arc.rel_yaw_deg;
 #if defined(USE_MPROF_CONTROLLER)
     uint8_t was_terminal=arc.terminal_settle;
+    grid_front_exit_adapt();
 #endif
     if(!TurnArc_Step(&arc,&arc_cfg,dist_mm-arc_start_mm,yaw,gz,TURN_ARC_DT_S)){
         fail("ARC_INVALID");return;
@@ -968,6 +1011,10 @@ static void step_arc(int32_t l,int32_t r){
          * up to 42.6 mm; arm_arc already refuses late entry beyond half a cell.
          * Keep the raw 135 mm safety guard above; only the bookkeeping cap changes. */
         float eff_out_mm=arc_outgoing_mm+(float)arc_cfg.dir*arc_entry_lat_mm;
+#if defined(USE_MPROF_CONTROLLER)
+        eff_out_mm+=grid_front_exit_corr;
+        if(!grid_front_exit.used)evq_push(EV_FRONT_EXIT,0U,arc_dir,0U,grid_front_exit.reason,(int32_t)lroundf(grid_front_exit.expected*100),(int32_t)lroundf(grid_front_exit.measured*100),0,(int32_t)lroundf(arc_cfg.exit_mm*100));
+#endif
         if(!arc_cfg.measured_brake)eff_out_mm=clampf(eff_out_mm,5.0f,86.0f);
         MazeArcExitPolicy exit_policy=MazeArcExit_Check(&arc,&arc_cfg,exit_yaw_err,gz,
             arc_forward_mm,arc_outgoing_mm,eff_out_mm,center_tol);
@@ -1172,6 +1219,21 @@ static void path_run_adapt(const MazePathLeg *leg,float v,uint8_t exiting){
              (int32_t)lroundf(remaining*100),(int32_t)lroundf(path_lc_axis_corr*100));
 }
 #endif
+#if defined(USE_MPROF_CONTROLLER) && !defined(USE_MPROF_TIMED_ARC_EXPERIMENT)
+static void path_front_exit_adapt(float v){
+    if(path_arc.phase!=TURN_ARC_PHASE_EXIT||path_arc.terminal_settle||path_front_exit.used||path_leg+1U>=path.count)return;
+    const MazePathLeg *line=&path.legs[path_leg+1U];
+    if(line->kind!=MAZE_PATH_STRAIGHT||(line->heading&1U))return;
+    uint8_t d=line->heading/2U;float exp=0,meas=0;
+    float delta=front_exit_candidate(&path_front_exit,d,path_x,path_y,
+        DriveHeading_WrapDeg(path_prev_heading-line->heading*45.0f),v,path_exit_nom,path_cfg.exit_mm,&exp,&meas);
+    if(delta<=0.0f||path_lc_budget+delta>PATH_LC_MAX_LEG_MM)return;
+    path_front_exit.used=1;path_x+=PathLC_DX(d)*delta;path_y+=PathLC_DY(d)*delta;
+    path_lc_axis_corr+=delta;path_lc_budget+=delta;path_cfg.exit_mm-=delta;
+    evq_push(EV_FRONT_EXIT,1U,d,1U,path_front_exit.reason,(int32_t)lroundf(exp*100),
+        (int32_t)lroundf(meas*100),(int32_t)lroundf(delta*100),(int32_t)lroundf(path_cfg.exit_mm*100));
+}
+#endif
 static void path_next_leg(void){
     path_leg++;
     path_distance=0.0f;path_last_ir_bias=path_last_correction=0.0f;
@@ -1193,6 +1255,7 @@ static void path_next_leg(void){
 #endif
 #if defined(USE_MPROF_CONTROLLER)
     path_entry_nom=path_cfg.entry_mm;path_exit_nom=path_cfg.exit_mm;
+    FrontExit_Reset(&path_front_exit);
 #endif
     TurnArc_Start(&path_arc,&path_cfg,DriveHeading_WrapDeg(north_yaw-leg->heading*45.0f));
 }
@@ -1217,6 +1280,9 @@ static void step_smooth_path(void){
         uint8_t was_terminal=path_arc.terminal_settle;
         if(path_arc.phase==TURN_ARC_PHASE_ENTRY || path_arc.phase==TURN_ARC_PHASE_EXIT)
             path_run_adapt(leg,0.5f*(speed_l+speed_r)*MOTION_MM_PER_COUNT,path_arc.phase==TURN_ARC_PHASE_EXIT);
+#if !defined(USE_MPROF_TIMED_ARC_EXPERIMENT)
+        path_front_exit_adapt(0.5f*(speed_l+speed_r)*MOTION_MM_PER_COUNT);
+#endif
 #endif
 #if defined(USE_MPROF_TIMED_ARC_EXPERIMENT)
         if(!TurnArc_TimedStep(&path_timed_arc,&path_arc,&path_cfg,path_distance,yaw,gz,TURN_ARC_DT_S) ||
@@ -1235,6 +1301,9 @@ static void step_smooth_path(void){
         if(!was_terminal && path_arc.terminal_settle)MProfDrive_ResetYawIntegral();
 #endif
         if(path_arc.done){
+#if defined(USE_MPROF_CONTROLLER) && !defined(USE_MPROF_TIMED_ARC_EXPERIMENT)
+            if(!path_front_exit.used)evq_push(EV_FRONT_EXIT,1U,(path_leg+1U<path.count && !(path.legs[path_leg+1U].heading&1U))?path.legs[path_leg+1U].heading/2U:255U,0U,path_front_exit.reason,(int32_t)lroundf(path_front_exit.expected*100),(int32_t)lroundf(path_front_exit.measured*100),0,(int32_t)lroundf(path_cfg.exit_mm*100));
+#endif
             float ex=path_x-leg->x,ey=path_y-leg->y;
             evq_push(EV_PATH_ARC_EXIT,path_leg,leg->kind,path_arc.exit_reason,path_arc.terminal_settle,
                 (int32_t)lroundf(ex*100),(int32_t)lroundf(ey*100),
@@ -3094,6 +3163,9 @@ static void drain_events(void){
         }else if(e.type==EV_PATH_RUN_ADAPT){
             n=snprintf(line,sizeof line,"MAZE,PATH_RUN_ADAPT,ms=%lu,leg=%u,exit=%u,ok=%u,nominal100=%ld,cmd100=%ld,remaining100=%ld,lc100=%ld\r\n",
                 (unsigned long)e.ms,e.a,e.b,e.c,(long)e.i1,(long)e.i2,(long)e.i3,(long)e.i4);
+        }else if(e.type==EV_FRONT_EXIT){
+            n=snprintf(line,sizeof line,"MAZE,FRONT_EXIT,ms=%lu,x=%u,y=%u,dir=%u,path=%u,axis=%u,ok=%u,reason=%u,expected100=%ld,meas100=%ld,delta100=%ld,exit100=%ld\r\n",
+                (unsigned long)e.ms,e.x,e.y,e.dir,e.a,e.b,e.c,e.d,(long)e.i1,(long)e.i2,(long)e.i3,(long)e.i4);
         }else if(e.type==EV_LC_GATE){
             n=snprintf(line,sizeof line,"MAZE,LC_GATE,ms=%lu,leg=%u,edge=%u,side=%u,cell=%u,act100=%ld,exp100=%ld,innov100=%ld,gate100=%ld\r\n",
                 (unsigned long)e.ms,e.a,e.b,e.c,e.d,(long)e.i1,(long)e.i2,(long)e.i3,(long)e.i4);

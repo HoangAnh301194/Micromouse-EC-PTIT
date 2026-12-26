@@ -16,6 +16,7 @@ uint8_t ModeTest_Resources(const ModeMenu *menu)
         switch(menu->active_encoder_option){
         case MENU_CAL_IR: case MENU_CAL_DW: case MENU_CAL_FA:return TEST_RES_IR;
         case MENU_CAL_MPU:return TEST_RES_MPU;
+        case MENU_CAL_FRONT_DISTANCE:return TEST_RES_IR|TEST_RES_MPU|TEST_RES_ENCODER|TEST_RES_MOTOR;
         case MENU_CAL_POST:case MENU_CAL_LOST:case MENU_CAL_ENTER:
         case MENU_CAL_DIAG_F_M10: case MENU_CAL_DIAG_F_M5: case MENU_CAL_DIAG_F_0: case MENU_CAL_DIAG_F_P5: case MENU_CAL_DIAG_F_P10:
         case MENU_CAL_DIAG_R_M10: case MENU_CAL_DIAG_R_M5: case MENU_CAL_DIAG_R_0: case MENU_CAL_DIAG_R_P5: case MENU_CAL_DIAG_R_P10:

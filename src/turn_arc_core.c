@@ -471,8 +471,9 @@ void TurnArc_GetPathPreset(uint8_t kind,int8_t dir,TurnArc_Config *out)
     out->measured_brake=1U;
     /* Measured-law ideal fit; separate conservative speed for short path links.
      * Planner and executor share these exact presets, including gains. */
-    if(kind==TURN_ARC_SS180){out->speed_mm_s=295.0f;out->max_w_dps=192.0f;out->alpha_dps2=1300.0f;}
-    else if(kind==TURN_ARC_SS90F){out->speed_mm_s=295.0f;out->max_w_dps=340.0f;out->alpha_dps2=2500.0f;out->entry_mm=2.5f;out->exit_mm=4.0f;out->angle_kp=10.5f;out->gyro_rate_kp=0.20f;out->heading_kp=8.0f;}
+    if(kind==TURN_ARC_SS180){out->speed_mm_s=400.0f;out->max_w_dps=269.2f;out->alpha_dps2=1500.0f;out->entry_mm=6.6f;out->exit_mm=5.0f;}
+    else if(kind==TURN_ARC_SS90F){out->speed_mm_s=400.0f;out->max_w_dps=553.220f;out->alpha_dps2=4044.815f;out->entry_mm=2.5f;out->exit_mm=4.0f;out->angle_kp=14.237f;out->gyro_rate_kp=0.20f;out->heading_kp=10.847f;}
+    else if(kind==TURN_ARC_DD90){out->speed_mm_s=400.0f;out->max_w_dps=640.0f;out->alpha_dps2=7200.0f;out->entry_mm=22.0f;out->exit_mm=1.0f;out->angle_kp=17.391f;out->heading_kp=10.435f;}
     else if(kind==TURN_ARC_SS90E)out->measured_brake=0U;
 #endif
 }

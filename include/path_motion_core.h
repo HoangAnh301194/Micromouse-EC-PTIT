@@ -12,8 +12,8 @@
 #define PATH_MPROF_GYRO_KD 8.5f
 #define PATH_MPROF_STEER_CAP_PPS 2500.0f
 #define PATH_MPROF_ENTRY_RESERVE_MM 32.0f
-#define PATH_MPROF_ENTRY_STEER_CAP_PPS 180.0f
-#define PATH_MPROF_ENTRY_STEER_SLEW_PPS_MS 6.0f
+#define PATH_MPROF_ENTRY_STEER_CAP_PPS 300.0f
+#define PATH_MPROF_ENTRY_STEER_SLEW_PPS_MS 30.0f
 typedef struct {
     float left_pps,right_pps,heading_pps,steer_pps,correction_deg,corridor_scale;
 } PathMotion_Refs;

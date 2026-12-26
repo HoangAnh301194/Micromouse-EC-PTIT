@@ -21,6 +21,7 @@ ONEBOX_CELL_COUNTS = 453
 ONEBOX_MM_PER_COUNT = ONEBOX_CELL_MM / ONEBOX_CELL_COUNTS
 
 DGC_KEYS = ('ms','offset_mm','dir','repeat','s100','enc_l','enc_r','yaw_cd','gz_cd','scan','L0','R0','L45','R45','L90','R90','l0','r0','l45','r45','l90','r90')
+FD_KEYS = ("ms","pass","d100","enc_l","enc_r","yaw_cd","gz_cd","v10","scan","L90","R90","l90","r90")
 LC_CAL_KEYS = ('ms','kind','repeat','x100','enc_l','enc_r','L0','R0','L45','R45','L90','R90','yaw_cd')
 MAZE_LEGACY_KEYS = ('ms','mode','st','x','y','dir','l0','r0','l90','r90','wl','wr','wf','dl','dr','sp_l','sp_r','pwm_l','pwm_r','yaw_cd','gz_cd','target')
 MAZE_DIAG_IR_KEYS = ('l45','r45')
@@ -28,7 +29,7 @@ MAZE_KEYS = MAZE_LEGACY_KEYS + MAZE_DIAG_IR_KEYS
 MAZE_DEBUG_KEYS = ("schema","source",'seq','ms','st','next_st','x','y','dir','step','ticks','dl','dr','sp_l','sp_r','yaw_cd','gz_cd','yaw_err_cd','target','ref_l_pps','ref_r_pps','v_ref_mm_s','w_target_cd','w_cmd_cd','w_ref_cd','a_ref_mm_s2','alpha_ref_cd_s2','ff_long_mv','ff_yaw_mv','fb_long_mv','fb_yaw_mv','int_v_mv','int_w_mv','u_l_mv','u_r_mv','vm_raw_mv','vm_eff_mv','vm_age_ms','headroom_mv','pwm_req_l','pwm_req_r','pwm_app_l','pwm_app_r','reverse_l_ms','reverse_r_ms','flags','fa_dist_e4','fa_yaw_e4','fa_settle','arc_phase','arc_exit_reason','arc_fwd10','arc_out10','arc_lat10','arc_exit_travel10','steer10','steer_state','brake_state','ir_l90','ir_r90','fa_ref_l90','fa_ref_r90')
 MTEST_LEGACY_KEYS = ("t_ms", "pwm_l", "pwm_r", "pps_l", "pps_r", "cnt_l", "cnt_r", "ref_l", "ref_r")
 MTEST_KEYS = MTEST_LEGACY_KEYS + ("yaw_cd", "vbat_mv")
-DATA_PREFIXES = ("MAZE_DBG,", "DGC_CSV,", "LC_CAL_CSV,", "MAZE_CSV,", "MTEST,DATA,", "DW_CSV,", "DW,CAL_SAMPLE,", "FA_CSV,", "FA,CAL_SAMPLE,", "TURN_CSV,", "TURN_OBS,", "DIAG_CSV,", "CAL_IR,", "PIVOT_CSV,", "MPU,", "IR,", "ENC,", "ALL,", "ONEBOX_CSV,", "ENC_CSV,", "CSV,", "DATA,", "MW,", "WI,", "WS,")
+DATA_PREFIXES = ("MAZE_DBG,", "DGC_CSV,", "FD_CSV,", "LC_CAL_CSV,", "MAZE_CSV,", "MTEST,DATA,", "DW_CSV,", "DW,CAL_SAMPLE,", "FA_CSV,", "FA,CAL_SAMPLE,", "TURN_CSV,", "TURN_OBS,", "DIAG_CSV,", "CAL_IR,", "PIVOT_CSV,", "MPU,", "IR,", "ENC,", "ALL,", "ONEBOX_CSV,", "ENC_CSV,", "CSV,", "DATA,", "MW,", "WI,", "WS,")
 MENU_NAVIGATION_PREFIXES = (
     "Mode ", "Selected mode ", "System Test ", "System Test:",
     "Selected test ", "Encoder Test:", "Encoder Test option ",
@@ -101,6 +102,7 @@ TEST_CSV_COLUMNS = {
     "MAZE": MAZE_KEYS,
     "LC_CAL": LC_CAL_KEYS,
     "DGC": DGC_KEYS,
+    "FD": FD_KEYS,
     "CAL": ("t_ms","stage","L0","L45","L90","R0","R45","R90"),
     "ENC": ("timestamp", "ENC_L", "ENC_R"),
     "ONEBOX": ("timestamp", "t_ms", "ENC_L", "ENC_R", "PWM_L", "PWM_R",
@@ -183,6 +185,12 @@ def sensor_test_csv(line, host_time=None):
     time in ISO 8601 local time; it is not MCU millis or a synchronization
     guarantee. No speed/IR/MPU fields leak into an encoder CSV row.
     """
+    if line.startswith("FD_CSV,"):
+        fields = dict(x.split("=",1) for x in line.strip().split(",")[1:] if "=" in x)
+        if not all(_DECIMAL.fullmatch(fields.get(k,"")) for k in FD_KEYS): return None
+        d = {k:int(fields[k]) for k in FD_KEYS}
+        if not (0<=d["pass"]<6 and 4100<=d["d100"]<=16600 and d["ms"]>=0 and all(0<=d[k]<=4095 for k in FD_KEYS[-4:])): return None
+        return ("FD", FD_KEYS, tuple(fields[k] for k in FD_KEYS))
     if line.startswith("DGC_CSV,"):
         fields = {}
         for item in line.strip().split(",")[1:]:
@@ -533,6 +541,22 @@ class DualSessionLog:
             self._streaming = False
             self._close_active()
             return
+        if line.startswith("FD,START,"):
+            self._has_menu_context=True
+            self._close_active()
+            self.active_sensor="FD"
+            self._streaming=True
+            self._open_run("FD", FD_KEYS, host_time)
+            self._maze_event_file=self.paths["FD"].with_suffix(".events.txt").open("x",encoding="utf-8",buffering=1)
+            self._maze_event_file.write((host_time or datetime.now().isoformat())+" "+line+"\n")
+            return
+        if line.startswith("FD,"):
+            if self.active_sensor=="FD" and self._maze_event_file:
+                self._maze_event_file.write((host_time or datetime.now().isoformat())+" "+line+"\n")
+                if line.startswith("FD,END,"):
+                    self._streaming=False
+                    self._close_active()
+            return
         if line.startswith("DGC,START,"):
             f = dict(x.split("=",1) for x in line.split(",")[2:] if "=" in x)
             if f.get("offset_mm") not in ("-10","-5","0","5","10") or f.get("dir") not in ("0","1") or not re.fullmatch(r"[1-9][0-9]*", f.get("repeat","")):
@@ -874,9 +898,11 @@ class DualSessionLog:
             sample = datetime.now()
         stamp = sample.strftime("%Y%m%d_%H%M%S_%f")
 
-        if sensor in ("DGC","LC_CAL","MAZE","MTEST","DW","DW_CAL","FA","FA_CAL","TURN","DIAG","ENC", "ONEBOX", "HEADING", "CAL","MULTI","MULTI_ENC"):
+        if sensor in ("FD","DGC","LC_CAL","MAZE","MTEST","DW","DW_CAL","FA","FA_CAL","TURN","DIAG","ENC", "ONEBOX", "HEADING", "CAL","MULTI","MULTI_ENC"):
             if sensor=="MTEST":
                 folder=self.root/"mode 7 - encoder test - motor load"
+            elif sensor=="FD":
+                folder=self.root/"calibration"/"front_distance"
             elif sensor=="DGC":
                 offset,direction,_=self._dgc_label
                 folder=self.root/"calibration"/"diagonal"/("forward" if direction=="0" else "reverse")/("offset_"+offset+"_mm")
@@ -972,7 +998,7 @@ class DualSessionLog:
             self._turn_obs_file.write(",".join(values) + "\n")
             return path
         if self.active_sensor is None:
-            if self._has_menu_context or sensor in ("ENC", "ONEBOX", "HEADING", "MPU", "PIVOT", "CAL","MULTI","MULTI_ENC","DW","DW_CAL","FA","FA_CAL","TURN","DIAG","MAZE","LC_CAL","DGC"):
+            if self._has_menu_context or sensor in ("ENC", "ONEBOX", "HEADING", "MPU", "PIVOT", "CAL","MULTI","MULTI_ENC","DW","DW_CAL","FA","FA_CAL","TURN","DIAG","MAZE","LC_CAL","DGC","FD"):
                 # Encoder and MPU angle log is STRICTLY opt-in via Log Receive even after
                 # reconnect; never infer it from an unsolicited ENC frame.
                 return None

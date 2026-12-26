@@ -19,7 +19,7 @@ static void check(const uint8_t *r,int n,uint8_t first,uint8_t last){
     assert(MazePath_PlanOrtho180(&g,5,5,r[0],r,n,600,&p));
     assert(p.cells==n && p.count==5);
     assert(p.legs[1].kind==first && p.legs[3].kind==last);
-    assert(p.legs[1].speed_mm_s==295.f && p.legs[3].speed_mm_s==295.f);
+    assert(p.legs[1].speed_mm_s==400.f && p.legs[3].speed_mm_s==400.f);
     assert(p.legs[2].kind==MAZE_PATH_STRAIGHT && p.legs[2].length_mm>=40.0f);
     // Verified blocked first edge must not produce a path.
     assert(Maze_SetEdge(&g,5,5,r[0],1));
@@ -32,14 +32,14 @@ int main(void){
     assert(TurnArc_GetMaze90Config(TURN_ARC_SS90F,-1,800,1,1,&c));
     assert(c.speed_mm_s==450.f && fabsf(c.max_w_dps-427.5f)<0.1f);
     TurnArc_GetPathPreset(TURN_ARC_SS180,1,&c);
-    assert(c.speed_mm_s==295.f && TurnArc_PathModel(&c,&q));
+    assert(c.speed_mm_s==400.f && TurnArc_PathModel(&c,&q));
     assert(fabsf(q.left_mm-180.0f)<=0.8f);
     TurnArc_GetPathPreset(TURN_ARC_SS180,-1,&c);
     assert(TurnArc_PathModel(&c,&q) && fabsf(q.left_mm+180.f)<=0.8f);
     const uint8_t a[]={0,0,1,2,2,1,1},b[]={0,0,3,2,2,3,3},c1[]={0,0,1,1,2,3,3},d[]={0,0,3,3,2,1,1};
     check(a,sizeof a,TURN_ARC_SS180,TURN_ARC_SS90F);check(b,sizeof b,TURN_ARC_SS180,TURN_ARC_SS90F);
     check(c1,sizeof c1,TURN_ARC_SS90F,TURN_ARC_SS180);check(d,sizeof d,TURN_ARC_SS90F,TURN_ARC_SS180);
-    puts("MAZE_ORTHO_CHAIN_PASS: 4 mirrored plans, blocked map rejects, 295 U lane, 425/450 grid targets");return 0;
+    puts("MAZE_ORTHO_CHAIN_PASS: 4 mirrored plans, blocked map rejects, 400 U lane, 425/450 grid targets");return 0;
 }
 """
 with tempfile.TemporaryDirectory() as d:

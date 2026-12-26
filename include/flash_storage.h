@@ -4,6 +4,8 @@
 #include "flash_legacy_types.h"
 #include "longitudinal_cal_core.h"
 #include "double_wall_core.h"
+#include "front_distance_core.h"
+
 
 /* F411CEUx 512 KiB flash; Sectors 0..5 = app (linker 256 KiB),
  * 6 = calibration data, 7 = maze data. The first 1024 bytes of
@@ -74,6 +76,8 @@ typedef struct {
 } Flash_FACenter;
 Flash_Status_t Flash_SaveFrontCenter(const Flash_FACenter *center);
 Flash_Status_t Flash_LoadFrontCenter(Flash_FACenter *center);
+Flash_Status_t Flash_SaveFrontDistance(const FrontDistanceLut *lut);
+Flash_Status_t Flash_LoadFrontDistance(FrontDistanceLut *lut);
 Flash_Status_t Flash_SaveIRCalibChecked(const IR_Simple_Calib_t *calib);
 Flash_Status_t Flash_LoadIRCalibChecked(IR_Simple_Calib_t *calib);
 Flash_Status_t Flash_SaveMPUCalibChecked(const MPU_Calib_Flash_t *mcalib);

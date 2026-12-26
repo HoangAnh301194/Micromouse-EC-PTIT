@@ -18,6 +18,7 @@
 #include "mode_test_resources.h"
 #include "maze_run.h"
 #include "motor_load_test.h"
+#include "calibration_hub.h"
 #endif
 #include "stm32f4xx.h"
 #include "system_timer.h"
@@ -302,6 +303,7 @@ void TIM1_TRG_COM_TIM11_IRQHandler(void)
 #endif
 
 #if defined(MODE_MENU_ONLY)
+    CalHub_Tick();
     DW_Tick();
     FA_Tick();
     TA_Tick();
