@@ -584,7 +584,12 @@ void TA_Tick(void)
 #if defined(USE_MPROF_TIMED_ARC_EXPERIMENT)
         if (!TurnArc_TimedStep(&timed_arc,&arc,&cfg,dist_mm-arc_start_mm,previous_yaw,sample.gz,TURN_ARC_DT_S)) {
 #else
+#if defined(USE_MPROF_CONTROLLER)
+        if (!TurnArc_StepSpatial(&arc, &cfg, dist_mm - arc_start_mm, previous_yaw, sample.gz,
+                0.5f*(sample.sp_l+sample.sp_r)/TURN_ARC_COUNTS_PER_MM,TURN_ARC_DT_S)) {
+#else
         if (!TurnArc_Step(&arc, &cfg, dist_mm - arc_start_mm, previous_yaw, sample.gz, TURN_ARC_DT_S)) {
+#endif
 #endif
             stop("MATH_FAULT", 0U);
             return;

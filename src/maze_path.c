@@ -236,6 +236,32 @@ static void fit(Search *search,const Pattern *p){
     }
 }
 
+/* Follow the verified cardinal turn sequence when a U-turn is adjacent
+ * to a 90. Reuse the same swept footprint and length checks as all paths. */
+#if defined(USE_MPROF_CONTROLLER) && !defined(USE_MPROF_TIMED_ARC_EXPERIMENT)
+static void fit_ortho_chain(Search *search,const uint8_t *route,uint8_t count){
+    uint8_t h[6],n=0U; int8_t t[5];
+    h[0]=(uint8_t)(route[0]*2U);
+    for(uint8_t i=1U;i<count;i++){
+        if(route[i]==route[i-1U])continue;
+        uint8_t next=(uint8_t)(route[i]*2U),delta=(next+8U-h[n])&7U;
+        if(n>=5U || (delta!=2U && delta!=6U))return;
+        t[n]=(delta==2U)?-1:1;h[++n]=next;
+    }
+    if(n<3U || n>5U)return;
+    for(uint8_t u=0U;u+1U<n;u++){
+        if(t[u]!=t[u+1U])continue;
+        Pattern p={0};p.h[0]=h[0];
+        for(uint8_t i=0U;i<n;){
+            if(p.arcs>=MAX_ARCS)break;
+            uint8_t k=p.arcs++;
+            p.turn[k]=t[i];p.kind[k]=(i==u)?TURN_ARC_SS180:TURN_ARC_SS90F;
+            i+=(i==u)?2U:1U;p.h[k+1U]=h[i];
+            if(i==n && p.arcs>=2U)fit(search,&p);
+        }
+    }
+}
+#endif
 static void route_patterns(Search *search,uint8_t from,uint8_t to,uint8_t allow_3arc,uint8_t ortho_only){
     if(((to+8U-from)&7U)==4U){
         for(int8_t sign=-1;sign<=1;sign+=2){
@@ -277,6 +303,9 @@ static uint8_t maze_path_plan_impl(const MazeGrid *grid,uint8_t x,uint8_t y,uint
     if(corners<2U)return 0U;
     if(!models[TURN_ARC_DD90].count){
         for(uint8_t k=TURN_ARC_SS180;k<TURN_ARC_KIND_COUNT;k++)(void)model_arc(k,0.0f,&models[k]);
+#if defined(USE_MPROF_CONTROLLER) && !defined(USE_MPROF_TIMED_ARC_EXPERIMENT)
+        (void)model_arc(TURN_ARC_SS90F,0.0f,&models[TURN_ARC_SS90F]);
+#endif
         ArcModel *u=&models[TURN_ARC_SS180];
         if(u->count){
 #if !defined(USE_MPROF_CONTROLLER)
@@ -307,6 +336,9 @@ static uint8_t maze_path_plan_impl(const MazeGrid *grid,uint8_t x,uint8_t y,uint
         search.out=&candidate;
         uint8_t allow_3=(cch[k]<=4U && !(i+1U<cells && i>=1U && route[i+1U]==route[i-1U] && route[i+1U]!=d));
         route_patterns(&search,dir*2U,d*2U,allow_3,ortho_only);
+#if defined(USE_MPROF_CONTROLLER) && !defined(USE_MPROF_TIMED_ARC_EXPERIMENT)
+        fit_ortho_chain(&search,route,(uint8_t)(i+1U));
+#endif
         if(candidate.count){
             candidate.x=cx[k];candidate.y=cy[k];candidate.dir=d;candidate.cells=i+1U;
             *out=candidate;

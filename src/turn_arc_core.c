@@ -120,12 +120,14 @@ uint8_t TurnArc_GetMaze90Config(uint8_t kind, int8_t dir, float mode_mm_s,
     if (!out || (kind != TURN_ARC_SS90E && kind != TURN_ARC_SS90F) ||
         !isfinite(mode_mm_s)) return 0U;
     TurnArc_GetPreset(kind, dir, out);
-    if (mode_mm_s < out->speed_mm_s) return 0U;
+    if (mode_mm_s < out->speed_mm_s && !(mprof && mode_mm_s >= 400.0f)) return 0U;
     const float angle_kp = mprof ? 10.5f : 13.5f;
-    if (mode_mm_s >= TURN_ARC_MAZE_SPEED_MM_S) {
-        out->speed_mm_s = TURN_ARC_MAZE_SPEED_MM_S;
-        out->max_w_dps = mprof ? 380.0f : 380.0f;
-        out->alpha_dps2 = 7500.0f;
+    if (mode_mm_s >= 400.0f) {
+        const float target = mprof ? (kind == TURN_ARC_SS90E ? TURN_ARC_MAZE_SEARCH_SPEED_MM_S : TURN_ARC_MAZE_SPEED_MM_S) : 400.0f;
+        out->speed_mm_s = fminf(mode_mm_s, target);
+        const float scale = out->speed_mm_s / 400.0f;
+        out->max_w_dps = 380.0f * scale;
+        out->alpha_dps2 = 7500.0f * scale * scale;
         out->entry_mm = chained ? 2.5f : 3.5f;
         out->exit_mm = 4.0f;
         out->gyro_rate_kp = mprof ? 0.90f : 0.55f;
@@ -204,6 +206,7 @@ void TurnArc_Start(TurnArc_State *s, const TurnArc_Config *c, float initial_yaw_
     s->timeout_s = (fabsf(s->target_angle_deg) > 100.0f) ? 3.5f : 2.8f;
     if (c->speed_mm_s < 140.0f) s->timeout_s += 1.0f;
     s->phase = (c->entry_mm > 0.5f) ? TURN_ARC_PHASE_ENTRY : TURN_ARC_PHASE_ACCEL;
+    s->spatial_rate = 1.0f;
     s->initialized = 1U;
 }
 
@@ -307,6 +310,10 @@ uint8_t TurnArc_Step(TurnArc_State *s,
             }
 
             float brake_alpha = fminf(c->alpha_dps2, TURN_ARC_BRAKE_ALPHA);
+            /* At 425/450 grid SS90, earlier measured-rate braking than the
+             * original 7500 cap; leave 295 linked-path model untouched. */
+            if(c->measured_brake && c->kind<=TURN_ARC_SS90F && c->speed_mm_s>=425.0f)
+                brake_alpha=fminf(brake_alpha,6000.0f);
             if (c->measured_brake) {
                 /* Use the faster of current demand and actual rate toward the goal.
                  * A rate away from the goal does not contribute to stopping distance. */
@@ -376,8 +383,17 @@ uint8_t TurnArc_Step(TurnArc_State *s,
             }
         }
         s->w_target_dps = 0.0f;
-        s->w_cmd_dps = clamp_f(-c->heading_kp * exit_err - (c->gyro_rate_kp * 1.25f) * gz_dps,
-                               -c->max_w_dps, c->max_w_dps);
+        if(c->measured_brake && c->kind<=TURN_ARC_SS90F && c->speed_mm_s>=425.0f){
+            /* Tail log 151717: avoid commanding a large second corrective
+             * turn on high measured angular momentum. */
+            float damp=clamp_f(-(c->gyro_rate_kp*1.25f)*gz_dps,-45.0f,45.0f);
+            float cmd=clamp_f(-c->heading_kp*exit_err+damp,-90.0f,90.0f);
+            float step=8000.0f*dt_s;
+            s->w_cmd_dps=clamp_f(s->w_cmd_dps+clamp_f(cmd-s->w_cmd_dps,-step,step),-90.0f,90.0f);
+        }else{
+            s->w_cmd_dps = clamp_f(-c->heading_kp * exit_err - (c->gyro_rate_kp * 1.25f) * gz_dps,
+                                   -c->max_w_dps, c->max_w_dps);
+        }
         if (c->measured_brake && s->terminal_settle &&
             fabsf(exit_err) > 1.5f && fabsf(gz_dps) < 25.0f &&
             fabsf(s->w_cmd_dps) < 30.0f) {
@@ -393,6 +409,29 @@ uint8_t TurnArc_Step(TurnArc_State *s,
 /* A single kinematic model for the route planner and diagonal chain fixture.
  * In measured mode the commanded speed changes during braking/settling;
  * integrating the old constant-speed nominal geometry would be inconsistent. */
+uint8_t TurnArc_StepSpatial(TurnArc_State *s,const TurnArc_Config *c,
+    float dist_mm,float yaw_deg,float gz_dps,float v_meas_mm_s,float dt_s){
+    if(!s || !c || c->kind!=TURN_ARC_SS180 || !c->measured_brake)
+        return TurnArc_Step(s,c,dist_mm,yaw_deg,gz_dps,dt_s);
+    if(!isfinite(v_meas_mm_s) || !isfinite(dt_s) || dt_s<0.0005f || dt_s>0.02f)
+        return 0U;
+    /* Compare with prior requested forward speed. Freeze during braking,
+     * when ref deceleration and plant lag can corrupt this ratio. */
+    if(s->phase==TURN_ARC_PHASE_ACCEL || s->phase==TURN_ARC_PHASE_CRUISE){
+        float ref=s->v_ref_mm_s>80.0f?s->v_ref_mm_s:c->speed_mm_s;
+        if(v_meas_mm_s>=80.0f){
+            float r=clamp_f(v_meas_mm_s/ref,0.80f,1.08f);
+            s->spatial_rate+=(r-s->spatial_rate)*dt_s/(0.025f+dt_s);
+        }
+    }
+    float r=clamp_f(s->spatial_rate,0.80f,1.08f);
+    TurnArc_Config adjusted=*c;
+    adjusted.max_w_dps=c->max_w_dps*r;
+    adjusted.alpha_dps2=c->alpha_dps2*r*r;
+    adjusted.angle_kp=c->angle_kp*r;
+    /* Forward reference stays nominal. Ideal model remains unchanged. */
+    return TurnArc_Step(s,&adjusted,dist_mm,yaw_deg,gz_dps,dt_s);
+}
 uint8_t TurnArc_IdealStep(TurnArc_State *s,const TurnArc_Config *c,
                           TurnArc_IdealPose *p,float dt_s)
 {
@@ -428,12 +467,13 @@ void TurnArc_GetPathPreset(uint8_t kind,int8_t dir,TurnArc_Config *out)
 {
     TurnArc_GetPreset(kind,dir,out);
 #if defined(USE_MPROF_CONTROLLER)
-    if(!out || kind<TURN_ARC_SS180 || kind>=TURN_ARC_KIND_COUNT)return;
+    if(!out || kind>=TURN_ARC_KIND_COUNT)return;
     out->measured_brake=1U;
-    /* 273.3 mm/s is the measured-law ideal 180 mm lane fit (native model).
-     * No iterative geometry simulation inside the 1 kHz leg transition.
-     * Planner revalidates the lane pitch whenever the model changes. */
-    if(kind==TURN_ARC_SS180)out->speed_mm_s=273.3f;
+    /* Measured-law ideal fit; separate conservative speed for short path links.
+     * Planner and executor share these exact presets, including gains. */
+    if(kind==TURN_ARC_SS180){out->speed_mm_s=295.0f;out->max_w_dps=192.0f;out->alpha_dps2=1300.0f;}
+    else if(kind==TURN_ARC_SS90F){out->speed_mm_s=295.0f;out->max_w_dps=340.0f;out->alpha_dps2=2500.0f;out->entry_mm=2.5f;out->exit_mm=4.0f;out->angle_kp=10.5f;out->gyro_rate_kp=0.20f;out->heading_kp=8.0f;}
+    else if(kind==TURN_ARC_SS90E)out->measured_brake=0U;
 #endif
 }
 uint8_t TurnArc_PathTrackingOK(const TurnArc_State *s,const TurnArc_Config *c,

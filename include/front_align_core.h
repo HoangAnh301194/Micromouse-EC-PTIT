@@ -8,7 +8,7 @@
 #define FA_CAL_SAMPLES      150U
 #define FA_CENTER_MIN_ADC   96U
 #define FA_LOSS_TICKS       150U    /* 300 ms at 500 Hz */
-#define FA_SETTLE_TICKS     15U     /* 30 ms at 500 Hz */
+#define FA_SETTLE_TICKS     8U      /* 16 ms at 500 Hz */
 #define FA_TOL_DIST         0.035f
 #define FA_TOL_DIST_EXIT    0.050f
 #define FA_TOL_YAW          0.030f

@@ -8,15 +8,22 @@
 
 #define PATH_MPROF_ACCEL_MM_S2 2000.0f
 #define PATH_MPROF_START_ACCEL_MM_S2 1800.0f
-#define PATH_MPROF_HEADING_KP 45.0f
-#define PATH_MPROF_GYRO_KD 5.0f
+#define PATH_MPROF_HEADING_KP 38.0f
+#define PATH_MPROF_GYRO_KD 8.5f
 #define PATH_MPROF_STEER_CAP_PPS 2500.0f
-#define PATH_MPROF_ENTRY_RESERVE_MM 20.0f
+#define PATH_MPROF_ENTRY_RESERVE_MM 32.0f
+#define PATH_MPROF_ENTRY_STEER_CAP_PPS 180.0f
+#define PATH_MPROF_ENTRY_STEER_SLEW_PPS_MS 6.0f
 typedef struct {
     float left_pps,right_pps,heading_pps,steer_pps,correction_deg,corridor_scale;
 } PathMotion_Refs;
 static inline float PathMotion_Clamp(float v,float lo,float hi)
 { return fminf(hi,fmaxf(lo,v)); }
+static inline float PathMotion_SlewSteer(float prev_steer,float target_steer,float max_delta_pps)
+{
+    if(max_delta_pps<=0.0f)return target_steer;
+    return prev_steer+PathMotion_Clamp(target_steer-prev_steer,-max_delta_pps,max_delta_pps);
+}
 static inline uint8_t PathMotion_ArcEntryOK(float speed,float end_speed,float cross,
     float heading_error,float gz,const DB_Output *o,const DB_RecoveryOutput *r)
 {
@@ -43,8 +50,9 @@ static inline PathMotion_Refs PathMotion_StraightStep(float remaining,float cros
         target=fmaxf(38.0f,target*r->speed_scale);
         *speed=DB_DiagRampSpeed(*speed,target,r->speed_scale,resume);
     }else{
-        float change=accel*TURN_ARC_DT_S;
-        *speed+=PathMotion_Clamp(target-*speed,-change,change);
+        float up_change=accel*TURN_ARC_DT_S;
+        float dn_change=(end_speed<=0.0f?1.60f:1.35f)*accel*TURN_ARC_DT_S;
+        *speed+=PathMotion_Clamp(target-*speed,-dn_change,up_change);
     }
     float base=*speed*TURN_ARC_COUNTS_PER_MM;
     float cap=fminf(cap_pps,0.4f*base);
@@ -53,8 +61,10 @@ static inline PathMotion_Refs PathMotion_StraightStep(float remaining,float cros
     z.steer_pps=z.heading_pps;z.corridor_scale=1.0f;
     if(diagonal && o){
         z.steer_pps=DB_CombineSteer(o,z.heading_pps,cap);
+#if !defined(USE_MPROF_CONTROLLER)
         z.corridor_scale=DB_CorridorSteerScale(cross,heading_error,z.steer_pps);
         z.steer_pps*=z.corridor_scale;
+#endif
     }
     DriveBase_DesaturateDiff(base,z.steer_pps,TURN_ARC_WHEEL_MAX_PPS,
                              fminf(300.0f,0.5f*base),&z.left_pps,&z.right_pps);

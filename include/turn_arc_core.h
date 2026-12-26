@@ -10,7 +10,8 @@
 #define TURN_ARC_COUNTS_PER_MM  ((float)ONEBOX_TARGET_L / ONEBOX_CELL_MM)
 #define TURN_ARC_WHEEL_MAX_PPS  8000.0f
 #define TURN_ARC_DT_S           0.001f
-#define TURN_ARC_MAZE_SPEED_MM_S 400.0f
+#define TURN_ARC_MAZE_SPEED_MM_S 450.0f
+#define TURN_ARC_MAZE_SEARCH_SPEED_MM_S 425.0f
 #define TURN_ARC_OUT_MAX_MM (0.75f * ONEBOX_CELL_MM)
 
 typedef enum {
@@ -73,6 +74,7 @@ typedef struct {
     float w_cmd_dps;
     float left_ref_pps;
     float right_ref_pps;
+    float spatial_rate; /* filtered measured/reference forward speed */
 } TurnArc_State;
 
 /* Populate factory-calibrated clothoid turn arc preset for 180 mm cell geometry. */
@@ -91,6 +93,10 @@ typedef struct { float s_mm, yaw_deg, gz_dps, forward_mm, left_mm; } TurnArc_Ide
 uint8_t TurnArc_IdealStep(TurnArc_State *s, const TurnArc_Config *c,
                           TurnArc_IdealPose *p, float dt_s);
 uint8_t TurnArc_PathModel(const TurnArc_Config *c, TurnArc_IdealPose *p);
+/* Non-timed path SS180: match angular rate to measured encoder speed.
+ * Keep the nominal translational reference and timeout/pose checks. */
+uint8_t TurnArc_StepSpatial(TurnArc_State *s,const TurnArc_Config *c,
+    float dist_mm,float yaw_deg,float gz_dps,float v_meas_mm_s,float dt_s);
 uint8_t TurnArc_PathTrackingOK(const TurnArc_State *s,const TurnArc_Config *c,
                                float dist_mm,float planned_mm);
 uint8_t TurnArc_PathExitOK(const TurnArc_State *s,const TurnArc_Config *c,

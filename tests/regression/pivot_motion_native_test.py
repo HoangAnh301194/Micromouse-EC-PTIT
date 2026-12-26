@@ -17,20 +17,20 @@ static void close_to(float a, float b) { assert(fabsf(a-b)<0.01f); }
 int main(void) {
     uint32_t north=0U, south=0U;
     PivotMotionOutput p = PivotMotion_Step(90.0f, 0.0f, 0U, &north);
-    close_to(p.left_pps,-180.0f);
-    close_to(p.right_pps,180.0f);
+    close_to(p.left_pps,-320.0f);
+    close_to(p.right_pps,320.0f);
     p = PivotMotion_Step(90.0f, 0.0f, 1000U, &north);
-    close_to(p.signed_pps,1150.0f);
+    close_to(p.signed_pps,2500.0f);
     assert(!p.in_band && !p.done);
     PivotMotionOutput r = PivotMotion_Step(-90.0f, 0.0f, 1000U, &south);
     close_to(p.left_pps,r.right_pps);
     close_to(p.right_pps,r.left_pps);
     p = PivotMotion_Step(4.0f, 0.0f, 400U, &north);
-    close_to(p.signed_pps,280.0f);
+    close_to(p.signed_pps,300.0f);
     p = PivotMotion_Step(2.0f, 300.0f, 400U, &north);
     assert(p.signed_pps < 0.0f); /* brake while still spinning */
     p = PivotMotion_Step(2.0f, 1000.0f, 400U, &north);
-    close_to(p.signed_pps,-450.0f);
+    close_to(p.signed_pps,-1200.0f);
     p = PivotMotion_Step(-2.0f, 0.0f, 400U, &north);
     assert(p.signed_pps < 0.0f); /* reverse after overshoot */
     for (int i=1;i<=5;i++) {

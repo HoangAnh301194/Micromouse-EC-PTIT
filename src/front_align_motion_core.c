@@ -28,6 +28,15 @@ FA_MotionResult FA_MotionStep(FA_Core *s,const FA_Config *cfg,uint32_t ticks,
         return FA_MOTION_WALL_LOST;
     if(ticks>4000U) return FA_MOTION_TIMEOUT;
     if(ticks==1U || ticks%2U==0U){
+        /* After the soft 600 ms budget, allow the existing exit band only
+         * with fresh, near-target readings. Never declare timeout success.
+         * FA_Step still requires the full consecutive settle window. */
+        if(ticks>=600U && fabsf(yaw_err)<=8.0f && fabsf(gz_dps)<=FA_TOL_GYRO_EXIT_DPS){
+            float el=((float)l90-ref_l90)/((float)l90+ref_l90+32.0f);
+            float er=((float)r90-ref_r90)/((float)r90+ref_r90+32.0f);
+            if(fabsf(0.5f*(el+er))<=FA_TOL_DIST_EXIT && fabsf(el-er)<=FA_TOL_YAW_EXIT)
+                s->aligned=1U;
+        }
         if(!FA_Step(s,cfg,l90,r90,ref_l90,ref_r90,gz_dps,FA_DT))return FA_MOTION_INVALID;
         if(s->settle_ticks>=FA_SETTLE_TICKS)return FA_MOTION_SETTLED;
     }

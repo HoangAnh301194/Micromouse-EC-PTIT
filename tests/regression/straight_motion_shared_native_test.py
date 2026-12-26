@@ -77,33 +77,33 @@ static void check_search_ramp(void){
 static void check_speed_ramp(void){
     StraightMotion_State s;
     float l,r;
-    assert(StraightMotion_RampMs(2,0)==200U && StraightMotion_RampMs(2,1)==200U);
-    assert(StraightMotion_AccelPps2(2)==25500.0f && StraightMotion_DecelPps2(2)==25500.0f);
+    assert(StraightMotion_RampMs(2,0)==400U && StraightMotion_RampMs(2,1)==400U);
+    assert(StraightMotion_AccelPps2(2)==9000.0f && StraightMotion_DecelPps2(2)==9000.0f);
     assert(StraightMotion_RampMs(1,0)==420U && StraightMotion_AccelPps2(1)==6000.0f);
     for(unsigned plan=0;plan<=1;plan++){
         StraightMotion_Reset(&s,0);
         unsigned reach=0;
-        for(unsigned t=1;t<=200;t++){
+        for(unsigned t=1;t<=600;t++){
             float prev=s.previous_pps;
-            StraightMotion_References(&s,2,t,6885,5100,0,plan,&l,&r);
-            assert(s.previous_pps<=prev+25.501f);
+            StraightMotion_References(&s,2,t,10000,5100,0,plan,&l,&r);
+            assert(s.previous_pps<=prev+9.001f);
             near(l,r,0.001f);
             if(!reach && s.previous_pps>=5099.99f)reach=t;
         }
-        assert(reach==200U);
+        assert(reach==567U);
         near(l,5100,0.01f);
     }
     StraightMotion_Reset(&s,5100);
     float rem=0.0f;
-    for(unsigned t=0;t<200;t++){
-        float expected=fmaxf(480.0f,5100.0f-25.5f*t);
-        rem=(expected*expected-480.0f*480.0f)/(2.0f*25500.0f);
+    for(unsigned t=0;t<560;t++){
+        float expected=fmaxf(480.0f,5100.0f-9.0f*t);
+        rem=(expected*expected-480.0f*480.0f)/(2.0f*9000.0f);
         int32_t counts=(int32_t)ceilf(rem);
         StraightMotion_References(&s,2,1000+t,counts,5100,0,0,&l,&r);
-        near(l,fminf(5100.0f,sqrtf(480.0f*480.0f+2.0f*25500.0f*counts)),0.1f);
+        near(l,fminf(5100.0f,sqrtf(480.0f*480.0f+2.0f*9000.0f*counts)),0.1f);
     }
     near(l,480,0.01f);
-    puts("SPEED reaches 5100 PPS at 200 ms; symmetric envelope 25500 PPS/s");
+    puts("SPEED reaches 5100 PPS smoothly; symmetric envelope 9000 PPS/s");
 }
 int main(void){
     check_search_ramp();

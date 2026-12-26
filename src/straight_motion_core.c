@@ -46,13 +46,22 @@ uint8_t StraightMotion_Steer(StraightMotion_State *s,DW_Core *dw,const DW_Config
         if(!DW_StepFusion(dw,&effective,l,r,ref_l,ref_r,gz_dps,STRAIGHT_DT_S,use_mask))return 0U;
         float e=DriveHeading_WrapDeg(heading_deg-yaw_deg);
         float excess=e>0.5f?e-0.5f:e<-0.5f?e+0.5f:0.0f;
-        /* Direct 1.0x gain (no hidden 1.45x/1.6x multiplier). Keep gyro
-         * heading counter-pull active across all error magnitudes so losing
-         * a wall never disables heading stabilization. In single-wall mode
-         * soften wall authority and strengthen heading hold. */
-        float wall_scale=(use_mask==3U)?1.0f:0.60f;
-        float heading_k=(use_mask==3U)?55.0f:75.0f;
-        dw->output=clampf_local(dw->output*wall_scale-heading_k*excess,
+        /* In single-wall mode, suppress negative-going IR dips at cell post
+         * seams so d(error)/dt never yanks the robot into the tracked wall,
+         * while keeping 100% derivative braking when approaching the wall. */
+        float d_eff=dw->d;
+        if(use_mask==1U && dw->derivative<0.0f)
+            d_eff=(dw->error>-0.05f)?0.0f:0.25f*dw->d;
+        else if(use_mask==2U && dw->derivative>0.0f)
+            d_eff=(dw->error<0.05f)?0.0f:0.25f*dw->d;
+        float wall_raw=clampf_local(dw->p+dw->i+d_eff+effective.kg*gz_dps,
+                                    -effective.cap,effective.cap);
+        /* Taper gyro heading counter-pull when significantly off-center
+         * (|dw->error|>=0.18) so the robot can angle back to corridor center. */
+        float pull_scale=fmaxf(0.0f,1.0f-fabsf(dw->error)/0.18f);
+        float wall_scale=(use_mask==3U)?1.20f:1.05f;
+        float heading_k=55.0f;
+        dw->output=clampf_local(wall_raw*wall_scale-heading_k*excess*pull_scale,
                                 -effective.cap,effective.cap);
     }else if(!DW_StepHeading(dw,&effective,heading_deg,yaw_deg,gz_dps,45.0f))return 0U;
     uint8_t signature=(uint8_t)((use_mask&3U)|(fusion?4U:0U)|(arc_armed?8U:0U));

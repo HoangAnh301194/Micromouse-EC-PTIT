@@ -34,12 +34,17 @@ static inline PivotMotionOutput PivotMotion_Step(float error_deg, float gz_dps,
     }
     *settle_ticks = 0U;
     const float sign = error_deg >= 0.0f ? 1.0f : -1.0f;
-    out.p_term = sign * 300.0f * sqrtf(fabsf(error_deg));
-    out.d_term = -1.15f * gz_dps;
+    const float abs_e = fabsf(error_deg);
+    /* Keep full 2500 PPS / 300*sqrt(|e|) pivot speed above 16 deg;
+     * use linear zone below 16 deg + stronger D damping to kill ringing. */
+    const float p_lin = 75.0f * abs_e;
+    const float p_sq = 300.0f * sqrtf(abs_e);
+    out.p_term = sign * (p_lin < p_sq ? p_lin : p_sq);
+    out.d_term = -1.95f * gz_dps;
     float desired = sign * (out.p_term + out.d_term);
     const float ramp = 320.0f + 16.0f * (float)ticks;
     if (desired > ramp) desired = ramp;
-    const float min_v = fabsf(gz_dps) < 20.0f ? 110.0f : -900.0f;
+    const float min_v = fabsf(gz_dps) < 20.0f ? 95.0f : -1200.0f;
     if (desired < min_v) desired = min_v;
     if (desired > PIVOT_MPROF_MAX_PPS) desired = PIVOT_MPROF_MAX_PPS;
     out.signed_pps = sign * desired;
